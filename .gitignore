@@ -1,0 +1,8 @@
+.DS_Store
+build/
+dist/
+*.osm.pbf
+*.wayfinderpack
+Wayfinder.xcodeproj
+xcuserdata/
+DerivedData/

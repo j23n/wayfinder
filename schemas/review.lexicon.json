@@ -1,0 +1,55 @@
+{
+  "lexicon": 1,
+  "id": "app.wayfinder.place.review",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A review of a place mapped in OpenStreetMap. Follows the cartes.app ATProto review pattern (https://cartes.app/avis): the record lives in the author's own ATProto account, not in any app's database. STRONGLY RECOMMENDED before shipping: coordinate with cartes.app (https://codeberg.org/cartes/web) to align with their existing review lexicon so both apps share one review corpus from day one.",
+      "key": "tidy",
+      "required": ["place", "rating", "text", "createdAt"],
+      "properties": {
+        "place": { "type": "ref", "ref": "#placeRef" },
+        "rating": {
+          "type": "integer", "minimum": 1, "maximum": 5,
+          "description": "1 (terrible) to 5 (excellent)"
+        },
+        "text": {
+          "type": "string", "maxLength": 3000,
+          "description": "The review body. Subjective opinions only; factual corrections belong in OSM itself."
+        },
+        "language": { "type": "string", "format": "language" },
+        "photos": {
+          "type": "array", "maxLength": 5,
+          "items": { "type": "blob", "accept": ["image/jpeg", "image/png", "image/webp"] }
+        },
+        "visitedAt": { "type": "string", "format": "datetime" },
+        "createdAt": { "type": "string", "format": "datetime" }
+      }
+    },
+    "placeRef": {
+      "type": "object",
+      "required": ["osmType", "osmId", "source"],
+      "properties": {
+        "osmType": { "type": "string", "knownValues": ["node", "way", "relation"] },
+        "osmId": { "type": "integer" },
+        "source": { "type": "string", "knownValues": ["openstreetmap"] },
+        "name": {
+          "type": "string",
+          "description": "Place name at review time (OSM IDs can be renamed or deleted; denormalized for display)"
+        },
+        "location": {
+          "type": "ref", "ref": "#geoPoint",
+          "description": "Approximate point for map display without an OSM lookup"
+        }
+      }
+    },
+    "geoPoint": {
+      "type": "object",
+      "required": ["latitude", "longitude"],
+      "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 }
+      }
+    }
+  }
+}

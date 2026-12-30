@@ -1,0 +1,93 @@
+{
+  "version": 8,
+  "name": "Wayfinder Light",
+  "glyphs": "https://tiles.wayfinder.example/fonts/{fontstack}/{range}.pbf",
+  "sprite": "https://tiles.wayfinder.example/sprites/sprite",
+  "sources": {
+    "openmaptiles": {
+      "type": "vector",
+      "url": "__TILES_URL__",
+      "minzoom": 0,
+      "maxzoom": 14
+    }
+  },
+  "layers": [
+    { "id": "background", "type": "background", "paint": { "background-color": "#F1EEE7" } },
+    {
+      "id": "landcover-park", "type": "fill", "source": "openmaptiles", "source-layer": "landcover",
+      "filter": ["in", "class", "park", "wood", "grass"], "paint": { "fill-color": "#CDE8C4" }
+    },
+    {
+      "id": "water", "type": "fill", "source": "openmaptiles", "source-layer": "water",
+      "paint": { "fill-color": "#A9D3E6" }
+    },
+    {
+      "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
+      "paint": { "line-color": "#A9D3E6", "line-width": 2 }
+    },
+    {
+      "id": "landuse-built", "type": "fill", "source": "openmaptiles", "source-layer": "landuse",
+      "filter": ["in", "class", "residential", "suburb", "industrial"], "paint": { "fill-color": "#E9E4D8" }
+    },
+    {
+      "id": "building", "type": "fill", "source": "openmaptiles", "source-layer": "building",
+      "minzoom": 14, "paint": { "fill-color": "#DCD6C8", "fill-outline-color": "#C9C2B2" }
+    },
+    {
+      "id": "tunnel-minor", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["all", ["==", "brunnel", "tunnel"], ["in", "class", "minor", "service"]],
+      "paint": { "line-color": "#EDEAE0", "line-width": 1 }
+    },
+    {
+      "id": "road-minor", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["all", ["!has", "brunnel"], ["in", "class", "minor", "service", "street"]],
+      "paint": { "line-color": "#FFFFFF", "line-width": ["interpolate", ["linear"], ["zoom"], 13, 0.8, 16, 2.4] }
+    },
+    {
+      "id": "road-secondary", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["in", "class", "secondary", "tertiary"],
+      "paint": { "line-color": "#FFE9A8", "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.5, 16, 6] }
+    },
+    {
+      "id": "road-primary", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["in", "class", "primary", "trunk"],
+      "paint": { "line-color": "#F7C948", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 1.5, 16, 9] }
+    },
+    {
+      "id": "road-motorway", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["==", "class", "motorway"],
+      "paint": { "line-color": "#E8A33D", "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.2, 16, 11] }
+    },
+    {
+      "id": "road-rail", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["==", "class", "rail"], "paint": { "line-color": "#B5AFA2", "line-width": 1.2 }
+    },
+    {
+      "id": "road-path", "type": "line", "source": "openmaptiles", "source-layer": "transportation",
+      "filter": ["in", "class", "path", "pedestrian", "footway", "cycleway"],
+      "minzoom": 14, "paint": { "line-color": "#D8CDB8", "line-width": 1.2, "line-dasharray": [2, 2] }
+    },
+    {
+      "id": "boundary-country", "type": "line", "source": "openmaptiles", "source-layer": "boundary",
+      "filter": ["==", "admin_level", 2], "paint": { "line-color": "#9A9284", "line-width": 1.2, "line-dasharray": [4, 2] }
+    },
+    {
+      "id": "label-place", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
+      "layout": {
+        "text-field": "{name:latin}", "text-font": ["Noto Sans Regular"], "text-size": 12,
+        "text-anchor": "center", "symbol-sort-key": ["get", "rank"]
+      },
+      "paint": { "text-color": "#4A463C", "text-halo-color": "#F1EEE7", "text-halo-width": 1.5 }
+    },
+    {
+      "id": "label-poi", "type": "symbol", "source": "openmaptiles", "source-layer": "poi",
+      "minzoom": 15,
+      "layout": {
+        "text-field": "{name:latin}", "text-font": ["Noto Sans Regular"], "text-size": 11,
+        "text-offset": [0, 0.8], "text-anchor": "top", "icon-image": ["get", "class"],
+        "icon-allow-overlap": false
+      },
+      "paint": { "text-color": "#1C1C1E", "text-halo-color": "#F1EEE7", "text-halo-width": 1.5 }
+    }
+  ]
+}

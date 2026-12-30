@@ -1,0 +1,47 @@
+name: Wayfinder
+options:
+  bundleIdPrefix: app.wayfinder
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+packages:
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-native.git
+    # Check the latest release: https://github.com/maplibre/maplibre-native/releases
+    from: 6.6.0
+  GRDB:
+    url: https://github.com/groue/GRDB.swift.git
+    from: 6.29.0
+  ValhallaMobile:
+    url: https://github.com/Rallista/valhalla-mobile.git
+    # Exposes Valhalla 3.9.x as a static library (route, trace_route, trace_attributes, height, sources_to_targets)
+    from: 0.6.6
+
+targets:
+  Wayfinder:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+    dependencies:
+      - package: MapLibre
+      - package: GRDB
+      - package: ValhallaMobile
+    settings:
+      base:
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.10"
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_UILaunchScreen_Generation: true
+        # Map rendering is Metal-backed; require A12+ for smooth vector rendering
+        INFOPLIST_KEY_UIRequiredDeviceCapabilities: armv7
+    info:
+      path: App/Info.plist
+      properties:
+        NSLocationWhenInUseUsageDescription: "Your location is used to show your position on the map and guide you during navigation. All processing happens on your device."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Used for turn-by-turn navigation while your phone is locked. No location data ever leaves your device."
+        UISupportsDocumentTypes:
+          - LSItemContentTypes: [com.wayfinder.regionpack]
+        LSSupportsOpeningDocumentsInPlace: true
