@@ -35,13 +35,21 @@ wayfinder-starter/
 3. Open `Wayfinder.xcodeproj`, resolve packages (MapLibre, GRDB, valhalla-mobile), run on a device.
 
 The app compiles and runs with stubbed routing/search data. Integration points are marked
-`// TODO(integration)` with pointers to the exact upstream docs. The two real integration
-tasks are:
+`// TODO(integration)` with pointers to the exact upstream docs. Implemented integrations:
 
-- **Routing**: wire `ValhallaRouter` to the `valhalla-mobile` Swift package (route action against
-  on-device tiles). See `App/Sources/Routing/ValhallaRouter.swift`.
-- **Tiles**: the local tile server serves MBTiles today; swap in the protomaps PMTiles Swift
-  reader for single-file regions. See `App/Sources/Map/TileServer.swift`.
+- **Routing**: `ValhallaRouter` calls the `valhalla-mobile` engine (`route` and `height`
+  actions) against the region's `routing.tar` via `ValhallaConfig(tileExtractTar:)` —
+  the tar is memory-mapped in place, no extraction step.
+- **Tiles**: the local tile server serves both `map.mbtiles` (GRDB) and `map.pmtiles`
+  (via [pmtiles-swift](https://github.com/Xenoglyphiq/pmtiles-swift), single-file regions).
+- **Region install**: packs are unzipped with ZIPFoundation and every layer is
+  SHA-256-verified against the manifest before the region activates.
+- **Semantic search**: queries are embedded on-device with NaturalLanguage
+  (`NLContextualEmbedding`), with a deterministic hash fallback when the model
+  is unavailable. The index builder must use the same embedding space.
+
+Remaining marked TODOs: ATProto OAuth for reviews (`ATProtoReviewClient`) and the
+NSID coordination with cartes.app (`schemas/review.lexicon.json`).
 
 ## Quickstart (region data)
 
@@ -62,11 +70,11 @@ for the in-app downloader. Full details: [`docs/DATA_PIPELINE.md`](docs/DATA_PIP
 
 | Feature | State |
 |---|---|
-| OSM map rendering, offline | Working path: MapLibre + loopback tile server + bundled style |
-| Region downloads | Downloader with resume + SHA-256 verification; UI stub |
+| OSM map rendering, offline | Working path: MapLibre + loopback tile server + bundled style (MBTiles and PMTiles) |
+| Region downloads | Downloader with resume + SHA-256 verification; in-app import wired (Files, AirDrop, picker) |
 | Keyword search | Working against `search.sqlite` (FTS5, trigram, typo-tolerant) |
-| Semantic search | Fusion ranker implemented; needs embeddings in the index (builder supports it) |
-| Walk/bike/car routing | Protocol + UI ready; valhalla-mobile wiring is the marked TODO |
+| Semantic search | On-device query embeddings (NaturalLanguage) + RRF fusion; index builder needs the same model |
+| Walk/bike/car routing | Wired to valhalla-mobile (`route`, `height`) against the region's `routing.tar` |
 | Transit routing | Stub; Mobroute-via-gomobile plan documented in-file |
 | Bookmarks | Working store + KML/GeoJSON export; CloudKit sync stubbed |
 | Reviews | Local cache + outbox working; ATProto client skeleton + draft lexicon included |

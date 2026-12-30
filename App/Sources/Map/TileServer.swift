@@ -1,9 +1,11 @@
 import Foundation
 import Network
 import GRDB
+import PMTiles
+import PMTilesIO
 
 /// A loopback-only HTTP server that serves vector tiles to MapLibre from a local
-/// MBTiles (or PMTiles) file. MapLibre treats it like any tile source; nothing
+/// MBTiles or PMTiles file. MapLibre treats it like any tile source; nothing
 /// ever leaves the device because we bind to the loopback interface only.
 ///
 /// The served URL template is:  http://127.0.0.1:<port>/tiles/{z}/{x}/{y}
@@ -12,26 +14,39 @@ import GRDB
 ///   CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)
 ///   CREATE TABLE metadata (name TEXT, value TEXT)
 ///
-/// TODO(integration): for single-file PMTiles regions, swap the GRDB lookup for
-/// the official protomaps PMTiles Swift reader (https://github.com/protomaps/PMTiles,
-/// Swift package). The HTTP surface stays identical.
+/// PMTiles v3 archives are read with pmtiles-swift (FileSource is pread-based
+/// and safe to share across requests; the reader caches the root directory).
+/// MBTiles stores TMS y, PMTiles and MapLibre use XYZ — the flip happens per
+/// source. Tile payloads are served as stored; MapLibre transparently
+/// inflates tiles with gzip magic bytes.
 public final class TileServer {
     public static let shared = TileServer()
 
+    private enum Source {
+        case mbtiles(DatabasePool)
+        case pmtiles(PMTilesReader<FileSource>)
+    }
+
     private var listener: NWListener?
     private var connectionQueue = DispatchQueue(label: "tile.server")
-    private var dbPool: DatabasePool?
+    private var source: Source?
     private(set) public var port: UInt16 = 0
 
     private init() {}
 
-    /// Starts serving `map.mbtiles` from an installed region. Returns the style-usable
-    /// tile URL template (with the current port).
+    /// Starts serving the region's map layer (map.mbtiles or map.pmtiles).
+    /// Returns the style-usable tile URL template (with the current port).
     @discardableResult
-    public func start(serving mbtilesURL: URL) throws -> String {
-        stop()
-        let pool = try DatabasePool(path: mbtilesURL.path, readOnly: true)
-        dbPool = pool
+    public func start(serving tilesURL: URL) async throws -> String {
+        await stop()
+
+        switch tilesURL.pathExtension.lowercased() {
+        case "pmtiles":
+            let file = try FileSource(path: tilesURL.path)
+            source = .pmtiles(try await PMTilesReader(file))
+        default:
+            source = .mbtiles(try DatabasePool(path: tilesURL.path, readOnly: true))
+        }
 
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: 0) // loopback, ephemeral
@@ -57,7 +72,7 @@ public final class TileServer {
     public func stop() {
         listener?.cancel()
         listener = nil
-        dbPool = nil
+        source = nil
     }
 
     // MARK: - Connection handling (minimal HTTP/1.1)
@@ -86,22 +101,41 @@ public final class TileServer {
     }
 
     private func serve(path: String, to conn: NWConnection) {
-        // Expect /tiles/{z}/{x}/{y} — MBTiles stores TMS y, MapLibre asks XYZ.
+        // Expect /tiles/{z}/{x}/{y} in XYZ order.
         let comps = path.split(separator: "/").map(String.init)
         guard comps.count == 4, comps[0] == "tiles",
-              let z = Int(comps[1]), let x = Int(comps[2]), var y = Int(comps[3]) else {
+              let z = Int(comps[1]), let x = Int(comps[2]), let y = Int(comps[3]) else {
             respond(conn, status: "404 Not Found", contentType: "text/plain", body: Data("not found".utf8))
             return
         }
-        y = (1 << z) - 1 - y   // XYZ → TMS flip
 
-        let tile: Data? = try? dbPool?.read { db in
-            try Data.fetchOne(
-                db,
-                sql: "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?",
-                arguments: [z, x, y]
-            )
+        switch source {
+        case .mbtiles(let pool):
+            let tmsY = (1 << z) - 1 - y   // XYZ → TMS flip
+            let tile: Data? = try? pool.read { db in
+                try Data.fetchOne(
+                    db,
+                    sql: "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?",
+                    arguments: [z, x, tmsY]
+                )
+            }
+            respond(conn, tile: tile)
+
+        case .pmtiles(let reader):
+            Task {
+                // PMTiles addresses tiles in XYZ order directly.
+                let coord = TileCoord(z: UInt8(z), x: UInt32(x), y: UInt32(y))
+                let bytes = try? await reader.tile(coord)
+                respond(conn, tile: bytes.map { Data($0) })
+            }
+
+        case nil:
+            respond(conn, status: "503 Service Unavailable", contentType: "text/plain",
+                    body: Data("tile source not started".utf8))
         }
+    }
+
+    private func respond(_ conn: NWConnection, tile: Data?) {
         if let tile {
             respond(conn, status: "200 OK", contentType: "application/vnd.mapbox-vector-tile",
                     body: tile, cacheControl: "max-age=31536000, immutable")

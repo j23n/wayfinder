@@ -20,6 +20,9 @@ packages:
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     from: 0.9.19
+  PMTiles:
+    url: https://github.com/Xenoglyphiq/pmtiles-swift.git
+    from: 0.2.0
 
 targets:
   Wayfinder:
@@ -32,6 +35,10 @@ targets:
       - package: GRDB
       - package: ValhallaMobile
       - package: ZIPFoundation
+      - package: PMTiles
+        product: PMTiles
+      - package: PMTiles
+        product: PMTilesIO
     settings:
       base:
         MARKETING_VERSION: 0.1.0

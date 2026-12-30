@@ -72,7 +72,7 @@ struct MapScreen: View {
 
     private func activateFirstRegion() async {
         guard let region = regions.regions.first else { return }
-        styleURL = try? RegionStyleLoader.styleURL(for: region)
+        styleURL = try? await RegionStyleLoader.styleURL(for: region)
     }
 
     private func runSearch() {

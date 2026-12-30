@@ -29,11 +29,14 @@ struct MapLibreView: UIViewRepresentable {
 /// Builds a style URL for an installed region: rewrites the bundled style's
 /// tile source to the loopback tile server, entirely offline.
 enum RegionStyleLoader {
-    /// Copies style/wayfinder-light.json into the region dir with the tiles URL injected,
-    /// returns a file:// style URL MapLibre can load offline.
-    static func styleURL(for region: InstalledRegion) throws -> URL {
-        let template = try TileServer.shared.start(
-            serving: region.directoryURL.appendingPathComponent("map.mbtiles"))
+    /// Starts the loopback server on the region's map layer (map.mbtiles or
+    /// map.pmtiles, per the manifest), copies style/wayfinder-light.json into
+    /// the region dir with the tiles URL injected, and returns a file:// style
+    /// URL MapLibre can load offline.
+    static func styleURL(for region: InstalledRegion) async throws -> URL {
+        let mapFile = region.manifest.layers["map"]?.file ?? "map.mbtiles"
+        let template = try await TileServer.shared.start(
+            serving: region.directoryURL.appendingPathComponent(mapFile))
         let styleText = try String(contentsOf: BundledStyle.url, encoding: .utf8)
             .replacingOccurrences(of: "__TILES_URL__", with: template)
         let out = region.directoryURL.appendingPathComponent("style.active.json")
