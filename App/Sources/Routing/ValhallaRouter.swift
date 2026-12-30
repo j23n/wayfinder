@@ -1,55 +1,173 @@
 import Foundation
 import CoreLocation
+import Valhalla
 
 /// On-device routing via Valhalla, embedded through the `valhalla-mobile`
 /// Swift package (https://github.com/Rallista/valhalla-mobile).
 ///
-/// It builds Valhalla 3.9.x as a static iOS library and exposes the `route`,
-/// `trace_route`, `trace_attributes`, `height` and `sources_to_targets` actions
-/// against pre-parsed tiles stored on the device — exactly our region bundle's
-/// `routing.tar` (Valhalla graph tiles, built by scripts/valhalla/build_tiles.sh).
-///
-/// TODO(integration): the valhalla-mobile Swift API surface. The package exposes
-/// a route action taking (a) the path to the tileset directory and (b) a Valhalla
-/// JSON request (costing model + locations). Check `docs/` in the valhalla-mobile
-/// repo for the exact Swift function names and initialization (they ship a
-/// `Valhalla` module with a `RouteController`-style entry point; API names may
-/// differ per release). The shape below is the integration point:
-///
-///   let request: [String: Any] = [
-///       "costing": profile.valhallaCosting,        // "auto" | "bicycle" | "pedestrian"
-///       "costing_options": profile.valhallaCostingOptions,
-///       "locations": [
-///           ["lat": from.latitude, "lon": from.longitude],
-///           ["lat": to.latitude, "lon": to.longitude]
-///       ],
-///       "directions_options": ["language": locale.identifier]
-///   ]
-///   let result = try Valhalla.route(requestJSON, tilePath: region.routingTilePath)
-///   → parse result["trip"]["legs"][0]["maneuvers"] into [RouteStep]
-///
+/// The region pack ships `routing.tar` (Valhalla graph tiles, built by
+/// scripts/valhalla/build_tiles.sh). valhalla-mobile memory-maps that tar
+/// directly via `ValhallaConfig(tileExtractTar:)` — no extraction needed.
+/// One graph serves the auto, bicycle and pedestrian costing models.
 public final class ValhallaRouter: Router {
-    private let routingTilePath: String   // directory containing valhalla tiles ("routing/")
+    private let engine: Valhalla
 
-    public init(region: InstalledRegion) {
-        // The region pack stores tiles in routing.tar; extract once at install time.
-        self.routingTilePath = region.directoryURL
-            .appendingPathComponent("routing", isDirectory: true).path
+    public init(region: InstalledRegion) throws {
+        let tarURL = region.directoryURL.appendingPathComponent("routing.tar")
+        guard FileManager.default.fileExists(atPath: tarURL.path) else {
+            throw RoutingError.regionMissing
+        }
+        let config = try ValhallaConfig(tileExtractTar: tarURL)
+        self.engine = try Valhalla(config, configName: "wayfinder-\(region.id).json")
     }
 
     public func route(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D,
                       profile: TravelProfile) async throws -> RouteResult {
-        // TODO(integration): replace body with the valhalla-mobile call sketched above.
-        throw RoutingError.notIntegrated
+        let request = RouteRequest(
+            locations: [
+                RoutingWaypoint(lat: from.latitude, lon: from.longitude),
+                RoutingWaypoint(lat: to.latitude, lon: to.longitude),
+            ],
+            costing: profile.costingModel,
+            units: .km
+        )
+        // The engine is synchronous and serialized behind an internal lock;
+        // keep it off the main thread.
+        let response: RouteResponse = try await run {
+            try self.engine.route(request: request)
+        }
+        return try Self.routeResult(from: response, profile: profile)
     }
 
     public func elevation(along: [CLLocationCoordinate2D]) async throws -> [Double] {
-        // TODO(integration): valhalla-mobile `height` action against the same tiles.
-        throw RoutingError.notIntegrated
+        guard !along.isEmpty else { return [] }
+        let request = HeightRequest(
+            shape: along.map { Coordinate(lat: $0.latitude, lon: $0.longitude) }
+        )
+        let response: HeightResponse = try await run {
+            try self.engine.height(request: request)
+        }
+        return (response.height ?? []).compactMap { $0 }
+    }
+
+    private func run<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { try body() }.value
+    }
+
+    // MARK: - Response mapping
+
+    private static func routeResult(from response: RouteResponse, profile: TravelProfile) throws -> RouteResult {
+        let trip = response.trip
+        guard trip.status == 0 else { throw RoutingError.noRoute }
+
+        var steps: [RouteStep] = []
+        var geometry: [CLLocationCoordinate2D] = []
+
+        for leg in trip.legs {
+            let shape = ValhallaPolyline.decode6(leg.shape)
+            geometry.append(contentsOf: shape)
+            for maneuver in leg.maneuvers {
+                let location = shape.indices.contains(maneuver.beginShapeIndex)
+                    ? shape[maneuver.beginShapeIndex]
+                    : shape.last
+                steps.append(RouteStep(
+                    maneuver: RouteStep.Maneuver(valhallaType: maneuver.type),
+                    instruction: maneuver.instruction,
+                    distanceMeters: maneuver.length * 1000,   // leg units are km
+                    durationSeconds: maneuver.time,
+                    location: location
+                ))
+            }
+        }
+
+        return RouteResult(
+            profile: profile,
+            distanceMeters: trip.summary.length * 1000,       // km → m
+            durationSeconds: trip.summary.time,
+            steps: steps,
+            geometry: geometry
+        )
     }
 }
 
-/// Keeps the app runnable before the Valhalla wiring is done: straight-line route.
+// MARK: - Valhalla maneuver type mapping
+
+extension RouteStep.Maneuver {
+    /// Valhalla's numeric maneuver types (valhalla/docs/api/turn-by-turn):
+    /// 1 depart, 2 arrive, 4 continue, 5 slight right, 6 right, 7 sharp right,
+    /// 8 reverse, 9 sharp left, 10 left, 11 slight left, 12 stay straight,
+    /// 13 stay right, 14 stay left, 15 merge, 16/17 roundabout, 18/19 ferry.
+    init(valhallaType: Int) {
+        switch valhallaType {
+        case 1: self = .depart
+        case 2: self = .arrive
+        case 5, 13: self = .slightRight
+        case 6, 7: self = .turnRight
+        case 8: self = .uTurn
+        case 9, 14: self = .slightLeft
+        case 10: self = .turnLeft
+        default: self = .straight
+        }
+    }
+}
+
+extension TravelProfile {
+    var costingModel: CostingModel {
+        switch self {
+        case .walk: .pedestrian
+        case .bike: .bicycle
+        case .car: .auto
+        }
+    }
+}
+
+// MARK: - Encoded polyline (6-digit precision)
+
+enum ValhallaPolyline {
+    /// Decodes a Google-style encoded polyline with 1e6 precision (polyline6).
+    static func decode6(_ encoded: String) -> [CLLocationCoordinate2D] {
+        decode(encoded, precision: 1_000_000)
+    }
+
+    private static func decode(_ encoded: String, precision: Double) -> [CLLocationCoordinate2D] {
+        var coordinates: [CLLocationCoordinate2D] = []
+        let bytes = Array(encoded.utf8)
+        var index = 0
+        var lat = 0.0, lon = 0.0
+
+        while index < bytes.count {
+            guard let (dLat, next) = decodeValue(bytes, from: index) else { break }
+            lat += dLat
+            guard let (dLon, next2) = decodeValue(bytes, from: next) else { break }
+            lon += dLon
+            coordinates.append(CLLocationCoordinate2D(
+                latitude: lat / precision, longitude: lon / precision))
+            index = next2
+        }
+        return coordinates
+    }
+
+    /// One zigzagged varint in Google's ASCII-safe encoding: chunks of 5 bits
+    /// offset by 63, bit 0x20 (after the offset) marks continuation.
+    private static func decodeValue(_ bytes: [UInt8], from index: Int) -> (Double, Int)? {
+        var result = 0
+        var shift = 0
+        var i = index
+        while i < bytes.count {
+            let chunk = Int(bytes[i]) - 63
+            i += 1
+            result |= (chunk & 0x1F) << shift
+            shift += 5
+            if chunk < 0x20 {
+                let value = (result & 1) == 1 ? ~(result >> 1) : (result >> 1)
+                return (Double(value), i)
+            }
+        }
+        return nil
+    }
+}
+
+/// Keeps the app runnable before a region is installed: straight-line route.
 public final class StubRouter: Router {
     public init() {}
 
@@ -73,16 +191,6 @@ public final class StubRouter: Router {
 
     public func elevation(along: [CLLocationCoordinate2D]) async throws -> [Double] {
         along.map { _ in 0 }
-    }
-}
-
-extension TravelProfile {
-    var valhallaCosting: String {
-        switch self {
-        case .walk: "pedestrian"
-        case .bike: "bicycle"
-        case .car: "auto"
-        }
     }
 }
 
