@@ -17,6 +17,9 @@ packages:
     url: https://github.com/Rallista/valhalla-mobile.git
     # Exposes Valhalla 3.9.x as a static library (route, trace_route, trace_attributes, height, sources_to_targets)
     from: 0.6.6
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    from: 0.9.19
 
 targets:
   Wayfinder:
@@ -28,6 +31,7 @@ targets:
       - package: MapLibre
       - package: GRDB
       - package: ValhallaMobile
+      - package: ZIPFoundation
     settings:
       base:
         MARKETING_VERSION: 0.1.0
@@ -45,3 +49,13 @@ targets:
         UISupportsDocumentTypes:
           - LSItemContentTypes: [com.wayfinder.regionpack]
         LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Wayfinder Region Pack
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.wayfinder.regionpack]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.wayfinder.regionpack
+            UTTypeDescription: Wayfinder Region Pack
+            UTTypeConformsTo: [public.zip-archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [wayfinderpack]

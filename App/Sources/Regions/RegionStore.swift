@@ -1,4 +1,6 @@
 import Foundation
+import CryptoKit
+import ZIPFoundation
 
 /// Owns installed regions on disk.
 ///
@@ -37,12 +39,27 @@ public final class RegionStore: ObservableObject {
     // MARK: - Install / remove
 
     /// Installs a .wayfinderpack (a zip) from a local URL (Files app, AirDrop, import picker).
+    ///
+    /// Every layer's SHA-256 is verified against the manifest before the region
+    /// is activated; a failed layer aborts and leaves nothing behind.
     public func install(packURL: URL) throws -> InstalledRegion {
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appendingPathComponent("pack-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: temp) }
         try fm.unzipItem(at: packURL, to: temp)
 
-        let manifestURL = temp.appendingPathComponent("manifest.json")
+        // Packs zipped from a folder may nest everything one level down.
+        var packRoot = temp
+        if !fm.fileExists(atPath: packRoot.appendingPathComponent("manifest.json").path),
+           let entries = try? fm.contentsOfDirectory(atPath: temp.path), entries.count == 1 {
+            let candidate = temp.appendingPathComponent(entries[0])
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                packRoot = candidate
+            }
+        }
+
+        let manifestURL = packRoot.appendingPathComponent("manifest.json")
         guard let manifestData = fm.contents(atPath: manifestURL.path) else {
             throw RegionError.malformedPack("manifest.json missing")
         }
@@ -51,16 +68,24 @@ public final class RegionStore: ObservableObject {
         let dest = regionDirectory(manifest.id)
         if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-        for layer in manifest.layers.values {
-            let from = temp.appendingPathComponent(layer.file)
+
+        for (key, layer) in manifest.layers {
+            let from = packRoot.appendingPathComponent(layer.file)
             guard fm.fileExists(atPath: from.path) else {
                 throw RegionError.malformedPack("layer \(layer.file) missing")
             }
+            let digest = try Self.sha256(of: from)
+            guard digest == layer.sha256.lowercased() else {
+                try? fm.removeItem(at: dest)
+                throw RegionError.checksumMismatch(layer: layer.file)
+            }
             try fm.copyItem(at: from, to: dest.appendingPathComponent(layer.file))
         }
-        try fm.removeItem(at: temp)
 
-        // TODO(integration): verify SHA-256 of each layer against the manifest before activation.
+        // Persist the manifest inside the region directory — refresh() reads it back.
+        try JSONEncoder.dateAware.encode(manifest)
+            .write(to: dest.appendingPathComponent("manifest.json"))
+
         let region = InstalledRegion(manifest: manifest, directoryURL: dest)
         refresh()
         return region
@@ -89,11 +114,24 @@ public final class RegionStore: ObservableObject {
 
     public enum RegionError: LocalizedError {
         case malformedPack(String)
+        case checksumMismatch(layer: String)
         public var errorDescription: String? {
             switch self {
             case .malformedPack(let why): return "Invalid region pack: \(why)"
+            case .checksumMismatch(let layer): return "Checksum mismatch for \(layer); the pack is corrupt"
             }
         }
+    }
+
+    /// Streaming SHA-256 of a file (region layers can be gigabytes).
+    static func sha256(of file: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -112,21 +150,5 @@ extension JSONEncoder {
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.sortedKeys]
         return e
-    }
-}
-
-private extension FileManager {
-    /// Minimal zip extraction. In the real app, use ZIPFoundation (SPM: https://github.com/weichsel/ZIPFoundation).
-    /// TODO(integration): add ZIPFoundation to project.yml and replace this.
-    func unzipItem(at archiveURL: URL, to destination: URL) throws {
-        try createDirectory(at: destination, withIntermediateDirectories: true)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        process.arguments = ["-q", "-o", archiveURL.path, "-d", destination.path]
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
     }
 }

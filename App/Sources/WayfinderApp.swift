@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct WayfinderApp: App {
@@ -19,6 +20,12 @@ struct WayfinderApp: App {
             .environmentObject(regions)
             .environmentObject(bookmarks ?? BookmarkStorePlaceholder.shared)
             .environmentObject(reviews ?? ReviewStorePlaceholder.shared)
+            .onOpenURL { url in
+                guard ["wayfinderpack", "zip"].contains(url.pathExtension.lowercased()) else { return }
+                Task.detached(priority: .userInitiated) {
+                    _ = try? regions.install(packURL: url)
+                }
+            }
         }
     }
 }
@@ -60,7 +67,9 @@ struct SavedScreen: View {
 
 struct SettingsScreen: View {
     @EnvironmentObject var regions: RegionStore
-    @State private var packURL: URL?
+    @State private var showImporter = false
+    @State private var isInstalling = false
+    @State private var installError: String?
 
     var body: some View {
         NavigationStack {
@@ -82,6 +91,19 @@ struct SettingsScreen: View {
                     if regions.regions.isEmpty {
                         Text("No regions installed").foregroundStyle(.secondary)
                     }
+                    Button {
+                        showImporter = true
+                    } label: {
+                        HStack {
+                            if isInstalling {
+                                ProgressView().padding(.trailing, 4)
+                            } else {
+                                Image(systemName: "square.and.arrow.down").padding(.trailing, 4)
+                            }
+                            Text(isInstalling ? "Importing…" : "Import region pack…")
+                        }
+                    }
+                    .disabled(isInstalling)
                 }
                 Section("About") {
                     LabeledContent("Map data", value: "© OpenStreetMap contributors")
@@ -89,8 +111,43 @@ struct SettingsScreen: View {
                 }
             }
             .navigationTitle("Settings")
-            .fileImporter(isPresented: .constant(false), allowedContentTypes: [.zip]) { _ in }
+            .fileImporter(isPresented: $showImporter,
+                          allowedContentTypes: [.wayfinderPack]) { result in
+                if case .success(let url) = result { install(url) }
+            }
+            .alert("Import failed",
+                   isPresented: Binding(get: { installError != nil },
+                                        set: { if !$0 { installError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(installError ?? "")
+            }
         }
+    }
+
+    /// Installs off the main thread (packs can be gigabytes); the security-scoped
+    /// resource stays open for the whole copy.
+    private func install(_ url: URL) {
+        guard !isInstalling else { return }
+        isInstalling = true
+        let store = regions
+        Task.detached(priority: .userInitiated) {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            do {
+                _ = try store.install(packURL: url)
+            } catch {
+                await MainActor.run { self.installError = error.localizedDescription }
+            }
+            await MainActor.run { self.isInstalling = false }
+        }
+    }
+}
+
+extension UTType {
+    /// The exported type for .wayfinderpack region bundles (falls back to zip).
+    static var wayfinderPack: UTType {
+        UTType(filenameExtension: "wayfinderpack") ?? .zip
     }
 }
 
