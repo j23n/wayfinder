@@ -26,7 +26,11 @@ valhalla_build_config \
 # Build routing tiles (auto + pedestrian + bicycle costing all live in the same graph).
 valhalla_build_tiles -c "$OUT/valhalla.json" "$PBF"
 
-# Tar the tile dir: the region pack ships routing.tar, extracted at install time.
-tar -cf "$OUT/routing.tar" -C "$OUT" tiles valhalla.json
+# Tar the tile dir: the region pack ships routing.tar, consumed directly by
+# valhalla-mobile's tileExtractTar. Entry names must be RELATIVE TO the tiles
+# directory (e.g. 2/000/753/073.gph) — the same layout valhalla_build_extract
+# produces — no "tiles/" prefix.
+( cd "$OUT/tiles" && find . -type f -name '*.gph' | sed 's|^\./||' \
+    | tar -cf "$OUT/routing.tar" -T - )
 
 echo "✓ routing tiles → $OUT/routing.tar"
