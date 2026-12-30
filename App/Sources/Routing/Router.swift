@@ -64,7 +64,7 @@ public protocol Router {
 }
 
 /// CLLocationCoordinate2D is not Codable; encode as [lat, lon] pairs.
-extension CLLocationCoordinate2D: Codable {
+extension CLLocationCoordinate2D: Codable, Hashable {
     public init(from decoder: Decoder) throws {
         var container = try decoder.unkeyedContainer()
         let lat = try container.decode(Double.self)
@@ -76,5 +76,14 @@ extension CLLocationCoordinate2D: Codable {
         var container = encoder.unkeyedContainer()
         try container.encode(latitude)
         try container.encode(longitude)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(latitude)
+        hasher.combine(longitude)
+    }
+
+    public static func == (lhs: CLLocationCoordinate2D, rhs: CLLocationCoordinate2D) -> Bool {
+        lhs.latitude == rhs.latitude && lhs.longitude == rhs.longitude
     }
 }

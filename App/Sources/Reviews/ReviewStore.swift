@@ -104,17 +104,17 @@ public final class ReviewStore: ObservableObject {
 
     /// Called when connectivity returns (NWPathMonitor, scenePhase .active).
     public func syncOutbox() async {
-        let pending = (try? db.read { db in try PendingReview.order(Column("queuedAt")).fetchAll(db) }) ?? []
+        let pending = (try? await db.read { db in try PendingReview.order(Column("queuedAt")).fetchAll(db) }) ?? []
         for item in pending {
             do {
                 try await client.publish(item.review)
-                _ = try? db.write { db in
+                _ = try? await db.write { db in
                     try PendingReview.deleteOne(db, key: item.review.id.uuidString)
                     try db.execute(sql: "UPDATE review SET synced_at = ? WHERE id = ?",
                                    arguments: [Date(), item.review.id.uuidString])
                 }
             } catch {
-                _ = try? db.write { db in
+                _ = try? await db.write { db in
                     try db.execute(sql: "UPDATE outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?",
                                    arguments: [error.localizedDescription, item.review.id.uuidString])
                 }
@@ -128,7 +128,9 @@ public final class ReviewStore: ObservableObject {
     public func importSnapshot(from region: InstalledRegion) throws {
         let path = region.directoryURL.appendingPathComponent("reviews.sqlite").path
         guard FileManager.default.fileExists(atPath: path) else { return }
-        let source = try DatabaseQueue(path: path, readOnly: true)
+        var config = Configuration()
+        config.readonly = true
+        let source = try DatabaseQueue(path: path, configuration: config)
         let rows = try source.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM review")
         }

@@ -128,8 +128,8 @@ public final class BookmarkStore: ObservableObject {
     }
 }
 
-// GRDB persistence for Bookmark
-extension Bookmark: Codable, FetchableRecord, PersistableRecord {
+// GRDB persistence for Bookmark. (Bookmark itself is already Codable.)
+extension Bookmark: FetchableRecord, PersistableRecord {
     public static let databaseTableName = "bookmark"
 
     public init(row: Row) {

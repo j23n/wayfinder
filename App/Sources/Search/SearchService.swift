@@ -16,7 +16,9 @@ public final class SearchService {
 
     public init(region: InstalledRegion) throws {
         let path = region.directoryURL.appendingPathComponent("search.sqlite").path
-        db = try DatabaseQueue(path: path, readOnly: true)
+        var config = Configuration()
+        config.readonly = true
+        db = try DatabaseQueue(path: path, configuration: config)
     }
 
     public func search(_ query: String, limit: Int = 20) -> [SearchHit] {
