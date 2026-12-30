@@ -7,10 +7,11 @@ WORK ?= build/$(REGION)
 DIST ?= dist
 ZOOMS ?= 0-14
 
-.PHONY: region clean fetch tiles routing search transit
+.PHONY: region clean fetch tiles routing search embed transit
 
 region: fetch tiles routing search
 	@bash scripts/build_region.sh "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+	@$(MAKE) embed
 
 fetch:
 	@mkdir -p "$(WORK)"
@@ -24,6 +25,11 @@ routing: fetch
 
 search: fetch
 	@bash scripts/build_region.sh --search-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+
+# Semantic embeddings matching the app's on-device query embedder (run on macOS).
+LANGUAGE ?= en
+embed:
+	@swift scripts/search/embed_places.swift --db "$(WORK)/search.sqlite" --language "$(LANGUAGE)"
 
 transit:
 	@bash scripts/build_region.sh --transit-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
