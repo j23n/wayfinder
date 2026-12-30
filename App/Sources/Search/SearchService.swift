@@ -1,6 +1,7 @@
 import Foundation
 import GRDB
 import CoreLocation
+import NaturalLanguage
 
 /// Hybrid on-device search over the region's `search.sqlite`.
 ///
@@ -94,6 +95,7 @@ public final class SearchService {
             for row in rows {
                 guard let vec = row["vec"] as? Data else { continue }
                 let candidate = vec.toFloat16Array(dim: row["dim"])
+                guard candidate.count == queryVec.count else { continue }   // model mismatch: skip
                 let sim = SemanticRanker.cosine(queryVec, candidate)
                 scored.append((SearchHit(place: place(row: row), origin: .semantic, score: sim), sim))
             }
@@ -135,18 +137,70 @@ public final class SearchService {
 
 /// Produces an embedding vector for the user's query, fully on-device.
 ///
-/// TODO(integration): two options, in order of preference:
-/// 1. Apple NaturalLanguage: `NLContextualEmbedding` (multilingual, on-device, no model
-///    to ship) — https://developer.apple.com/documentation/naturallanguage/nlcontextualembedding
-///    Use the SAME embedding space as the index builder, or re-run the builder with the
-///    matching model.
-/// 2. A quantized Core ML MiniLM converted with coremltools, matching
-///    scripts/search/build_search_index.py's `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`.
-/// The index builder must embed POIs with the identical model.
+/// Uses Apple's NaturalLanguage contextual embedding (multilingual transformer,
+/// on-device, no model to ship), mean-pooled over tokens. The index builder
+/// must embed POIs with the SAME model — i.e. run
+/// scripts/search/build_search_index.py on macOS against the NaturalLanguage
+/// embedding, or re-embed the query with the builder's model via Core ML.
+/// When the query vector's dimension does not match the index's, the semantic
+/// channel silently yields nothing (cosine guards on equal length), and
+/// keyword search alone still answers.
 enum QueryEmbedder {
+    private static let lock = NSLock()
+    private static var cached: NLContextualEmbedding?
+
     static func embed(_ text: String) -> [Float]? {
-        // Stub: deterministic hash embedding so the pipeline is testable end-to-end.
-        // Replace with a real model before shipping; see TODO(integration) above.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let vector = naturalLanguageEmbed(trimmed) { return vector }
+        return hashEmbed(trimmed)   // last-resort fallback so the pipeline stays testable
+    }
+
+    // MARK: Apple NaturalLanguage (preferred)
+
+    private static func naturalLanguageEmbed(_ text: String) -> [Float]? {
+        let language = dominantLanguage(of: text) ?? .english
+        guard let embedding = model(for: language) else { return nil }
+        guard embedding.hasAvailableAssets else { return nil }
+        let result: NLContextualEmbeddingResult
+        do {
+            try embedding.load()
+            result = try embedding.embeddingResult(for: text, language: nil)
+        } catch { return nil }
+
+        var acc = [Double](repeating: 0, count: embedding.dimension)
+        var count = 0
+        result.enumerateTokenVectors(in: text.startIndex..<text.endIndex) { vector, _ in
+            for (i, v) in vector.enumerated() where i < acc.count { acc[i] += v }
+            count += 1
+            return count <= 512   // model maximumSequenceLength guard
+        }
+        guard count > 0 else { return nil }
+        var mean = acc.map { Float($0 / Double(count)) }
+        let norm = sqrt(mean.reduce(0) { $0 + $1 * $1 })
+        guard norm > 0 else { return nil }
+        for i in mean.indices { mean[i] /= norm }
+        return mean
+    }
+
+    private static func model(for language: NLLanguage) -> NLContextualEmbedding? {
+        lock.lock(); defer { lock.unlock() }
+        if let cached { return cached }
+        guard let embedding = NLContextualEmbedding(language: language)
+                ?? NLContextualEmbedding(language: .english) else { return nil }
+        cached = embedding
+        return embedding
+    }
+
+    private static func dominantLanguage(of text: String) -> NLLanguage? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        return recognizer.dominantLanguage
+    }
+
+    // MARK: Deterministic hash embedding (fallback for devices without the model)
+
+    private static func hashEmbed(_ text: String) -> [Float]? {
         var vec = [Float](repeating: 0, count: 384)
         for token in text.lowercased().split(separator: " ") {
             var hash = UInt64(5381)
