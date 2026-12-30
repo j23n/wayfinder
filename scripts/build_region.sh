@@ -51,6 +51,8 @@ fi
 if [[ "$MODE" == "all" || "$MODE" == "routing" ]]; then
   echo "▶ valhalla build_tiles → $WORK/routing/"
   bash "$(dirname "$0")/valhalla/build_tiles.sh" "$PBF" "$WORK/routing"
+  # The manifest expects routing.tar at the work root.
+  mv "$WORK/routing/routing.tar" "$WORK/routing.tar"
 fi
 
 # 4) Search index (FTS5 + embeddings)
@@ -123,7 +125,12 @@ with open(os.path.join(work, "manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2)
 
 out = os.path.join(dist, f"{region}.wayfinderpack")
-subprocess.run(["zip", "-q", "-r", "-j", out, work], check=True)
+# Zip only the manifest and the layers it references — not the whole work dir
+# (which also holds the .osm.pbf extract, the untarred routing/ tiles and
+# tilemaker's tilestore).
+files = [os.path.join(work, "manifest.json")] + \
+       [os.path.join(work, layer["file"]) for layer in layers.values()]
+subprocess.run(["zip", "-q", "-j", out] + files, check=True)
 print(f"✓ {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
 EOF
 fi
