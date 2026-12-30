@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 @main
 struct WayfinderApp: App {
     @StateObject private var regions = RegionStore.shared
-    @StateObject private var bookmarks = try? BookmarkStore.shared
-    @StateObject private var reviews = try? ReviewStore.shared
+    @StateObject private var bookmarks = BookmarkStore.shared
+    @StateObject private var reviews = ReviewStore.shared
 
     var body: some Scene {
         WindowGroup {
@@ -18,8 +18,8 @@ struct WayfinderApp: App {
                     .tabItem { Label("Settings", systemImage: "gearshape") }
             }
             .environmentObject(regions)
-            .environmentObject(bookmarks ?? BookmarkStorePlaceholder.shared)
-            .environmentObject(reviews ?? ReviewStorePlaceholder.shared)
+            .environmentObject(bookmarks)
+            .environmentObject(reviews)
             .onOpenURL { url in
                 guard ["wayfinderpack", "zip"].contains(url.pathExtension.lowercased()) else { return }
                 Task.detached(priority: .userInitiated) {
@@ -149,16 +149,4 @@ extension UTType {
     static var wayfinderPack: UTType {
         UTType(filenameExtension: "wayfinderpack") ?? .zip
     }
-}
-
-/// Fallbacks so the app still runs if a store failed to open.
-private final class BookmarkStorePlaceholder: ObservableObject {
-    static let shared = BookmarkStorePlaceholder()
-    @Published var bookmarks: [Bookmark] = []
-    func remove(id: UUID) {}
-    func exportKML() throws -> String { "" }
-}
-private final class ReviewStorePlaceholder: ObservableObject {
-    static let shared = ReviewStorePlaceholder()
-    @Published var outboxCount = 0
 }

@@ -9,7 +9,17 @@ import CoreLocation
 /// across ATmosphere apps). The store is intentionally sync-agnostic: sync layers
 /// read the same tables.
 public final class BookmarkStore: ObservableObject {
-    public static let shared = BookmarkStore()
+    /// The shared store; falls back to an in-memory database when the on-disk
+    /// one cannot be opened, so the app keeps running.
+    public static let shared: BookmarkStore = {
+        guard let store = try? BookmarkStore() else {
+            guard let memory = try? BookmarkStore(inMemory: true) else {
+                fatalError("BookmarkStore could not be opened even in memory")
+            }
+            return memory
+        }
+        return store
+    }()
 
     @Published public private(set) var bookmarks: [Bookmark] = []
 
@@ -102,7 +112,8 @@ public final class BookmarkStore: ObservableObject {
             "osm_id":\(b.osmID.map(String.init) ?? "null"),"tags":\(jsonString(b.tags.joined(separator: ",")))}}
             """
         }
-        return "{\"type\":\"FeatureCollection\",\"features":[\(features.joined(separator: ","))]}"
+        let joined = features.joined(separator: ",")
+        return "{\"type\":\"FeatureCollection\",\"features\":[\(joined)]}"
     }
 
     private func escapeXML(_ s: String) -> String {

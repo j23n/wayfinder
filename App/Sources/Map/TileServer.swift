@@ -23,7 +23,7 @@ public final class TileServer {
     public static let shared = TileServer()
 
     private enum Source {
-        case mbtiles(DatabasePool)
+        case mbtiles(DatabaseQueue)
         case pmtiles(PMTilesReader<FileSource>)
     }
 
@@ -38,14 +38,16 @@ public final class TileServer {
     /// Returns the style-usable tile URL template (with the current port).
     @discardableResult
     public func start(serving tilesURL: URL) async throws -> String {
-        await stop()
+        stop()
 
         switch tilesURL.pathExtension.lowercased() {
         case "pmtiles":
             let file = try FileSource(path: tilesURL.path)
             source = .pmtiles(try await PMTilesReader(file))
         default:
-            source = .mbtiles(try DatabasePool(path: tilesURL.path, readOnly: true))
+            var config = Configuration()
+            config.readonly = true
+            source = .mbtiles(try DatabaseQueue(path: tilesURL.path, configuration: config))
         }
 
         let params = NWParameters.tcp
@@ -54,17 +56,31 @@ public final class TileServer {
         let listener = try NWListener(using: params, on: 0)
         self.listener = listener
 
-        let ready = DispatchSemaphore(value: 0)
         listener.newConnectionHandler = { [weak self] conn in
             self?.handle(conn)
         }
-        listener.stateUpdateHandler = { state in
-            if case .ready = state { ready.signal() }
-            if case .failed = state { ready.signal() }
+
+        let assignedPort: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            var resumed = false
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if !resumed {
+                        resumed = true
+                        continuation.resume(returning: listener.port?.rawValue ?? 0)
+                    }
+                case .failed:
+                    if !resumed {
+                        resumed = true
+                        continuation.resume(throwing: TileServerError.startFailed)
+                    }
+                default:
+                    break
+                }
+            }
+            listener.start(queue: connectionQueue)
         }
-        listener.start(queue: connectionQueue)
-        _ = ready.wait(timeout: .now() + 5)
-        port = listener.port?.rawValue ?? 0
+        port = assignedPort
         guard port != 0 else { throw TileServerError.startFailed }
         return "http://127.0.0.1:\(port)/tiles/{z}/{x}/{y}"
     }
@@ -110,9 +126,9 @@ public final class TileServer {
         }
 
         switch source {
-        case .mbtiles(let pool):
+        case .mbtiles(let queue):
             let tmsY = (1 << z) - 1 - y   // XYZ → TMS flip
-            let tile: Data? = try? pool.read { db in
+            let tile: Data? = try? queue.read { db in
                 try Data.fetchOne(
                     db,
                     sql: "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?",

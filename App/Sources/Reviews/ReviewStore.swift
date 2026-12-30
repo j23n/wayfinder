@@ -8,7 +8,17 @@ import GRDB
 ///   review(id, osm_type, osm_id, rating, text, author_did, author_handle, created_at, synced_at)
 ///   outbox(id, review_json, queued_at, attempts, last_error)
 public final class ReviewStore: ObservableObject {
-    public static let shared = ReviewStore()
+    /// The shared store; falls back to an in-memory database when the on-disk
+    /// one cannot be opened, so the app keeps running.
+    public static let shared: ReviewStore = {
+        guard let store = try? ReviewStore() else {
+            guard let memory = try? ReviewStore(inMemory: true) else {
+                fatalError("ReviewStore could not be opened even in memory")
+            }
+            return memory
+        }
+        return store
+    }()
 
     @Published public private(set) var outboxCount = 0
 

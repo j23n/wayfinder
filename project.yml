@@ -7,16 +7,23 @@ options:
 
 packages:
   MapLibre:
-    url: https://github.com/maplibre/maplibre-native.git
-    # Check the latest release: https://github.com/maplibre/maplibre-native/releases
-    from: 6.6.0
+    # Official SPM distribution (maplibre-native itself has no semver tags).
+    # Binary-only, so resolution is fast; releases: https://github.com/maplibre/maplibre-gl-native-distribution/releases
+    url: https://github.com/maplibre/maplibre-gl-native-distribution.git
+    from: 6.6.0   # resolves to the newest 6.x (6.31.0); bump to 7.0.0 when adopting MapLibre 7
   GRDB:
     url: https://github.com/groue/GRDB.swift.git
     from: 6.29.0
   ValhallaMobile:
     url: https://github.com/Rallista/valhalla-mobile.git
-    # Exposes Valhalla 3.9.x as a static library (route, trace_route, trace_attributes, height, sources_to_targets)
+    # Product is named Valhalla (module `import Valhalla`); exposes Valhalla 3.9.x
+    # as a static library (route, trace_route, trace_attributes, height, sources_to_targets)
     from: 0.6.6
+  ValhallaModels:
+    # Request/response models + config models; the Valhalla module does not
+    # re-export them, so the app target imports them directly.
+    url: https://github.com/Rallista/valhalla-openapi-models-swift.git
+    from: 0.6.0
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation.git
     from: 0.9.19
@@ -34,6 +41,11 @@ targets:
       - package: MapLibre
       - package: GRDB
       - package: ValhallaMobile
+        product: Valhalla
+      - package: ValhallaModels
+        product: ValhallaModels
+      - package: ValhallaModels
+        product: ValhallaConfigModels
       - package: ZIPFoundation
       - package: PMTiles
         product: PMTiles

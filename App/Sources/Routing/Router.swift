@@ -62,3 +62,19 @@ public protocol Router {
     /// Elevation samples along a path (for bike/hike profiles).
     func elevation(along: [CLLocationCoordinate2D]) async throws -> [Double]
 }
+
+/// CLLocationCoordinate2D is not Codable; encode as [lat, lon] pairs.
+extension CLLocationCoordinate2D: Codable {
+    public init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        let lat = try container.decode(Double.self)
+        let lon = try container.decode(Double.self)
+        self.init(latitude: lat, longitude: lon)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.unkeyedContainer()
+        try container.encode(latitude)
+        try container.encode(longitude)
+    }
+}

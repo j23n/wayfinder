@@ -1,6 +1,8 @@
 import Foundation
 import CoreLocation
 import Valhalla
+import ValhallaModels
+import ValhallaConfigModels
 
 /// On-device routing via Valhalla, embedded through the `valhalla-mobile`
 /// Swift package (https://github.com/Rallista/valhalla-mobile).
