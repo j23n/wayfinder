@@ -42,9 +42,12 @@ What happens (see `scripts/build_region.sh`):
 4. **Search**: `build_search_index.py` → `search.sqlite`:
    - `place` table (all named POIs, coordinates, category, address, semantic hints),
    - `place_fts` (FTS5, trigram tokenizer → typo tolerance in any language),
-   - `embedding` (float16 vectors, `paraphrase-multilingual-MiniLM-L12-v2` by default).
-     **The app's query embedder must use the same model** — see the `QueryEmbedder`
-     TODO in `App/Sources/Search/SearchService.swift`.
+   - `embedding` (float16 vectors). **The app's query embedder must use the same
+     model**: run `swift scripts/search/embed_places.swift --db search.sqlite
+     --language <lang>` on a Mac — it embeds with the same NaturalLanguage
+     `NLContextualEmbedding` (mean-pooled, L2-normalized) the app uses at query
+     time. The Python `--embeddings` flag uses MiniLM instead: a different
+     embedding space that will not match on-device queries.
 5. **Transit** (optional): `GTFS_FEED=<id> make transit` runs mobsql against a
    MobilityData feed → `transit.sqlite`.
 6. **Reviews snapshot**: schema-only placeholder; your firehose/Jetstream indexer
