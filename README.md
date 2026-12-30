@@ -66,18 +66,45 @@ make region REGION=berlin        # produces dist/berlin.wayfinderpack
 Then drop the `.wayfinderpack` onto the simulator / Files app, or serve it over the network
 for the in-app downloader. Full details: [`docs/DATA_PIPELINE.md`](docs/DATA_PIPELINE.md).
 
+## Publishing regions for in-app download
+
+The Regions tab fetches a `regions.json` catalog (see
+[`docs/regions.example.json`](docs/regions.example.json)) from this repository's
+`main` branch and streams each pack with resume + SHA-256 + size verification:
+
+```bash
+gh release create regions dist/berlin.wayfinderpack
+# then add the release asset URL + sha256 + size to regions.json and commit
+sha256sum dist/berlin.wayfinderpack
+```
+
+To host elsewhere, change `RegionCatalog.defaultIndexURL` in
+`App/Sources/Regions/RegionCatalog.swift`. Any static file host or CDN works.
+
+## Tests
+
+```bash
+xcodebuild -project Wayfinder.xcodeproj -scheme Wayfinder \
+  -destination 'platform=iOS Simulator,name=iPhone 17' test
+```
+
+Covers polyline6 decoding (Google's documented example plus generated vectors),
+pack install end-to-end (zip layouts, checksum verification, manifest persistence,
+cleanup on failure), and search ranking (cosine, reciprocal-rank fusion, embedding
+normalization).
+
 ## Feature status in this starter
 
 | Feature | State |
 |---|---|
 | OSM map rendering, offline | Working path: MapLibre + loopback tile server + bundled style (MBTiles and PMTiles) |
-| Region downloads | Downloader with resume + SHA-256 verification; in-app import wired (Files, AirDrop, picker) |
+| Region downloads | Catalog (`regions.json`) with streaming download, resume, SHA-256 + size verification, progress UI; manual import from Files/AirDrop |
 | Keyword search | Working against `search.sqlite` (FTS5, trigram, typo-tolerant) |
 | Semantic search | On-device query embeddings (NaturalLanguage) + RRF fusion; index builder needs the same model |
-| Walk/bike/car routing | Wired to valhalla-mobile (`route`, `height`) against the region's `routing.tar` |
+| Walk/bike/car routing | Wired to valhalla-mobile (`route`, `height`); route preview UI with profile picker, step list, voice cues |
 | Transit routing | Stub; Mobroute-via-gomobile plan documented in-file |
 | Bookmarks | Working store + KML/GeoJSON export; CloudKit sync stubbed |
-| Reviews | Local cache + outbox working; ATProto client skeleton + draft lexicon included |
+| Reviews | Local cache + outbox working (syncs on app activation); ATProto client skeleton + draft lexicon included |
 
 ## Reviews: ATProto note
 

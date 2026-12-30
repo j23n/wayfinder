@@ -78,3 +78,25 @@ targets:
             UTTypeConformsTo: [public.zip-archive]
             UTTypeTagSpecification:
               public.filename-extension: [wayfinderpack]
+
+  WayfinderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - App/Tests
+    dependencies:
+      - target: Wayfinder
+      - package: GRDB
+      - package: ZIPFoundation
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        SWIFT_VERSION: "5.10"
+
+schemes:
+  Wayfinder:
+    build:
+      targets:
+        Wayfinder: all
+    test:
+      targets: [WayfinderTests]

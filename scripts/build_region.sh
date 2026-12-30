@@ -34,6 +34,14 @@ if [[ ! -s "$PBF" ]]; then
   curl -L --fail -o "$PBF" "$PBF_URL"
 fi
 
+# 1b) Optional bbox clip (city/town packs from a bigger Geofabrik extract):
+#     BBOX="minLon,minLat,maxLon,maxLat" — also written into the manifest.
+if [[ -n "${BBOX:-}" ]] && command -v osmium >/dev/null; then
+  echo "▶ clipping to bbox $BBOX"
+  osmium extract --overwrite --complete-ways -b "$BBOX" "$PBF" "$PBF.clipped"
+  mv "$PBF.clipped" "$PBF"
+fi
+
 # 2) Vector tiles (OpenMapTiles schema, MBTiles)
 if [[ "$MODE" == "all" || "$MODE" == "tiles" ]]; then
   echo "▶ tilemaker → $WORK/map.mbtiles (z$ZOOMS)"
@@ -99,6 +107,10 @@ if [[ "$MODE" == "all" ]]; then
 import hashlib, json, os, subprocess, sys, datetime
 work, dist, region = sys.argv[1], sys.argv[2], sys.argv[3]
 
+# Bounding box from the (optional) clip step; fall back to the whole world.
+bbox = [float(x) for x in os.environ.get("BBOX", "-180,-90,180,90").split(",")]
+bbox = bbox + [-180.0, -90.0, 180.0, 180.0][len(bbox):]
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -118,7 +130,7 @@ for key, fname in [("map", "map.mbtiles"), ("routing", "routing.tar"),
 manifest = {
     "id": region, "name": region.title(), "schemaVersion": 1,
     "osmDataTimestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    "boundingBox": [-180, -90, 180, 90],  # TODO: clip from the pbf header
+    "boundingBox": bbox,
     "layers": layers,
 }
 with open(os.path.join(work, "manifest.json"), "w") as f:

@@ -48,15 +48,10 @@ public final class RegionStore: ObservableObject {
         defer { try? fm.removeItem(at: temp) }
         try fm.unzipItem(at: packURL, to: temp)
 
-        // Packs zipped from a folder may nest everything one level down.
+        // Packs zipped from a folder may nest everything a level (or two) down.
         var packRoot = temp
-        if !fm.fileExists(atPath: packRoot.appendingPathComponent("manifest.json").path),
-           let entries = try? fm.contentsOfDirectory(atPath: temp.path), entries.count == 1 {
-            let candidate = temp.appendingPathComponent(entries[0])
-            var isDirectory: ObjCBool = false
-            if fm.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                packRoot = candidate
-            }
+        if !fm.fileExists(atPath: packRoot.appendingPathComponent("manifest.json").path) {
+            packRoot = Self.locateManifestRoot(in: temp) ?? temp
         }
 
         let manifestURL = packRoot.appendingPathComponent("manifest.json")
@@ -109,7 +104,12 @@ public final class RegionStore: ObservableObject {
                 }
             }
         }
-        DispatchQueue.main.async { self.regions = found.sorted { $0.manifest.name < $1.manifest.name } }
+        let sorted = found.sorted { $0.manifest.name < $1.manifest.name }
+        if Thread.isMainThread {
+            regions = sorted
+        } else {
+            DispatchQueue.main.async { self.regions = sorted }
+        }
     }
 
     public enum RegionError: LocalizedError {
@@ -132,6 +132,25 @@ public final class RegionStore: ObservableObject {
             hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Finds the shallowest directory containing a manifest.json (packs zipped
+    /// from a folder), or nil when the unpacked tree has none.
+    static func locateManifestRoot(in unzippedRoot: URL) -> URL? {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: unzippedRoot, includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]) else { return nil }
+
+        var best: (depth: Int, url: URL)?
+        for case let url as URL in enumerator {
+            guard url.lastPathComponent == "manifest.json" else { continue }
+            let depth = url.pathComponents.count - unzippedRoot.pathComponents.count
+            if best == nil || depth < best!.depth {
+                best = (depth, url.deletingLastPathComponent())
+            }
+        }
+        return best?.url
     }
 }
 

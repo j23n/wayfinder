@@ -6,12 +6,16 @@ struct WayfinderApp: App {
     @StateObject private var regions = RegionStore.shared
     @StateObject private var bookmarks = BookmarkStore.shared
     @StateObject private var reviews = ReviewStore.shared
+    @StateObject private var catalog = RegionCatalog()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             TabView {
                 MapScreen()
                     .tabItem { Label("Map", systemImage: "map") }
+                RegionsScreen()
+                    .tabItem { Label("Regions", systemImage: "arrow.down.circle") }
                 SavedScreen()
                     .tabItem { Label("Saved", systemImage: "bookmark") }
                 SettingsScreen()
@@ -20,10 +24,16 @@ struct WayfinderApp: App {
             .environmentObject(regions)
             .environmentObject(bookmarks)
             .environmentObject(reviews)
+            .environmentObject(catalog)
             .onOpenURL { url in
                 guard ["wayfinderpack", "zip"].contains(url.pathExtension.lowercased()) else { return }
                 Task.detached(priority: .userInitiated) {
                     _ = try? regions.install(packURL: url)
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    Task { await reviews.syncOutbox() }   // flush offline review queue
                 }
             }
         }
@@ -66,80 +76,21 @@ struct SavedScreen: View {
 // MARK: - Settings
 
 struct SettingsScreen: View {
-    @EnvironmentObject var regions: RegionStore
-    @State private var showImporter = false
-    @State private var isInstalling = false
-    @State private var installError: String?
-
     var body: some View {
         NavigationStack {
             List {
-                Section("Offline regions") {
-                    ForEach(regions.regions) { region in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(region.manifest.name)
-                                Text(ByteCountFormatter.string(fromByteCount: region.totalBytes,
-                                                               countStyle: .file))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Remove") { try? regions.remove(region) }
-                                .foregroundStyle(.red)
-                        }
-                    }
-                    if regions.regions.isEmpty {
-                        Text("No regions installed").foregroundStyle(.secondary)
-                    }
-                    Button {
-                        showImporter = true
-                    } label: {
-                        HStack {
-                            if isInstalling {
-                                ProgressView().padding(.trailing, 4)
-                            } else {
-                                Image(systemName: "square.and.arrow.down").padding(.trailing, 4)
-                            }
-                            Text(isInstalling ? "Importing…" : "Import region pack…")
-                        }
-                    }
-                    .disabled(isInstalling)
-                }
                 Section("About") {
                     LabeledContent("Map data", value: "© OpenStreetMap contributors")
+                    LabeledContent("Routing", value: "Valhalla · on-device")
                     LabeledContent("Reviews", value: "ATProto · user-owned")
+                    LabeledContent("Version", value: "0.1.0")
+                }
+                Section {
+                    Text("All maps, search, and routing run on your device. Nothing is sent anywhere except reviews you choose to publish to your own ATProto account.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Settings")
-            .fileImporter(isPresented: $showImporter,
-                          allowedContentTypes: [.wayfinderPack]) { result in
-                if case .success(let url) = result { install(url) }
-            }
-            .alert("Import failed",
-                   isPresented: Binding(get: { installError != nil },
-                                        set: { if !$0 { installError = nil } })) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(installError ?? "")
-            }
-        }
-    }
-
-    /// Installs off the main thread (packs can be gigabytes); the security-scoped
-    /// resource stays open for the whole copy.
-    private func install(_ url: URL) {
-        guard !isInstalling else { return }
-        isInstalling = true
-        let store = regions
-        Task.detached(priority: .userInitiated) {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            do {
-                _ = try store.install(packURL: url)
-            } catch {
-                await MainActor.run { self.installError = error.localizedDescription }
-            }
-            await MainActor.run { self.isInstalling = false }
         }
     }
 }

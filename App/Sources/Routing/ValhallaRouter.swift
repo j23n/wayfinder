@@ -106,8 +106,8 @@ extension RouteStep.Maneuver {
         case 5, 13: self = .slightRight
         case 6, 7: self = .turnRight
         case 8: self = .uTurn
-        case 9, 14: self = .slightLeft
-        case 10: self = .turnLeft
+        case 9, 10: self = .turnLeft
+        case 11, 14: self = .slightLeft
         default: self = .straight
         }
     }
@@ -131,7 +131,9 @@ enum ValhallaPolyline {
         decode(encoded, precision: 1_000_000)
     }
 
-    private static func decode(_ encoded: String, precision: Double) -> [CLLocationCoordinate2D] {
+    /// Google's ASCII-safe encoded polyline: 5-bit chunks offset by 63, zigzag
+    /// deltas. `precision` is 1e5 (polyline5) or 1e6 (polyline6).
+    static func decode(_ encoded: String, precision: Double) -> [CLLocationCoordinate2D] {
         var coordinates: [CLLocationCoordinate2D] = []
         let bytes = Array(encoded.utf8)
         var index = 0
