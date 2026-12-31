@@ -1,0 +1,84 @@
+import Foundation
+
+/// The world's cities and towns, for finding places that no offline map on the device has.
+///
+/// Resources/towns.sqlite comes with the app, and pipeline/towns.py makes it. Its rows are numbered by population.
+public final class Towns: Sendable {
+    public static let world: Towns? = Bundle.module.url(forResource: "towns", withExtension: "sqlite").flatMap { try? Towns(file: $0) }
+
+    /// A town, and whether one of its names is exactly what was asked for.
+    struct Found {
+        var hit: Hit
+        var isExact: Bool
+        var population: Int
+    }
+
+    private let db: Database
+    private static let countries = Locale(identifier: "en_US")
+
+    public init(file: URL) throws {
+        db = try Database(readOnly: file)
+        _ = try db.rows("SELECT id FROM town LIMIT 1") { $0.int(0) }
+    }
+
+    /// Adds towns to what the maps found.
+    ///
+    /// - Parameters:
+    ///   - text: what the person asked for.
+    ///   - reading: what it came down to. "Bar" is a kind of place before it's a town in Montenegro.
+    ///   - maps: the areas with an offline map. The map has its own towns there.
+    public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate, outside maps: [Box]) -> [Hit] {
+        var words = Words.split(text)
+        // "Restaurant in Florence" finds Florence when no map has it
+        let isInside = found.isEmpty && !reading.kinds.isEmpty
+        if isInside, let i = words.lastIndex(where: { ["in", "near", "around"].contains($0) }) { words = Array(words[(i + 1)...]) }
+        let asked = words.joined(separator: " ")
+        var towns = search(words, from: origin).filter { t in !maps.contains { $0.contains(t.hit.place.coordinate) } }
+        if !reading.kinds.isEmpty { towns = towns.filter(\.isExact) }
+        guard !found.isEmpty else { return towns.prefix(10).map(\.hit) }
+
+        let isKnown = found.contains { Words.split($0.place.name).joined(separator: " ") == asked }
+        let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.split($0.place.name).joined(separator: " ") == asked } ?? false
+        var hits = found
+        if reading.kinds.isEmpty, !isSettlement, let best = towns.first, best.population >= 100_000 || best.isExact && !isKnown {
+            // While a name is still being typed, the places nearby come first: "San Pietro" is a church here, and the start of Saint Petersburg's Italian name
+            hits.insert(best.hit, at: best.isExact ? 0 : min(3, hits.count))
+            towns.removeFirst()
+        }
+        return hits + towns.prefix(found.count < 10 ? 5 : 2).map(\.hit)
+    }
+
+    /// The towns with a name that has all the words, best first. The last word may not be finished.
+    func search(_ words: [String], from origin: Coordinate) -> [Found] {
+        guard let last = words.last, words.count > 1 || last.count > 1 || last.unicodeScalars.allSatisfy({ $0.value > 0x2E80 }) else { return [] }
+        let all = words.map { "\"\($0)\"" }.joined(separator: " "), asked = words.joined(separator: " ")
+        // Whole words on their own first: a small town would drown among the larger ones that only start like it.
+        var seen: Set<Int> = [], out: [(Found, Double)] = []
+        for question in [all, all + "*"] {
+            for (id, town) in ask(question, asked, from: origin) where seen.insert(id).inserted {
+                let score = log2(Double(max(town.population, 500))) + (town.isExact ? 8 : 0) - log2(1 + town.hit.distance / 100_000)
+                out.append((town, score))
+            }
+        }
+        return out.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    private func ask(_ question: String, _ asked: String, from origin: Coordinate) -> [(Int, Found)] {
+        let sql = """
+            SELECT t.id,t.osm,t.name,t.others,t.kind,t.population,t.lat,t.lon,a.region,a.country
+            FROM (SELECT rowid AS id FROM town_fts WHERE town_fts MATCH ? ORDER BY rowid LIMIT 60) f JOIN town t ON t.id=f.id JOIN area a ON a.id=t.area
+            """
+        return (try? db.rows(sql, [.text(question)]) { r in
+            let c = Coordinate(lat: Double(r.int(6)) / 10000, lon: Double(r.int(7)) / 10000), name = r.text(2), osm = r.text(1)
+            let fold = { (s: String) in Words.split(s).joined(separator: " ") }
+            let others = r.text(3).split(separator: "\n").map(String.init), isNamed = (" " + fold(name)).contains(" " + asked)
+            // Which of its other names answers the question
+            let other = isNamed ? nil : others.first { fold($0) == asked } ?? others.first { fold($0).hasPrefix(asked) }
+            let country = Self.countries.localizedString(forRegionCode: r.text(9)) ?? "", region = r.text(8) == name ? "" : r.text(8)
+            let place = Place(id: osm.isEmpty ? Place.point(c).id : osm, name: name, kind: "place:" + r.text(4), coordinate: c,
+                              city: [region, country].filter { !$0.isEmpty }.joined(separator: ", "), weight: log2(Double(r.int(5) + 1)))
+            return (r.int(0), Found(hit: Hit(place: place, distance: c.distance(to: origin), why: other.map { "Also called \($0)" } ?? ""),
+                                    isExact: fold(name) == asked || other.map { fold($0) == asked } ?? false, population: r.int(5)))
+        }) ?? []
+    }
+}
