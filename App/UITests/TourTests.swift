@@ -41,10 +41,11 @@ final class TourTests: XCTestCase {
     }
 
     /// Shows another map, from the settings.
-    @MainActor private func look(at map: String) {
+    @MainActor private func look(at map: String, in country: String = "Italy") {
         tap("Settings")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", map)).firstMatch.tap()
+        button(startingWith: "Maps").tap()
+        button(startingWith: country).tap()
+        button(startingWith: map).tap()
         tap("Show on the map")
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
     }
@@ -241,7 +242,7 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor func testLayersAndSettings() {
-        look(at: "Gordes")
+        look(at: "Gordes", in: "France")
         picture("20-gordes", after: 3)
         tap("Map layers")
         app.switches["Cycling"].firstMatch.tap()
@@ -253,6 +254,14 @@ final class TourTests: XCTestCase {
         picture("23-settings")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
         picture("24-maps", after: 1)
+        button(startingWith: "Italy").tap()
+        picture("24-maps-of-italy", after: 1)
+        tap("Delete Bologna")
+        tap("Delete map")
+        XCTAssertTrue(button(startingWith: "Bologna").waitForNonExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(button(startingWith: "France").waitForExistence(timeout: 5))
+        XCTAssertFalse(button(startingWith: "Italy, 1 map, ").exists)
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap()
         picture("25-sync", after: 1)

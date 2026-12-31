@@ -38,6 +38,22 @@ import Testing
         #expect(try map(date: "2027-01-01").isNewer(than: here) && !map(date: "2026-01-01").isNewer(than: here))
     }
 
+    @Test func groupsMapsByCountry() throws {
+        let made = { (name: String, country: String) in
+            var map = try self.map(name)
+            (map.info.name, map.info.country) = (name, country)
+            return map
+        }
+        let here = [try made("Tuscany", "Italy").info, try made("Lazio", "Italy").info]
+        let others = [try made("Vienna", "Austria"), try made("Umbria", "Italy"), try made("Provence", "France"), try made("Île-de-France", "France"), try made("Abruzzo", "Italy")]
+        let countries = MapCountry.all(here: here, others: others)
+        #expect(countries.map(\.name) == ["Austria", "France", "Italy"])
+        #expect(countries.map { $0.here.map(\.name) } == [[], [], ["Lazio", "Tuscany"]])
+        #expect(countries.map { $0.others.map(\.info.name) } == [["Vienna"], ["Île-de-France", "Provence"], ["Abruzzo", "Umbria"]])
+        #expect(countries[0].bytes == 0 && countries[2].bytes == 2 * here[0].bytes)
+        #expect(MapCountry.all(here: [], others: []).isEmpty)
+    }
+
     @Test func unpacksAndNoticesDamage() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
