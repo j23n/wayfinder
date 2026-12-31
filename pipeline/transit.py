@@ -489,7 +489,8 @@ def choose(folder, say=print):
                 for kind, last in info["ended"].items():
                     say(f"{info['feed']}: the {kind} ends on {last}, before the rest. Its last weeks are repeated")
                 found.append((info, np.load(os.path.join(folder, f[:-5] + ".npy"))))
-    found.sort(key=lambda x: (-len(x[1]), -x[0]["trips"], x[0]["feed"]))
+    # Of the same file from Transitous and from Italy's catalog, the first has its mistakes mended
+    found.sort(key=lambda x: (-len(x[1]), "_nap-" in x[0]["feed"], -x[0]["trips"], x[0]["feed"]))
     out, there, dice = [], [], np.random.default_rng(7)
     for info, test in found:
         some = test[dice.permutation(len(test))[:3000]]

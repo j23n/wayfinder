@@ -93,7 +93,9 @@ class Run:
         every = [r for r in regions.load() if CODES[r["country"]] in codes]
         new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
         self.say(f"{len(files)} files of operators, {len(new)} to cut up")
-        for name in new:
+        gone = {name for name in done["files"] if name not in files and name.split("_")[0].split("-")[0] in codes}
+        done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
+        for name in [*new, *gone]:
             for r in every:
                 for end in (".json", ".npy", ".zip"):
                     if os.path.exists(self.at("split", r["id"], name + end)):

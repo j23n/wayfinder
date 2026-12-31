@@ -47,8 +47,8 @@ def listed(get, today):
             blob = next((a["value"] for a in asset["attributes"] if a["name"] == "checkedResource" and a.get("value")), None)
             if blob and (today - datetime.date.fromisoformat(blob["uploadDate"][:10])).days <= MOST:
                 who = re.sub(r" - Profilo NeTEx| livello 1", "", asset["name"])
-                if "VOLI" in who:
-                    continue  # Turin airport's flights, which the file calls buses
+                if "VOLI" in who or "SOGEAAL" in who:
+                    continue  # The flights of Turin and Alghero, which the files call buses
                 out["it_nap-" + re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")] = (ASSET.format(asset["objectId"]), blob["blobId"])
     return out
 

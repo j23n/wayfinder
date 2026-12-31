@@ -117,6 +117,11 @@ class Transit(Case):
         info = json.load(open(self.at("out", "west", "city.json")))
         self.assertEqual((info["repeated"], info["ended"]), (None, {}))
 
+    def test_prefers_the_mended_file(self):
+        for name in ("it_nap-rail", "it_rail"):
+            self.split(name, [("1", [0.1, 0.2], range(24))])
+        self.assertEqual([os.path.basename(f["path"]) for f in transit.choose(self.at("out", "west"), lambda text: None)], ["it_rail.zip"])
+
     def test_expects_each_departure_once(self):
         self.split("one", [("1", [0.1, 0.2], [8, 9])])
         self.split("two", [("A", [0.1001, 0.2001], [9])])
@@ -207,6 +212,17 @@ class Files(Case):
         self.assertEqual(found, {"west": []})
         with open(self.at("work", "split", "split.json")) as f:
             self.assertEqual(json.load(f)["files"], {"far": "1"})
+
+    def test_forgets_a_file_that_is_no_longer_listed(self):
+        near = {name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))}
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: dict(near))):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        files = lambda: [os.path.basename(f["path"]) for f in release.Run(self.at("work"), to=self.at("web"), today=TODAY).timetables([WEST])["west"]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(files(), ["it_a.zip", "it_b.zip"])
+            del near["it_a"]
+            self.assertEqual(files(), ["it_b.zip"])
 
 
 class Release(Case):
