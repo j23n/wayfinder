@@ -7,7 +7,8 @@ In Italy, netex.py adds what is only in the state's own catalog.
 - `refresh` downloads what changed. A file that lost many of its trips is left out, and the last good one stays.
 - `split` makes one GTFS file for each region that a file has stops in. Trips stay whole, so a journey can go beyond a
   map. Lines keep one point where the road bends by 3 m, because operators record far more than anyone can see.
-  A file that ends soon, or did a few days ago, goes on with the trips of its last usual weeks.
+  A file that ends soon, or did a few days ago, goes on with the trips of its last usual weeks. So do its trams, metros
+  or funiculars when only they end.
 - `choose` takes the files for a region. An operator's trips are often in its own file, in the region's and in the
   country's. A file whose departures are nearly all in the ones before it is left out.
 """
@@ -226,14 +227,19 @@ def split(path, name, regions, out, today):
         return []
 
     # Which trips call where
+    kinds = {r["route_id"]: kind(int(r.get("route_type") or 3)) for r in t.dicts("routes.txt")}
     trip_head, rows = t.rows("trips.txt")
-    c = trip_head.index("service_id")
-    on, until, repeated = prolong(t.services(today - PAST * DAY), collections.Counter(r[c] for r in rows), today)
+    b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
+    counts = collections.defaultdict(collections.Counter)
+    for r in rows:
+        counts[kinds.get(r[b])][r[c]] += 1
+    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, today)
+    service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     routes = {r["route_id"]: (r.get("agency_id", ""), r.get("route_short_name") or r.get("route_long_name") or "") for r in t.dicts("routes.txt")
               if not 1100 <= int(r.get("route_type") or 3) < 1200}  # Not planes
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
-    trips = {r[a]: (r[b], r[c]) for r in rows if on.get(r[c]) and r[b] in routes}
+    trips = {r[a]: (r[b], service(r)) for r in rows if on.get(service(r)) and r[b] in routes}
     repeats = {r["trip_id"] for r in t.dicts("frequencies.txt")}
     time_head, rows = t.rows("stop_times.txt")
     a, b = time_head.index("trip_id"), time_head.index("stop_id")
@@ -288,7 +294,7 @@ def split(path, name, regions, out, today):
 
         # The other tables
         others = ["agency.txt", "routes.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
-        if not repeated:
+        if not repeated and not apart:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
         a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
@@ -298,6 +304,7 @@ def split(path, name, regions, out, today):
         for w in writers.values():
             w.writerow(trip_head)
         for r in t.rows("trips.txt")[1]:
+            r[c] = service(r)
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
                     writers[k].writerow(r)
@@ -311,7 +318,7 @@ def split(path, name, regions, out, today):
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
         for k in used:
-            if repeated:
+            if repeated or apart:
                 with open(os.path.join(work[k], "calendar_dates.txt"), "w", encoding="utf-8", newline="") as y:
                     w = csv.writer(y, lineterminator="\n")
                     w.writerow(["service_id", "date", "exception_type"])
@@ -327,8 +334,9 @@ def split(path, name, regions, out, today):
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
-            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min(until, last_day(services[k], on, today)).isoformat(),
-                    "repeated": repeated.isoformat() if repeated else None,
+            again = repeated or (today + REPEAT * DAY if any(x.partition(":")[0] in apart for x in services[k]) else None)
+            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
+                    "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 6), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
@@ -412,6 +420,38 @@ def prolong(on, services, today):
     return out, last, today + REPEAT * DAY
 
 
+def kind(route_type):
+    """The kinds that run all year. Without them in a file, a city seems to have no metro."""
+    if route_type >= 100:  # The longer list of types
+        return {4: "metro", 9: "tram", 14: "funicular"}.get(route_type // 100)
+    return {0: "tram", 1: "metro", 7: "funicular"}.get(route_type)
+
+
+def prolong_kinds(on, counts, today):
+    """Like `prolong`, but also for the trams, metros or funiculars that end while the rest of their file goes on.
+
+    `counts` has the trips of each service by kind. The last result has those kinds with their last day. Their services
+    are named "metro:…", because an operator's buses can be on the same ones.
+    """
+    first, rest, apart = today - PAST * DAY, collections.Counter(), {}
+    whole = last_day(sum(counts.values(), collections.Counter()), on, first)
+    for k, services in counts.items():
+        last = last_day(services, on, first)
+        # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
+        over = not any(per_day(services, on)[(last - first).days + 8:])
+        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY:
+            apart[k] = last
+        else:
+            rest += services
+    out, until, repeated = prolong(on, rest, today)
+    ends = dict.fromkeys(rest, until)
+    for k in apart:
+        days, _, _ = prolong({s: on.get(s, 0) for s in counts[k]}, counts[k], today)
+        out.update({f"{k}:{s}": bits for s, bits in days.items()})
+        ends.update(dict.fromkeys((f"{k}:{s}" for s in counts[k]), apart[k]))
+    return out, ends, repeated, apart
+
+
 def expected(samples, trips, routes, on, spots, names, zone, today):
     """Departures as latitude, longitude, Unix time, line, stop and trip."""
     out, dice = [], random.Random(7)
@@ -446,6 +486,8 @@ def choose(folder, say=print):
             if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
                 say(f"{info['feed']} is left out: it ends on {info['last']}")
             elif info["trips"]:
+                for kind, last in info["ended"].items():
+                    say(f"{info['feed']}: the {kind} ends on {last}, before the rest. Its last weeks are repeated")
                 found.append((info, np.load(os.path.join(folder, f[:-5] + ".npy"))))
     found.sort(key=lambda x: (-len(x[1]), -x[0]["trips"], x[0]["feed"]))
     out, there, dice = [], [], np.random.default_rng(7)

@@ -30,20 +30,23 @@ def region(name, west, east, **more):
 WEST, EAST = region("west", 0, 1), region("east", 1, 2)
 
 
-def gtfs(path, lines, last="20271231"):
-    """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop."""
+def gtfs(path, lines, last="20271231", metros=(), metros_end=None):
+    """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop.
+
+    `metros` are metro lines. They and the buses at 5 run until `metros_end`.
+    """
     stops, times, trips, shapes = {}, [], [], []
     for name, places, hours in lines:
         for x in places:
             stops[f"s{x}"] = f"s{x},Stop {x},0.5,{x}"
         shapes += [f"{name},0.5,{places[0] + (places[-1] - places[0]) * i / 100},{i}" for i in range(101)]
         for h in hours:
-            trips.append(f"{name},daily,{name}-{h},{name}")
+            trips.append(f"{name},{'short' if name in metros or h == 5 else 'daily'},{name}-{h},{name}")
             times += [f"{name}-{h},{h:02}:{10 * i:02}:00,{h:02}:{10 * i:02}:00,s{x},{i}" for i, x in enumerate(places)]
     with zipfile.ZipFile(path, "w") as z:
         for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Blue Bus,http://x,Europe/Rome"]),
-                                 ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},3" for n, *_ in lines]),
-                                 ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}"]),
+                                 ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},{1 if n in metros else 3}" for n, *_ in lines]),
+                                 ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}", f"short,1,1,1,1,1,1,1,20260101,{metros_end or last}"]),
                                  ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id", trips),
                                  ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", times), ("shapes", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", shapes)):
             z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
@@ -98,6 +101,21 @@ class Transit(Case):
         self.assertEqual(until, last)
         self.assertEqual([(runs("week", 2027, 1, d), runs("rest", 2027, 1, d)) for d in (4, 5, 6, 8, 9, 10, 11)],
                          [(False, True)] * 2 + [(True, False)] * 2 + [(False, True)] * 2 + [(True, False)])
+
+    def test_repeats_a_metro_that_ends_before_the_buses(self):
+        self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [5, 8, 9, 10])], metros=["M"], metros_end="20270101")
+        info = json.load(open(self.at("out", "west", "city.json")))
+        self.assertEqual((info["last"], info["repeated"], info["ended"]), ("2027-01-01", "2027-03-01", {"metro": "2027-01-01"}))
+        days = [r.split(",")[:2] for r in self.read("out", "west", "city.zip", "calendar_dates.txt")[1:]]
+        last = {s: max(d for x, d in days if x == s) for s, _ in days}
+        # The bus on the metro's service ends as its operator says
+        self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
+        self.assertIn("M,metro:short,M-8,M", self.read("out", "west", "city.zip", "trips.txt"))
+
+    def test_leaves_a_metro_alone_that_goes_on(self):
+        self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
+        info = json.load(open(self.at("out", "west", "city.json")))
+        self.assertEqual((info["repeated"], info["ended"]), (None, {}))
 
     def test_leaves_out_doubles(self):
         hours = list(range(24))
