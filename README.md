@@ -28,7 +28,7 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 - Dark mode.
 - Fix OpenStreetMap, until the app is registered there: put the ID of an [OAuth 2 application](https://www.openstreetmap.org/oauth2/applications) with the redirect `com.j23n.wayfinder:/openstreetmap` and without *Confidential application* into `OSM_CLIENT_ID` in [`App/Config/Project.xcconfig`](App/Config/Project.xcconfig). It isn't a secret.
 
-The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of a normal week and says so.
+The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of its last week and says so.
 
 ## How it is built
 
