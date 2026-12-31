@@ -163,6 +163,8 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let all = try ask(try Packs.bologna.get(), (44.5059, 11.3431), (44.3806, 11.3407), "2027-01-13 08:00")
         check(all, after: "2027-01-13 08:00")
         #expect(lines(all).contains { $0.mode == "train" })
+        // Trenitalia's file has no signs, so the train goes to its last stop
+        #expect(all.flatMap(\.legs).allSatisfy { if case .ride(_, let headsign, _, _) = $0 { !headsign.isEmpty } else { true } })
     }
 
     @Test func listsDepartures() throws {

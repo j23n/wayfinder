@@ -47,6 +47,12 @@ std::int32_t color(n::route_color const c) {
   return (v >> 24U) == 0U ? -1 : static_cast<std::int32_t>(v & 0xFFFFFFU);
 }
 
+// Where a vehicle goes: what its sign says, or its last stop when the operator doesn't say, as with Trenitalia's trains.
+wt_text headsign(n::rt::frun const& run, n::rt::run_stop const& at) {
+  auto const sign = at.direction(n::lang_t{}, n::event_type::kDep);
+  return text(sign.empty() ? run[static_cast<n::stop_idx_t>(run.size() - 1U)].name(n::lang_t{}) : sign);
+}
+
 n::location_idx_t loc(std::uint32_t const i) { return n::location_idx_t{i}; }
 
 }  // namespace
@@ -141,7 +147,7 @@ wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t 
           x.is_ride = true;
           x.line = text(on.route_short_name(n::event_type::kDep, n::lang_t{}));
           x.line_name = text(on.route_long_name(n::event_type::kDep, n::lang_t{}));
-          x.headsign = text(on.direction(n::lang_t{}, n::event_type::kDep));
+          x.headsign = headsign(run, on);
           x.kind = static_cast<std::int32_t>(on.get_clasz(n::event_type::kDep));
           x.color = color(on.get_route_color(n::event_type::kDep));
           for (auto const i : ride->stop_range_) {
@@ -193,9 +199,10 @@ wt_result* wt_departures(wt_timetable const* t, std::uint32_t const* stops, std:
               if (at < from || at >= to) {
                 continue;
               }
-              auto const x = n::rt::frun::from_t(tt, nullptr, trip)[static_cast<n::stop_idx_t>(i)];
+              auto const run = n::rt::frun::from_t(tt, nullptr, trip);
+              auto const x = run[static_cast<n::stop_idx_t>(i)];
               out->departures_.push_back({text(x.route_short_name(n::event_type::kDep, n::lang_t{})), text(x.route_long_name(n::event_type::kDep, n::lang_t{})),
-                                          text(x.direction(n::lang_t{}, n::event_type::kDep)), static_cast<std::int32_t>(x.get_clasz(n::event_type::kDep)),
+                                          headsign(run, x), static_cast<std::int32_t>(x.get_clasz(n::event_type::kDep)),
                                           color(x.get_route_color(n::event_type::kDep)), at});
             }
           }
