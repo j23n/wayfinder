@@ -299,6 +299,8 @@ def compare_app(new, old, tool, today, expected=()):
 def first_roads(new):
     """Without an older map to compare with, most trips need a way."""
     found, trips = [], pairs(towns(new))
+    if not trips:
+        return found
     for way, minutes in drive(os.path.join(new, FILES["directions"]), trips).items():
         lost = sum(m is None for m in minutes)
         if lost > 0.25 * len(trips):  # Islands have some
