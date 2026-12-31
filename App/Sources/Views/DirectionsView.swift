@@ -11,7 +11,7 @@ struct DirectionsView: View {
                     PanelHeader(title: "Directions") { model.back() }.padding(.bottom, -8)
                     EndsCard()
                     modes
-                    if model.settings.mode != .transit { OptionsRow() }
+                    if model.settings.mode == .transit { LeavingRow() } else { OptionsRow() }
                     way
                 }
                 .padding(.bottom, 26)
@@ -25,6 +25,7 @@ struct DirectionsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 40)
         }
+        .task(id: model.ways[.transit]) { await model.keepDeparturesNew() }
     }
 
     @ViewBuilder private var way: some View {
@@ -53,7 +54,7 @@ struct DirectionsView: View {
         switch problem {
         case .outside: model.ends.count > 2 ? "One of the places is outside this offline map." : "The start or the end is outside this offline map."
         case .walkingIsFaster: "Walking is faster than any bus or train here."
-        case .noWay where model.settings.mode == .transit: "No bus or train goes there in the next few hours."
+        case .noWay where model.settings.mode == .transit: "No bus or train goes there within a week."
         case .noWay: "There’s no way there that this map knows."
         case .broken: "Directions don’t work with this map."
         }
@@ -94,7 +95,7 @@ struct DirectionsView: View {
             if trip.mode == .transit { departures(trips) }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Arrive " + Units.clock(trip.arrive ?? Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
+                    Text("Arrive " + Units.time(trip.arrive ?? Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
                     Text(summary(trip)).font(.subheadline).foregroundStyle(Theme.muted)
                 }
                 Spacer(minLength: 0)
@@ -124,27 +125,28 @@ struct DirectionsView: View {
 
     @ViewBuilder private func departures(_ trips: [Trip]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if trips.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(trips.enumerated()), id: \.offset) { i, t in
-                            let isOn = i == model.departure
-                            Button { model.departure = i } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("\(Units.clock(t.leave ?? Date(), in: model.zone)) – \(Units.clock(t.arrive ?? Date(), in: model.zone))").font(.subheadline.bold()).monospacedDigit()
-                                    HStack(spacing: 4) { ForEach(Array(t.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
-                                }
-                                .padding(10)
-                                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isOn ? Theme.ink : Theme.line, lineWidth: isOn ? 2 : 1) }
-                                .contentShape(.rect)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(trips.enumerated()), id: \.offset) { i, t in
+                        let isOn = i == model.departure
+                        Button { model.choose(departure: i) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(Units.time(t.leave ?? Date(), in: model.zone).capitalizedFirst) – \(Units.clock(t.arrive ?? Date(), in: model.zone))").font(.subheadline.bold()).monospacedDigit()
+                                HStack(spacing: 4) { ForEach(Array(t.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(isOn ? .isSelected : [])
+                            .padding(10)
+                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isOn ? Theme.ink : Theme.line, lineWidth: isOn ? 2 : 1) }
+                            .contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(isOn ? .isSelected : [])
                     }
                 }
             }
-            if model.area?.timetable?.isPast(Date()) == true { OldTimetable() }
+            if let trip = model.trip, case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
+                Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
+            }
+            if trips.contains(where: { t in t.leave.map { model.area?.timetable?.isPast($0) == true } ?? false }) { OldTimetable() }
         }
     }
 }
@@ -257,6 +259,31 @@ private struct EndsCard: View {
         } else {
             Circle().strokeBorder(Theme.ink, lineWidth: 4).frame(width: 15, height: 15)
         }
+    }
+}
+
+/// When to leave by public transport.
+private struct LeavingRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Leave").font(.subheadline).foregroundStyle(Theme.muted)
+            Chip(label: "Now", isOn: model.leaving == nil) { model.leave(at: nil) }
+            if let time = model.leaving {
+                DatePicker("Leave at", selection: Binding { time } set: { model.leave(at: $0) }, in: min(time, Date())..., displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+                    // The times are those of the place, not of the device
+                    .environment(\.timeZone, model.zone)
+                    .tint(Theme.accent)
+            } else {
+                // The next full quarter of an hour, at least half an hour away
+                Chip(label: "Later") { model.leave(at: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 900 + 2).rounded(.up) * 900)) }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 36)
     }
 }
 

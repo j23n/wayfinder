@@ -175,6 +175,12 @@ final class TourTests: XCTestCase {
             XCTAssertTrue(tab.waitForExistence(timeout: 10))
             tab.tap()
             picture("10-directions-\(mode)", after: 3)
+            if mode == "Transit" {
+                tap("Later")
+                XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
+                picture("10-directions-later", after: 3)
+                tap("Now")
+            }
             guard app.buttons["Preview"].waitForExistence(timeout: 10) else { XCTFail("no way for \(mode)"); continue }
             tap("Preview")
             picture("11-guiding-\(mode)", after: 9)
@@ -182,7 +188,15 @@ final class TourTests: XCTestCase {
         }
     }
 
-    /// Out to the world and around the maps, and in again where there's no map.
+    @MainActor func testDepartures() {
+        look(at: "Bologna")
+        search("Bologna Centrale")
+        button(startingWith: "1, ").tap()
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        app.swipeUp()
+        picture("12-departures")
+    }
+
     /// Downloads a map that follows a region's borders, and looks at its frame. Only runs with a list of maps, as
     /// `pipeline/release.py molise --to <folder>` makes one: TEST_RUNNER_WAYFINDER_MAPS=file://<folder>/maps.json
     @MainActor func testRegion() throws {
@@ -203,6 +217,7 @@ final class TourTests: XCTestCase {
         picture("33-region-search", after: 3)
     }
 
+    /// Out to the world and around the maps, and in again where there's no map.
     @MainActor func testWorld() {
         look(at: "Bologna")
         picture("40-map", after: 3)

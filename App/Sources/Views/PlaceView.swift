@@ -154,13 +154,17 @@ private struct MapOffer: View {
 private struct Departures: View {
     @Environment(AppModel.self) private var model
     let place: Place
-    @State private var next: [(line: Journey.Line, headsign: String, time: Date)] = []
+    @State private var next: [Timetable.Departure] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !next.isEmpty {
                 SectionTitle("Next departures")
-                ForEach(Array(next.enumerated()), id: \.offset) { _, d in
+                ForEach(Array(next.enumerated()), id: \.offset) { i, d in
+                    let day = Units.day(d.time, in: model.zone)
+                    if !day.isEmpty, i == 0 || day != Units.day(next[i - 1].time, in: model.zone) {
+                        Text(day.capitalizedFirst).font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted).padding(.top, i == 0 ? 0 : 10).padding(.bottom, 6)
+                    }
                     Line()
                     HStack(spacing: 10) {
                         LineBadge(line: d.line)
@@ -170,13 +174,17 @@ private struct Departures: View {
                     }
                     .frame(minHeight: 42)
                 }
-                if model.area?.timetable?.isPast(Date()) == true { OldTimetable().padding(.top, 8) }
+                if next.contains(where: { model.area?.timetable?.isPast($0.time) == true }) { OldTimetable().padding(.top, 8) }
             }
         }
         .task(id: place.id) {
             guard let timetable = model.library.pack(at: place.coordinate)?.timetable else { return }
             let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0
-            next = await Task.detached { timetable.departures(near: c, within: reach, after: Date(), limit: 10) }.value
+            // What has left goes away, also while the page stays open
+            repeat {
+                next = await Task.detached { timetable.nextDepartures(near: c, within: reach, after: Date(), limit: 10) }.value
+                while !Task.isCancelled, let first = next.first, first.time > Date() { try? await Task.sleep(for: .seconds(20)) }
+            } while !Task.isCancelled && !next.isEmpty
         }
     }
 }
