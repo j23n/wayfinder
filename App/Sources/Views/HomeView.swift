@@ -22,7 +22,7 @@ struct HomeView: View {
     }
 
     /// Whether nobody is searching. Without a map, the panel is open then and says how to get one.
-    private var isResting: Bool { model.size == .bar || (model.library.packs.isEmpty && model.size == .middle) }
+    private var isResting: Bool { model.size == .bar || (model.offersFirstMap && model.size == .middle) }
 
     private func close() {
         model.query = ""

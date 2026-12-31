@@ -79,9 +79,12 @@ struct MapView: UIViewRepresentable {
 
         // MARK: Content
 
-        /// Asks for the tiles again when the maps have changed.
+        /// Asks for the tiles again when the maps have changed. They get new addresses, because the drawn map keeps the
+        /// tiles of the old ones, also those of a deleted map.
         func use(_ maps: Int) {
-            if let old = self.maps, old != maps { map?.reloadStyle(nil) }
+            if let old = self.maps, old != maps, let url = Bundle.main.url(forResource: "style", withExtension: "json", subdirectory: "Style"), let style = try? String(contentsOf: url, encoding: .utf8) {
+                map?.styleJSON = style.replacingOccurrences(of: "/tiles/{z}/{x}/{y}.mvt", with: "/tiles/{z}/{x}/{y}.mvt?maps=\(maps)")
+            }
             self.maps = maps
         }
 

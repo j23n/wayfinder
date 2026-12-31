@@ -68,6 +68,10 @@ final class AppModel {
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
     var size = Size.bar
+    /// Where the map starts without any offline map.
+    private static let world = CameraMove.Kind.go(Coordinate(lat: 46, lon: 10), zoom: 3)
+    /// Whether the panel says how to get the first map.
+    var offersFirstMap: Bool { library.packs.isEmpty && screen == .home && query.isEmpty && size != .bar }
     /// The search bar, or what a new person sees: how to get a map.
     private var restingSize: Size { library.packs.isEmpty ? .middle : .bar }
     /// How high the directions are above the fold: everything up to the button that starts them.
@@ -96,7 +100,7 @@ final class AppModel {
         library.changed = { [weak self] in self?.mapsChanged() }
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
-        camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? .go(Coordinate(lat: 30, lon: 10), zoom: 3), animated: false)
+        camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
     }
 
     // MARK: Where the person is and looks
@@ -145,7 +149,7 @@ final class AppModel {
         if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
             // The map of the place on screen has arrived
             if pack.id != same?.id { open(p) }
-        } else if same == nil, let first = library.packs.first { look(at: first) }
+        } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) }
         if same == nil, screen == .home, query.isEmpty { size = restingSize }
         if !query.isEmpty { search() }
     }

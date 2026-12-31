@@ -60,7 +60,7 @@ struct SettingsView: View {
     }
 }
 
-private func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file)) }
+private func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file, spellsOutZero: false)) }
 
 private struct MapsView: View {
     @Environment(AppModel.self) private var model
@@ -211,14 +211,14 @@ private struct MapDetail: View {
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
                 Button("Delete map") { isAsking = true }.foregroundStyle(Theme.red)
+                    .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
+                        Button("Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
+                    } message: { Text("Saved places and reviews stay.") }
             }
         }
         .foregroundStyle(Theme.ink)
         .navigationTitle(pack.info.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
-            Button("Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
-        } message: { Text("Saved places and reviews stay.") }
     }
 }
 
