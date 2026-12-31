@@ -1,0 +1,69 @@
+import SwiftUI
+import UIKit
+import WayfinderKit
+
+/// A place that the map shows a pin or a dot for.
+struct MapMark: Hashable {
+    var place: Place
+    /// The picture's name in MapImages.
+    var icon: String
+    var name: String
+    var isPin: Bool
+    /// Pins with a higher number are in front.
+    var order: Int
+
+    init(_ place: Place, icon: String, name: String = "", isPin: Bool = true, order: Int = 0) {
+        (self.place, self.icon, self.name, self.isPin, self.order) = (place, icon, name, isPin, order)
+    }
+}
+
+/// A piece of a route.
+struct MapLine: Hashable {
+    var points: [Coordinate]
+    var color: String
+    var isDotted: Bool
+
+    /// The part of a trip that's still to come: dots for walking, and a bike's way in the colors of what it's like.
+    static func lines(of trip: Trip, from at: Double) -> [MapLine] {
+        func line(_ a: Double, _ b: Double, _ color: String, dotted: Bool = false) -> MapLine? {
+            let from = max(a, at)
+            guard b > from else { return nil }
+            return MapLine(points: trip.path.slice(from: from, to: b), color: color, isDotted: dotted)
+        }
+        let end = trip.path.length
+        switch trip.mode {
+        case .walk: return [line(0, end, Theme.accentHex, dotted: true)].compactMap { $0 }
+        case .car: return [line(0, end, Theme.accentHex)].compactMap { $0 }
+        case .bike:
+            guard !trip.ways.isEmpty else { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
+            return trip.ways.compactMap { line($0.from, $0.to, Theme.wayHex($0.value)) }
+        case .transit:
+            var out: [MapLine?] = [], last = 0.0
+            for ride in trip.rides {
+                out.append(line(last, ride.from, Theme.accentHex, dotted: true))
+                out.append(line(ride.from, ride.to, Theme.lineHex(ride.value)))
+                last = ride.to
+            }
+            out.append(line(last, end, Theme.accentHex, dotted: true))
+            return out.compactMap { $0 }
+        }
+    }
+}
+
+/// Where the map should look. Each has a number, so that the same place twice is two moves.
+struct CameraMove: Equatable {
+    enum Kind: Equatable {
+        case none
+        /// To a point. Without a zoom, only as close as is needed to see it well.
+        case go(Coordinate, zoom: Double?)
+        /// So that all points fit next to the panel.
+        case show([Coordinate], maxZoom: Double)
+        /// With the person on their way: turned in their direction, and seen from behind.
+        case ride(Coordinate, heading: Double, zoom: Double, pitch: Double, seconds: Double)
+        case zoom(by: Double)
+    }
+
+    var id: Int
+    var kind: Kind
+    var animated: Bool
+}

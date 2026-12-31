@@ -1,0 +1,27 @@
+# The shared Linux and macOS jobs (j23n/apple-ci), which run `make ci-linux` and `make ci-macos`. Linux runs on
+# every push. The Mac runs only by hand, because the app is built and tested on the owner's Mac VM.
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    uses: j23n/apple-ci/.github/workflows/linux.yml@main
+    with:
+      apt-packages: libsqlite3-dev zlib1g-dev
+
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    uses: j23n/apple-ci/.github/workflows/macos.yml@main
+    with:
+      artifact-name: screenshots
+      artifact-path: screenshots

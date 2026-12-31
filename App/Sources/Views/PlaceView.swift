@@ -1,0 +1,158 @@
+import SwiftUI
+import WayfinderKit
+
+struct PlaceView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let place: Place
+    @State private var showsWeek = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                buttons.padding(.bottom, 14)
+                facts
+                if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
+                if place.isOnOpenStreetMap { ReviewList(place: place) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 40)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(place.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text([place.name.isEmpty || place.kindID == "point" ? "" : place.kind.label, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
+                if let hours = place.openingHours {
+                    Text(hours.summary(at: Date(), in: model.zone)).font(.subheadline.weight(.semibold)).foregroundStyle(hours.isOpen(at: Date(), in: model.zone) ? Theme.green : Theme.red)
+                }
+            }
+            Spacer(minLength: 0)
+            Menu {
+                Button("Start directions here", systemImage: "mappin.and.ellipse") { model.startFrom(place) }
+                ShareLink(item: URL(string: "https://www.openstreetmap.org/?mlat=\(place.coordinate.lat)&mlon=\(place.coordinate.lon)#map=18/\(place.coordinate.lat)/\(place.coordinate.lon)") ?? .documentsDirectory)
+            } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)) }
+                .buttonStyle(RoundButton())
+                .accessibilityLabel("More")
+            Button { model.back() } label: { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)) }
+                .buttonStyle(RoundButton())
+                .accessibilityLabel("Close")
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 14)
+    }
+
+    private var buttons: some View {
+        let isSaved = model.store.saved.list(of: place.id) != nil
+        return HStack(spacing: 8) {
+            Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main).frame(minWidth: 132)
+            Button { model.toggleSaved(place) } label: { Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark") }
+                .buttonStyle(BoxButton(ink: isSaved ? Theme.accent : Theme.ink))
+            if place.isOnOpenStreetMap, place.kind.group != "place" { Button { model.review(place) } label: { Label("Review", systemImage: "square.and.pencil") }.buttonStyle(BoxButton()) }
+        }
+    }
+
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let hours = place.openingHours {
+                Line()
+                Button { withAnimation(.snappy) { showsWeek.toggle() } } label: {
+                    HStack {
+                        Text("Hours").foregroundStyle(Theme.muted)
+                        Spacer()
+                        Image(systemName: "chevron.down").font(.footnote.bold()).foregroundStyle(Theme.muted).rotationEffect(.degrees(showsWeek ? 180 : 0))
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(showsWeek ? "Hides the week" : "Shows the week")
+                if showsWeek {
+                    ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, text in
+                        HStack(alignment: .firstTextBaseline) { Text(day); Spacer(); Text(text).multilineTextAlignment(.trailing) }.font(.subheadline).padding(.bottom, 8)
+                    }
+                }
+            } else if !place.hours.isEmpty { fact("Hours", place.hours) }
+            ForEach(place.facts, id: \.label) { fact($0.label, $0.value) }
+            if !place.phone.isEmpty, let url = URL(string: "tel:" + place.phone.filter { $0.isNumber || $0 == "+" }) { link("Phone", place.phone, url) }
+            if let url = website { link("Website", url.host()?.replacingOccurrences(of: "www.", with: "") ?? "", url) }
+            if Community.canFix, place.isOnOpenStreetMap, place.kind.group != "place" {
+                Line()
+                Button { model.edit(place) } label: { Label("Fix information", systemImage: "pencil").fontWeight(.medium).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private var website: URL? {
+        guard !place.website.isEmpty else { return nil }
+        let url = URL(string: place.website.contains("://") ? place.website : "https://" + place.website)
+        return url?.host() == nil ? nil : url
+    }
+
+    @ViewBuilder private func fact(_ label: String, _ value: String) -> some View {
+        Line()
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(label).foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+            Text(value).fontWeight(.medium).multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func link(_ label: String, _ value: String, _ url: URL) -> some View {
+        Line()
+        HStack(spacing: 16) {
+            Text(label).foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+            Button(value) { openURL(url) }.buttonStyle(.plain).fontWeight(.medium).foregroundStyle(Theme.transit).lineLimit(1)
+        }
+        .frame(minHeight: 44)
+    }
+}
+
+/// What leaves next from a stop.
+private struct Departures: View {
+    @Environment(AppModel.self) private var model
+    let place: Place
+    @State private var next: [(line: Journey.Line, headsign: String, time: Date)] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !next.isEmpty {
+                SectionTitle("Next departures")
+                ForEach(Array(next.enumerated()), id: \.offset) { _, d in
+                    Line()
+                    HStack(spacing: 10) {
+                        LineBadge(line: d.line)
+                        Text(d.headsign).font(.subheadline).lineLimit(1)
+                        Spacer()
+                        Text(Units.clock(d.time, in: model.zone)).font(.subheadline.weight(.medium)).monospacedDigit()
+                    }
+                    .frame(minHeight: 42)
+                }
+                if model.area?.timetable?.isPast(Date()) == true { OldTimetable().padding(.top, 8) }
+            }
+        }
+        .task(id: place.id) {
+            guard let timetable = model.library.pack(at: place.coordinate)?.timetable else { return }
+            let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0
+            next = await Task.detached { timetable.departures(near: c, within: reach, after: Date(), limit: 10) }.value
+        }
+    }
+}
+
+/// Says that times are a normal week's, from a timetable that has ended.
+struct OldTimetable: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let feeds = model.area?.timetable?.feeds, let last = feeds.map(\.last).min(), let day = try? Date(last, strategy: .iso8601.year().month().day()) {
+            Text("The timetable ended in \(day.formatted(.dateTime.month(.wide).year())). These are the times of a normal week then.").font(.footnote).foregroundStyle(Theme.muted)
+        }
+    }
+}

@@ -1,0 +1,32 @@
+@.apple-ci/claude/j23n.md
+@.apple-ci/claude/apps.md
+@.apple-ci/claude/synckit.md
+
+# Wayfinder
+
+Offline maps and directions for iPhone and iPad. The README says what it does and what is where.
+
+## What differs from the shared rules
+
+- **Build and test on the owner's Mac VM,** not with GitHub's Mac CI, which is very slow. Don't add the `ci:mac` label.
+- **Not used here:** FeedbackKit, and Claude's workflows on GitHub.
+- There is no Mac target, because Valhalla has no build for the Mac. The iPad app runs on a Mac with Apple silicon.
+- Light mode only, for now.
+
+## Dependencies
+
+MapLibre, ValhallaMobile, SyncKit and the Automerge that SyncKit uses. Nothing else. Each has its license under Settings, About. The Kit has none: it uses the system's SQLite and zlib.
+
+- SyncKit comes before WayfinderKit in `project.yml`, because the Kit links the system's SQLite and SyncKit needs SQLCipher's.
+- Pins follow the other apps: SyncKit's commit moves in all of them together.
+
+## Rules
+
+- **Nothing about where a person is or what they search for leaves the device.** Only reviews, OpenStreetMap fixes and sync use a connection, and each only after the person signed in or turned it on. Reading reviews asks a public index about the one place that is open.
+- **The Kit has the logic and the App the screens.** What can be tested on Linux goes into the Kit.
+- `Kit/Sources/WayfinderKit/Resources/kinds.json` is the one list of kinds of places. The pipeline, the search and the icons all use it. After a change, build the maps again (`make maps`).
+- The map's format is in `pipeline/README.md`. A change that older apps can't read needs the next number for `format` in `manifest.json` and in `Pack.swift`.
+- `lexicons/com.j23n.wayfinder.review.json` is public, and other apps may read it. Only add optional fields.
+- `docs/client-metadata.json` is what AT Protocol servers read when someone signs in. Its address and redirect are in `ATProto.swift` too.
+- Only `SyncDocuments.swift` touches Automerge documents. `docs/sync.md` says what is in them.
+- Every text is written for the person who uses the app: short, plain and in US English.

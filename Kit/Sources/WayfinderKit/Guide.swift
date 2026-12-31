@@ -1,0 +1,134 @@
+import Foundation
+
+/// Follows a person along a trip: where on it they are, what comes next, and what to say when.
+public struct Guide: Sendable {
+    public struct Progress: Hashable, Sendable {
+        /// Meters from the start.
+        public var at = 0.0
+        public var left = 0.0
+        public var secondsLeft = 0.0
+        /// The step the person is on. The one after it is what comes next.
+        public var step = 0
+        public var toNext = 0.0
+        public var heading = 0.0
+        /// On the route, not where the device thinks it is.
+        public var place = Coordinate(lat: 0, lon: 0)
+        public var isOff = false
+        public var hasArrived = false
+        public var limit: Int?
+        /// Bike: the stretch the person is on, how far it goes on, and the one after it.
+        public var way: WayKind?
+        public var wayLeft = 0.0
+        public var nextWay: WayKind?
+        /// Transit: the stops still to come on this ride.
+        public var stopsLeft: Int?
+    }
+
+    public let trip: Trip
+    public private(set) var progress: Progress
+    private var said: Set<Int> = []
+    private var offFixes = 0
+    private let units: Units
+
+    public init(_ trip: Trip, units: Units = Units()) {
+        self.trip = trip
+        self.units = units
+        progress = Progress()
+        progress = measure(at: 0)
+    }
+
+    /// Off the route for a few positions in a row: time for a new one.
+    public var needsNewRoute: Bool { offFixes >= 4 && trip.mode != .transit }
+
+    public var next: Step? { trip.steps.indices.contains(progress.step + 1) ? trip.steps[progress.step + 1] : nil }
+    public var afterNext: Step? { trip.steps.indices.contains(progress.step + 2) ? trip.steps[progress.step + 2] : nil }
+    public var current: Step? { trip.steps.indices.contains(progress.step) ? trip.steps[progress.step] : nil }
+
+    /// Takes a new position, and gives what to say now, if anything.
+    public mutating func update(_ c: Coordinate, accuracy: Double = 5, speed: Double = 0) -> String? {
+        guard !progress.hasArrived else { return nil }
+        // A route can cross itself, so look near the last position first
+        let window = max(150, speed * 12)
+        var hit = trip.path.nearest(to: c, from: progress.at - 60, to: progress.at + window)
+        let allowed = max(trip.mode == .car ? 45 : 30, min(accuracy, 80) * 1.3)
+        if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c), any.off < allowed { hit = any }
+        guard let hit else { return nil }
+        if hit.off > allowed {
+            offFixes += 1
+            progress.isOff = offFixes >= 2
+            return nil
+        }
+        offFixes = 0
+        // Standing still jitters backwards
+        let at = hit.at < progress.at && progress.at - hit.at < 25 ? progress.at : hit.at
+        progress = measure(at: at)
+        if trip.path.length - at < (trip.mode == .car ? 25 : 15) { progress.hasArrived = true }
+        return speech(speed: speed)
+    }
+
+    /// Goes on to the next step, for when the person took another way there.
+    public mutating func skip() {
+        guard let next else { progress.hasArrived = true; return }
+        progress = measure(at: min(trip.path.length, next.at + 0.5))
+        said.insert(progress.step * 2)
+        said.insert(progress.step * 2 + 1)
+        if next.sign == .arrive { progress.hasArrived = true }
+    }
+
+    private func measure(at: Double) -> Progress {
+        var p = Progress()
+        p.at = at
+        p.left = max(0, trip.path.length - at)
+        let steps = trip.steps
+        p.step = steps.lastIndex { $0.at <= at + 0.01 && $0.sign != .arrive } ?? 0
+        if steps.indices.contains(p.step) {
+            let s = steps[p.step]
+            p.toNext = max(0, s.at + s.meters - at)
+            let part = s.meters > 0 ? p.toNext / s.meters : 0
+            p.secondsLeft = s.seconds * part + steps.dropFirst(p.step + 1).reduce(0) { $0 + $1.seconds }
+            if !s.stops.isEmpty {
+                p.stopsLeft = s.stops.dropFirst().filter { (trip.path.nearest(to: $0.coordinate, from: s.at - 1, to: s.at + s.meters + 1)?.at ?? 0) > at + 20 }.count
+            }
+        }
+        p.heading = trip.path.bearing(at: at)
+        p.place = trip.path.point(at: at)
+        if let l = trip.limits.last(where: { $0.from <= at }), l.value > 0 { p.limit = l.value }
+        if let i = trip.ways.lastIndex(where: { $0.from <= at }) {
+            p.way = trip.ways[i].value
+            p.wayLeft = trip.ways[i].to - at
+            p.nextWay = trip.ways.indices.contains(i + 1) ? trip.ways[i + 1].value : nil
+        }
+        return p
+    }
+
+    // MARK: Speech
+
+    public var opening: String { trip.steps.first.map { $0.now.isEmpty ? $0.text : $0.now } ?? "" }
+
+    private mutating func speech(speed: Double) -> String? {
+        if progress.hasArrived { return "You have arrived" }
+        guard let next else { return nil }
+        let n = progress.step + 1
+        if let current, !current.stops.isEmpty {
+            guard progress.stopsLeft == 1, said.insert(n * 2 + 1).inserted, let last = current.stops.last else { return nil }
+            return "Get off at the next stop, " + last.name
+        }
+        let near: Double, far: Double
+        switch trip.mode {
+        case .walk, .transit: (near, far) = (14, 60)
+        case .bike: (near, far) = (max(25, speed * 5), 160)
+        case .car: (near, far) = (max(35, speed * 5), max(250, speed * 25))
+        }
+        if progress.toNext <= near {
+            guard said.insert(n * 2 + 1).inserted else { return nil }
+            said.insert(n * 2)
+            if case .ride = next.sign { return next.text }
+            return next.sign == .arrive ? nil : next.now.isEmpty ? next.text : next.now
+        }
+        // Not when the turn was only just before
+        if progress.toNext <= far, progress.toNext > near * 1.8, !next.early.isEmpty, said.insert(n * 2).inserted {
+            return "In " + units.spoken(progress.toNext) + ", " + next.early.prefix(1).lowercased() + next.early.dropFirst()
+        }
+        return nil
+    }
+}

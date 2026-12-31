@@ -1,0 +1,9 @@
+// Every target and configuration, under project.yml's own settings. The owner's signing settings come from
+// Signing.xcconfig at the root, which git ignores (j23n/apple-ci README.md, "Signing").
+
+APP_BUNDLE_IDENTIFIER = com.j23n.wayfinder
+DEVELOPMENT_TEAM =
+// The app's ID on openstreetmap.org, which isn't a secret. Without it, "Fix information" doesn't show.
+OSM_CLIENT_ID =
+
+#include? "../../Signing.xcconfig"

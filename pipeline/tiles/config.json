@@ -1,0 +1,22 @@
+{
+  "layers": {
+    "land":     { "minzoom": 7,  "maxzoom": 14, "simplify_below": 14, "simplify_level": 0.00015, "simplify_ratio": 1.6, "filter_below": 14, "filter_area": 0.4, "combine_polygons_below": 13 },
+    "area":     { "minzoom": 11, "maxzoom": 14, "simplify_below": 13, "simplify_level": 0.0002 },
+    "water":    { "minzoom": 6,  "maxzoom": 14, "simplify_below": 12, "simplify_level": 0.0003, "simplify_ratio": 2.0, "combine_polygons_below": 12 },
+    "waterway": { "minzoom": 8,  "maxzoom": 14, "simplify_below": 12, "simplify_level": 0.0003, "simplify_ratio": 2.0 },
+    "building": { "minzoom": 14, "maxzoom": 14 },
+    "boundary": { "minzoom": 6,  "maxzoom": 14, "simplify_below": 12, "simplify_level": 0.0003, "simplify_ratio": 2.0 },
+    "road":     { "minzoom": 6,  "maxzoom": 14, "simplify_below": 14, "simplify_level": 0.0001, "simplify_ratio": 2.0, "combine_below": 14 },
+    "cycle":    { "minzoom": 9,  "maxzoom": 14, "simplify_below": 13, "simplify_level": 0.0002, "simplify_ratio": 2.0, "combine_below": 14 },
+    "transit":  { "minzoom": 9,  "maxzoom": 14, "simplify_below": 13, "simplify_level": 0.0002, "simplify_ratio": 2.0, "combine_below": 14 },
+    "place":    { "minzoom": 6,  "maxzoom": 14 },
+    "peak":     { "minzoom": 11, "maxzoom": 14 },
+    "poi":      { "minzoom": 10, "maxzoom": 14 },
+    "number":   { "minzoom": 14, "maxzoom": 14 }
+  },
+  "settings": {
+    "minzoom": 6, "maxzoom": 14, "basezoom": 14, "include_ids": false, "high_resolution": false,
+    "name": "Wayfinder", "version": "2", "description": "Wayfinder's own tiles, © OpenStreetMap contributors",
+    "compress": "gzip"
+  }
+}

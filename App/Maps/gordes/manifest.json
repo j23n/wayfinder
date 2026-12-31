@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "id": "gordes",
+  "name": "Gordes and the Luberon",
+  "country": "France",
+  "bbox": [
+    4.76,
+    43.7,
+    5.58,
+    44.2
+  ],
+  "start": {
+    "name": "Place du Château, Gordes",
+    "lat": 43.91133,
+    "lon": 5.20031
+  },
+  "timezone": "Europe/Paris",
+  "date": "2026-12-21",
+  "sizes": {
+    "map": 39059456,
+    "directions": 74434560,
+    "places": 11542528,
+    "timetable": 1351680
+  },
+  "timetables": [
+    "SNCF TER",
+    "Orizo, Grand Avignon"
+  ]
+}

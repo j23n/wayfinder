@@ -1,0 +1,226 @@
+import CoreLocation
+@preconcurrency import MapLibre
+import SwiftUI
+import WayfinderKit
+
+/// The drawn map. It shows what AppModel says, and tells it what the person does.
+struct MapView: UIViewRepresentable {
+    let model: AppModel
+    let marks: [MapMark]
+    let lines: [MapLine]
+    let overlays: Set<Overlay>
+    let camera: CameraMove
+    /// What covers the map at its edges.
+    let insets: UIEdgeInsets
+    let follows: Bool
+    let isGuiding: Bool
+    /// Without places and house numbers, so that a route stands out.
+    let isPlain: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(model) }
+
+    func makeUIView(context: Context) -> MLNMapView {
+        let style = Bundle.main.url(forResource: "style", withExtension: "json", subdirectory: "Style")
+        let map = MLNMapView(frame: CGRect(x: 0, y: 0, width: 400, height: 800), styleURL: style)
+        map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        map.automaticallyAdjustsContentInset = false
+        map.logoView.isHidden = true
+        map.attributionButton.isHidden = true
+        map.minimumZoomLevel = 3
+        map.maximumZoomLevel = 20
+        map.allowsTilting = true
+        map.compassViewPosition = .topRight
+        // Far tiles of a tilted map can be coarser
+        map.tileLodPitchThreshold = 0.6
+        map.tintColor = UIColor(Theme.location)
+        map.delegate = context.coordinator
+        map.locationManager = model.location.relay
+        context.coordinator.attach(map)
+        return map
+    }
+
+    func updateUIView(_ map: MLNMapView, context: Context) {
+        let c = context.coordinator
+        c.insets = insets
+        map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
+        map.compassView.isHidden = isGuiding
+        let shows = !follows && model.location.fix != nil
+        if map.showsUserLocation != shows { map.showsUserLocation = shows }
+        c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain)
+        c.move(camera)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
+        private let model: AppModel
+        private weak var map: MLNMapView?
+        var insets = UIEdgeInsets.zero
+        private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
+        private var shownOverlays: Set<Overlay>?
+        private var isPlain = false
+        private var lastMove = -1
+        private var waiting: CameraMove?
+
+        init(_ model: AppModel) { self.model = model }
+
+        func attach(_ map: MLNMapView) {
+            self.map = map
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            for case let other as UITapGestureRecognizer in map.gestureRecognizers ?? [] where other.numberOfTapsRequired > 1 { tap.require(toFail: other) }
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed))
+            press.minimumPressDuration = 0.45
+            map.addGestureRecognizer(tap)
+            map.addGestureRecognizer(press)
+        }
+
+        // MARK: Content
+
+        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool) {
+            let changedMarks = marks != self.marks, changedLines = lines != self.lines
+            (self.marks, self.lines, self.overlays) = (marks, lines, overlays)
+            if isPlain != self.isPlain { self.isPlain = isPlain; shownOverlays = nil }
+            guard let style = map?.style else { return }
+            if changedMarks { draw(marks, in: style) }
+            if changedLines { draw(lines, in: style) }
+            draw(overlays, in: style)
+        }
+
+        private func draw(_ marks: [MapMark], in style: MLNStyle) {
+            let shapes = marks.map { m in
+                let f = MLNPointFeature()
+                f.coordinate = m.place.coordinate.location
+                f.attributes = ["icon": m.icon, "name": m.name, "at": m.isPin ? "bottom" : "center", "order": m.order, "id": m.place.id]
+                return f
+            }
+            (style.source(withIdentifier: "marks") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
+        }
+
+        private func draw(_ lines: [MapLine], in style: MLNStyle) {
+            let shapes = lines.map { l in
+                var points = l.points.map(\.location)
+                let f = MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
+                f.attributes = ["color": "#" + l.color, "dots": l.isDotted]
+                return f
+            }
+            (style.source(withIdentifier: "route") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
+        }
+
+        private func draw(_ overlays: Set<Overlay>, in style: MLNStyle) {
+            guard overlays != shownOverlays else { return }
+            shownOverlays = overlays
+            for layer in style.layers where layer.identifier.hasPrefix("overlay-") {
+                layer.isVisible = overlays.contains { layer.identifier.hasPrefix("overlay-\($0.rawValue)-") }
+            }
+            for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain }
+            // Next to its street, a name leaves the route in one piece
+            for id in ["street-name", "path-name"] {
+                (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: isPlain ? 1.25 : 0)))
+            }
+        }
+
+        func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            shownOverlays = nil
+            draw(marks, in: style)
+            draw(lines, in: style)
+            draw(overlays, in: style)
+        }
+
+        func mapView(_ mapView: MLNMapView, didFailToLoadImage imageName: String) -> UIImage? { MapImages.image(named: imageName) }
+
+        // MARK: Camera
+
+        func move(_ move: CameraMove) {
+            guard move.id != lastMove, let map else { return }
+            guard map.bounds.height > 100, map.window != nil else {
+                // Not on screen yet
+                waiting = move
+                DispatchQueue.main.async { [weak self] in if let self, let waiting = self.waiting { self.waiting = nil; self.move(waiting) } }
+                return
+            }
+            lastMove = move.id
+            let size = map.bounds.size
+            func go(_ c: Coordinate, zoom: Double, heading: Double = 0, pitch: Double = 0, seconds: Double, timing: CAMediaTimingFunctionName = .easeInEaseOut, insets: UIEdgeInsets) {
+                let zoom = min(20, max(3, zoom))
+                let altitude = MLNAltitudeForZoomLevel(zoom, pitch, c.lat, size)
+                let camera = MLNMapCamera(lookingAtCenter: c.location, altitude: altitude, pitch: pitch, heading: heading)
+                map.setCamera(camera, withDuration: move.animated ? seconds : 0, animationTimingFunction: CAMediaTimingFunction(name: timing), edgePadding: insets, completionHandler: nil)
+            }
+            switch move.kind {
+            case .none: break
+            case .go(let c, let zoom): go(c, zoom: zoom ?? max(map.zoomLevel, 15.5), seconds: 0.5, insets: insets)
+            case .show(let points, let maxZoom):
+                guard let box = Box(points) else { return }
+                // Not under the buttons
+                var insets = insets
+                insets.right += 48
+                let width = max(60, size.width - insets.left - insets.right - 64), height = max(60, size.height - insets.top - insets.bottom - 90)
+                let y = { (lat: Double) in log(tan(.pi / 4 + lat * .pi / 360)) / (2 * .pi) }
+                let zoom = min(log2(width / 512 / max(1e-9, (box.east - box.west) / 360)), log2(height / 512 / max(1e-9, y(box.north) - y(box.south))))
+                go(box.center, zoom: min(maxZoom, zoom), seconds: 0.6, insets: insets)
+            case .ride(let c, let heading, let zoom, let pitch, let seconds):
+                // The person is below the middle, to see more of what's ahead
+                let puck = Self.puck(in: size, insets)
+                let below = 2 * puck.y - size.height
+                let around = UIEdgeInsets(top: max(0, below), left: insets.left, bottom: max(0, -below), right: insets.right)
+                go(c, zoom: zoom, heading: heading, pitch: pitch, seconds: seconds, timing: .linear, insets: around)
+            case .zoom(let by): map.setZoomLevel(map.zoomLevel + by, animated: true)
+            }
+        }
+
+        /// Where the person is on screen while the map follows them.
+        static func puck(in size: CGSize, _ insets: UIEdgeInsets) -> CGPoint {
+            CGPoint(x: insets.left + (size.width - insets.left - insets.right) / 2, y: insets.top + (size.height - insets.top - insets.bottom) * 0.72)
+        }
+
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            if Self.isByPerson(reason), model.follows { model.mapMoved(to: center(of: mapView)) }
+        }
+
+        func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            if Self.isByPerson(reason) { model.mapMoved(to: center(of: mapView)) }
+        }
+
+        private static func isByPerson(_ reason: MLNCameraChangeReason) -> Bool {
+            !reason.isDisjoint(with: [.gesturePan, .gesturePinch, .gestureRotate, .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt])
+        }
+
+        private func center(of map: MLNMapView) -> Coordinate {
+            let r = map.bounds.inset(by: insets)
+            return Coordinate(map.convert(CGPoint(x: r.midX, y: r.midY), toCoordinateFrom: map))
+        }
+
+        // MARK: Fingers
+
+        @objc private func tapped(_ tap: UITapGestureRecognizer) {
+            guard let map, tap.state == .ended else { return }
+            let at = tap.location(in: map), around = CGRect(x: at.x - 18, y: at.y - 18, width: 36, height: 36)
+            // A pin's body is above the point it stands for
+            let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots"]).compactMap { $0.attribute(forKey: "id") as? String }
+            if let mark = marks.first(where: { hit.contains($0.place.id) }) { model.tapped(mark.place); return }
+            let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
+            let features = map.visibleFeatures(in: around, styleLayerIdentifiers: ids).sorted { distance($0, at, map) < distance($1, at, map) }
+            for f in features {
+                if let place = model.place(osm: f.attribute(forKey: "osm") as? String, name: f.attribute(forKey: "name") as? String, near: Coordinate(f.coordinate)) {
+                    model.tapped(place)
+                    return
+                }
+            }
+        }
+
+        private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {
+            let q = map.convert(f.coordinate, toPointTo: map)
+            return hypot(q.x - p.x, q.y - p.y)
+        }
+
+        @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+            guard let map, press.state == .began else { return }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            model.dropPin(at: Coordinate(map.convert(press.location(in: map), toCoordinateFrom: map)))
+        }
+    }
+}
+
+extension Coordinate {
+    var location: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+    init(_ c: CLLocationCoordinate2D) { self.init(lat: c.latitude, lon: c.longitude) }
+}

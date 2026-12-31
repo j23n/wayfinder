@@ -1,38 +1,42 @@
-# Wayfinder region build pipeline.
-# Run on your Mac or a build server with internet access.
+# Wayfinder: every command a contributor, an agent and CI run (j23n/apple-ci, README.md).
 
-REGION ?= berlin
-GEOFABRIK ?= https://download.geofabrik.de/europe/germany/berlin-latest.osm.pbf
-WORK ?= build/$(REGION)
-DIST ?= dist
-ZOOMS ?= 0-14
+SHELL := /bin/bash
 
-.PHONY: region clean fetch tiles routing search embed transit
+PROJECT_SPEC := project.yml
+XCODEPROJ := Wayfinder.xcodeproj
+PROJECT_INPUTS := App/Config/Project.xcconfig App/Config/Info.plist
+SCHEME := Wayfinder
+PLATFORMS := ios
+SWIFT_PACKAGES := Kit
 
-region: fetch tiles routing search
-	@bash scripts/build_region.sh "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
-	@$(MAKE) embed
+include .apple-ci/apple.mk
 
-fetch:
-	@mkdir -p "$(WORK)"
-	@test -s "$(WORK)/input.osm.pbf" || curl -L -o "$(WORK)/input.osm.pbf" "$(GEOFABRIK)"
+.PHONY: help bootstrap test maps screenshots ci-linux ci-macos clean
 
-tiles: fetch
-	@bash scripts/build_region.sh --tiles-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+help:
+	@echo "make test          the package's tests (macOS and Linux)"
+	@echo "make build         the app for the iOS Simulator, unsigned"
+	@echo "make test-app      the app's tests in the iOS Simulator, and pictures of it in screenshots/"
+	@echo "make maps          builds the maps in App/Maps again from OpenStreetMap (pipeline/README.md)"
+	@echo "make ci-linux | ci-macos   what CI runs"
 
-routing: fetch
-	@bash scripts/build_region.sh --routing-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+bootstrap: tools project
 
-search: fetch
-	@bash scripts/build_region.sh --search-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+test: swift-test
 
-# Semantic embeddings matching the app's on-device query embedder (run on macOS).
-LANGUAGE ?= en
-embed:
-	@swift scripts/search/embed_places.swift --db "$(WORK)/search.sqlite" --language "$(LANGUAGE)"
+maps:
+	pipeline/build.py gordes
+	pipeline/build.py bologna
 
-transit:
-	@bash scripts/build_region.sh --transit-only "$(REGION)" "$(GEOFABRIK)" "$(WORK)" "$(DIST)" "$(ZOOMS)"
+# The pictures that App/UITests took on its way through the app.
+screenshots:
+	@rm -rf screenshots && mkdir -p screenshots
+	@xcrun xcresulttool export attachments --path '$(TEST_RESULTS)/ios.xcresult' --output-path screenshots >/dev/null || true
+
+ci-linux: test
+
+ci-macos:
+	@status=0; $(MAKE) --no-print-directory test-app || status=$$?; $(MAKE) --no-print-directory screenshots; exit $$status
 
 clean:
-	rm -rf build dist
+	rm -rf $(XCODEPROJ) .build
