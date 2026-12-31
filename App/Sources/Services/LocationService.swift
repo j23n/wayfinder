@@ -72,9 +72,11 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        // The manager calls on the main thread, where it was made
+        nonisolated(unsafe) let sent = newHeading
         MainActor.assumeIsolated {
             heading = value
-            relay.send(newHeading)
+            relay.send(sent)
         }
     }
 
