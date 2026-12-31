@@ -114,7 +114,7 @@ struct HomeView: View {
 
     private func detail(_ saved: SavedPlace) -> String {
         let isNear = model.area?.info.box.contains(saved.place.coordinate) == true
-        return [model.store.saved.list(of: saved.id)?.name ?? "", isNear ? model.away(saved.place) : saved.place.city].filter { !$0.isEmpty }.joined(separator: ", ")
+        return [model.store.saved.list(of: saved.id)?.name ?? "", (isNear ? model.away(saved.place) : nil) ?? saved.place.city].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: Results
@@ -202,7 +202,7 @@ private struct ResultRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(hit.place.title).font(.body.weight(.semibold)).lineLimit(2)
                     Spacer(minLength: 8)
-                    if model.origin != nil { Text(model.away(hit.distance)).font(.subheadline).foregroundStyle(Theme.ink) }
+                    if let away = model.away(hit.place) { Text(away).font(.subheadline).foregroundStyle(Theme.ink) }
                 }
                 Text(detail).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
                 if !hit.why.isEmpty { Text(hit.why).font(.subheadline) }
