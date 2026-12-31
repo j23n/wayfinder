@@ -314,7 +314,10 @@ private struct MapDetail: View {
 
     private func page(_ pack: Pack) -> some View {
         List {
-            Section { LabeledContent("Map data from", value: day(pack.info.date)) }
+            Section {
+                LabeledContent("Map data from", value: day(pack.info.date))
+                Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
+            }
             Section("Parts") {
                 ForEach(Self.parts, id: \.0) { key, label in if let bytes = pack.info.sizes[key] { LabeledContent(label, value: size(bytes)) } }
             }
@@ -324,7 +327,6 @@ private struct MapDetail: View {
                 } header: { Text("Timetables") } footer: { Text("After a timetable’s last day, the app shows the times of its last week.") }
             }
             Section {
-                Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
                 DeleteButton(pack: pack, label: "Delete map") { dismiss() }
             }
         }

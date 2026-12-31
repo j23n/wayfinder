@@ -197,7 +197,7 @@ final class TourTests: XCTestCase {
         tap("Show on the map")
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         picture("31-region", after: 4)
-        app.pinch(withScale: 0.3, velocity: -2)
+        for _ in 0 ..< 5 { tap("Zoom out"); Thread.sleep(forTimeInterval: 0.4) }
         picture("32-region-frame", after: 4)
         search("Campobasso")
         picture("33-region-search", after: 3)
