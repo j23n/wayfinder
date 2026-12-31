@@ -19,7 +19,7 @@ final class Downloads {
     }
 
     enum Problem: Error, Equatable {
-        case connection, damaged, needsNewerApp
+        case connection, missing, damaged, needsNewerApp
         /// How many bytes it takes.
         case space(Int)
     }
@@ -35,6 +35,8 @@ final class Downloads {
     private(set) var couldNotLoad = false
     private(set) var states: [String: State] = [:]
     private(set) var link = Link.fine
+    /// When something last arrived. iOS waits for a host that doesn't answer, and doesn't say so.
+    private(set) var lastNews: [String: Date] = [:]
 
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let settings: Settings
@@ -43,6 +45,10 @@ final class Downloads {
     @ObservationIgnored private var tasks: [String: URLSessionTask] = [:]
     @ObservationIgnored private var received: [String: Int] = [:]
     @ObservationIgnored private var installs: [String: Task<Void, Never>] = [:]
+    /// Whether it knows what iOS went on downloading while the app wasn't running. Until then nothing is asked for, or files would come twice.
+    @ObservationIgnored private var isCaughtUp = false
+    /// The files that the host doesn't have or doesn't give out.
+    @ObservationIgnored private var refused: Set<String> = []
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private lazy var relay = Relay(self)
     @ObservationIgnored private lazy var session: URLSession = {
@@ -63,10 +69,14 @@ final class Downloads {
             Task { @MainActor in self?.link = link }
         }
         monitor.start(queue: .main)
-        guard !waiting.isEmpty else { return }
-        for id in waiting { show(id) }
+        guard !waiting.isEmpty else {
+            isCaughtUp = true
+            return
+        }
+        for id in waiting { show(id); lastNews[id] = Date() }
         Task {
-            for task in await session.allTasks { if let key = task.taskDescription { tasks[key] = task } }
+            for task in await session.allTasks where task.state != .completed { if let key = task.taskDescription { tasks[key] = task } }
+            isCaughtUp = true
             for id in waiting { go(on: id) }
         }
     }
@@ -91,10 +101,16 @@ final class Downloads {
     }
 
     /// The maps that aren't on this device.
-    var others: [Catalog.Map] { (maps ?? []).filter { library.pack($0.id) == nil } }
+    var others: [Catalog.Map] { offered.filter { library.pack($0.id) == nil } }
+
+    /// The list, and the maps on their way that it doesn't have, such as when it couldn't be loaded.
+    private var offered: [Catalog.Map] {
+        let listed = maps ?? []
+        return listed + states.keys.sorted().compactMap(map).filter { on in !listed.contains { $0.id == on.id } }
+    }
 
     /// What is newer than a map on this device.
-    func update(of pack: Pack) -> Catalog.Map? { maps?.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
+    func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
 
     /// How much there is to download, without the files that the device has already.
     func size(of map: Catalog.Map) -> Int { needed(map).reduce(0) { $0 + $1.download } }
@@ -120,6 +136,7 @@ final class Downloads {
             try? all.setResourceValues(values)
             try JSONEncoder().encode(map).write(to: place(map.id).appendingPathComponent("map.json"), options: .atomic)
             show(map.id)
+            lastNews[map.id] = Date()
             go(on: map.id)
         } catch {
             fail(map.id, error as? Problem ?? .damaged, error)
@@ -186,7 +203,7 @@ final class Downloads {
 
     /// Asks for the files that are missing, or opens the map when none is.
     private func go(on id: String) {
-        guard let map = map(id), installs[id] == nil else { return }
+        guard isCaughtUp, let map = map(id), installs[id] == nil else { return }
         let missing = needed(map).filter { !FileManager.default.fileExists(atPath: file(id + "/" + $0.sha256).path) }
         guard !missing.isEmpty else { return open(map) }
         for f in missing {
@@ -211,12 +228,16 @@ final class Downloads {
     fileprivate func got(_ bytes: Int, of key: String) {
         received[key] = bytes
         let id = Self.id(of: key)
+        lastNews[id] = Date()
         if case .downloading = states[id] { show(id) }
     }
 
     fileprivate func arrived(_ key: String, at url: URL, status: Int) {
         guard FileManager.default.fileExists(atPath: place(Self.id(of: key)).path) else { return }
-        guard status == 200 || status == 206 else { return Self.log.error("A file of a map answers \(status)") }
+        guard status == 200 || status == 206 else {
+            refused.insert(key)
+            return Self.log.error("A file of a map answers \(status)")
+        }
         try? FileManager.default.removeItem(at: file(key))
         do { try FileManager.default.moveItem(at: url, to: file(key)) } catch { Self.log.error("A file of a map can't be kept: \(String(describing: error), privacy: .public)") }
     }
@@ -227,6 +248,7 @@ final class Downloads {
         guard tasks[key] == nil || tasks[key] === task, FileManager.default.fileExists(atPath: place(id).path) else { return }
         tasks[key] = nil
         received[key] = nil
+        let wasRefused = refused.remove(key) != nil
         if FileManager.default.fileExists(atPath: file(key).path) {
             show(id)
             go(on: id)
@@ -235,7 +257,7 @@ final class Downloads {
             go(on: id)
         } else {
             if let data = (error as? URLError)?.downloadTaskResumeData { try? data.write(to: rest(key)) }
-            fail(id, .connection, error)
+            fail(id, wasRefused ? .missing : .connection, error)
         }
     }
 

@@ -102,6 +102,18 @@ import WayfinderKit
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Support/Downloads").path).isEmpty)
     }
 
+    @Test func aDownloadGoesOnAfterARestartWithoutTheList() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("elsewhere", date: "2026-12-21")
+        let map = try #require(try Catalog(json: Data(contentsOf: list)).maps.first), place = folder.appending(path: "Support/Downloads/elsewhere")
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        try JSONEncoder().encode(map).write(to: place.appending(path: "map.json"))
+        let m = try model()
+        #expect(m.downloads.maps == nil && m.downloads.others == [map])
+        try await wait(for: m, "elsewhere")
+        #expect(m.downloads.states.isEmpty && m.downloads.others.isEmpty && m.library.pack("elsewhere") != nil)
+    }
+
     @Test func saysWhenThereIsNoList() async throws {
         let m = try model()
         await m.downloads.load()

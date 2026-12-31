@@ -64,11 +64,11 @@ private struct MapsView: View {
         let downloads = model.downloads
         List {
             Section("On this device") {
-                ForEach(model.library.packs) { pack in
+                ForEach(model.library.packs.sorted { $0.info.name < $1.info.name }) { pack in
                     NavigationLink { MapDetail(id: pack.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(pack.info.name)
-                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date))").font(.subheadline).foregroundStyle(Theme.muted)
+                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
                         }
                     }
                     if let map = downloads.update(of: pack) { DownloadRow(map: map, label: "Update") }
@@ -79,7 +79,7 @@ private struct MapsView: View {
                 ForEach(downloads.others) { map in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(map.info.name)
-                        Text("\(map.info.country), map data from \(day(map.info.date))").font(.subheadline).foregroundStyle(Theme.muted)
+                        Text("\(map.info.country), map data from \(day(map.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
                     }
                     .listRowSeparator(.hidden, edges: .bottom)
                     DownloadRow(map: map, label: "Download")
@@ -90,7 +90,7 @@ private struct MapsView: View {
                         Button("Try again") { Task { await downloads.load() } }.foregroundStyle(Theme.transit)
                     } else { ProgressView().frame(maxWidth: .infinity) }
                 } else if downloads.others.isEmpty { Text("You have all the maps there are.").foregroundStyle(Theme.muted) }
-            } header: { Text("More maps") } footer: { Text("Maps come from GitHub, which sees your internet address and which map you download. Nothing else leaves this device.") }
+            } header: { Text("More maps") } footer: { Text("Maps come from GitHub, which sees your internet address and which map you download. Nothing else is sent for this.") }
             Section {
                 Toggle("Use mobile data", isOn: $settings.usesMobileData).onChange(of: settings.usesMobileData) { downloads.dataUseChanged() }
             } footer: { Text("When this is off, maps are only downloaded on Wi-Fi.") }
@@ -125,7 +125,9 @@ private struct DownloadRow: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: Double(min(done, all)), total: Double(max(all, 1))).tint(Theme.accent)
-                    Text(waits ?? "\(size(done)) of \(size(all))").font(.footnote).monospacedDigit().foregroundStyle(Theme.muted)
+                    TimelineView(.periodic(from: .now, by: 5)) { time in
+                        Text(waits(at: time.date) ?? "\(size(done)) of \(size(all))").font(.footnote).monospacedDigit().foregroundStyle(Theme.muted)
+                    }
                 }
                 .accessibilityElement(children: .combine)
                 Button("Stop") { downloads.stop(map.id) }.buttonStyle(.borderless).foregroundStyle(Theme.transit).accessibilityLabel("Stop downloading \(map.info.name)")
@@ -148,17 +150,18 @@ private struct DownloadRow: View {
         }
     }
 
-    private var waits: String? {
+    private func waits(at now: Date) -> String? {
         switch model.downloads.link {
         case .none: "Waiting for a connection"
         case .metered where !model.settings.usesMobileData: "Waiting for Wi-Fi"
-        default: nil
+        default: now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
         }
     }
 
     private func text(_ problem: Downloads.Problem) -> String {
         switch problem {
         case .connection: "The download stopped. Check your connection."
+        case .missing: "This map can’t be downloaded right now. Try again later."
         case .damaged: "The map didn’t arrive in one piece."
         case .needsNewerApp: "This map needs a newer version of Wayfinder."
         case .space(let bytes): "There isn’t enough space. This map needs \(size(bytes)) while it’s being downloaded."
@@ -166,8 +169,8 @@ private struct DownloadRow: View {
     }
 }
 
-private func day(_ text: String) -> String {
-    (try? Date(text, strategy: .iso8601.year().month().day()))?.formatted(date: .long, time: .omitted) ?? text
+private func day(_ text: String, _ style: Date.FormatStyle.DateStyle = .long) -> String {
+    (try? Date(text, strategy: .iso8601.year().month().day()))?.formatted(date: style, time: .omitted) ?? text
 }
 
 private struct MapDetail: View {
@@ -193,7 +196,7 @@ private struct MapDetail: View {
             if let feeds = pack.timetable?.feeds, !feeds.isEmpty {
                 Section {
                     ForEach(feeds, id: \.name) { LabeledContent($0.name, value: "until " + day($0.last)) }
-                } header: { Text("Timetables") } footer: { Text("After a timetable's last day, the app shows the times of its last week.") }
+                } header: { Text("Timetables") } footer: { Text("After a timetable’s last day, the app shows the times of its last week.") }
             }
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
