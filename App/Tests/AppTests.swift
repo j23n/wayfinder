@@ -37,6 +37,7 @@ import WayfinderKit
 
     @Test func measuresFromThePerson() throws {
         let m = try model()
+        m.settings.miles = false
         let cafe = Place.point(m.center.moved(420, bearing: 90), name: "Café")
         // Where the person is isn't known, and the middle of the map isn't where they are
         #expect(m.away(cafe) == nil)
