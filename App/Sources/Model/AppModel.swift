@@ -254,6 +254,12 @@ final class AppModel {
         return pack.places.search(name, from: c).first { $0.place.name == name && $0.distance < 5000 }?.place
     }
 
+    /// The name of the place that a review is about. A review from the person's account only has the place's ID.
+    func name(of review: Review) -> String {
+        if !review.placeName.isEmpty { return review.placeName }
+        return store.saved.places[review.place]?.place.title ?? library.packs.lazy.compactMap { $0.places.place(review.place)?.title }.first ?? "A place without a map here"
+    }
+
     func dropPin(at c: Coordinate) {
         guard guide == nil, let pack = library.pack(at: c) else { return }
         if case .pickOnMap = screen { return }

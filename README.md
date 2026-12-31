@@ -7,7 +7,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
-- **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
+- **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky. They are in the format of [cartes.app](https://cartes.app), so both apps have the same ones.
 - **Fixes for OpenStreetMap,** from a place's page.
 
 The app starts with a map of the world and asks you to download the maps you need, such as Bologna, Rome, or Gordes and the Luberon. Settings, *Maps* has them and their updates. Everything but that, reviews, fixes and sync works without a connection.
@@ -38,8 +38,7 @@ The timetables are the newest ones that the area's operators had where the pipel
 | `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
 | `TestMaps` | Two maps that the tests use. They aren't in the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
-| `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download ([pipeline/README.md](pipeline/README.md)) |
-| `lexicons` | What a review looks like in the AT Protocol |
+| `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download. Also collects everyone's reviews once a day ([pipeline/README.md](pipeline/README.md)) |
 | `docs` | The app's website, which signing in for reviews needs, and [how sync works](docs/sync.md) |
 
 `make test` tests the Kit on a Mac or on Linux. `make test-app` tests the app in the iOS Simulator and takes pictures of it.

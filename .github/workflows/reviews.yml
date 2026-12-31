@@ -1,0 +1,35 @@
+# Puts everyone's reviews of places where the app downloads them, once a day (pipeline/reviews.py).
+name: Reviews
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: reviews
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Collect
+        run: |
+          mkdir old new
+          gh release download reviews --pattern reviews.json --dir old || true
+          env -u GH_TOKEN python3 pipeline/reviews.py new/reviews.json $([ -f old/reviews.json ] && echo --old old/reviews.json)
+      - name: Publish
+        run: |
+          gh release view reviews >/dev/null 2>&1 || gh release create reviews --latest=false --title "Reviews" \
+            --notes "Everyone's reviews of places, which Wayfinder downloads. Their authors wrote them in their own AT Protocol accounts, in the format of cartes.app, under the ODbL. A review that its author deletes is gone from here within a day."
+          cmp -s old/reviews.json new/reviews.json || gh release upload reviews new/reviews.json --clobber

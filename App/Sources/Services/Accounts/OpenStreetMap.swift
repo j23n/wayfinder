@@ -50,17 +50,22 @@ actor OpenStreetMap {
         keychain.write(Session?.none, "openstreetmap")
     }
 
+    /// Where a place such as n42 is, on the site and in the API: /node/42
+    private static func path(_ place: String) -> String? {
+        guard Review.canHave(place), let kind = ["n": "node", "w": "way", "r": "relation"][place.prefix(1)] else { return nil }
+        return "/\(kind)/\(place.dropFirst())"
+    }
+
     /// Changes the place, in a changeset of its own.
     func send(_ fix: Fix) async throws {
         guard let session else { throw Problem.signedOut }
-        guard let subject = Review.subject(fix.place.id) else { throw Problem.gone }
+        guard let path = Self.path(fix.place.id) else { throw Problem.gone }
         if fix.isClosed {
             var c = URLComponents()
-            c.queryItems = [("lat", "\(fix.place.coordinate.lat)"), ("lon", "\(fix.place.coordinate.lon)"), ("text", fix.note + "\n" + subject)].map { URLQueryItem(name: $0.0, value: $0.1) }
+            c.queryItems = [("lat", "\(fix.place.coordinate.lat)"), ("lon", "\(fix.place.coordinate.lon)"), ("text", fix.note + "\n" + Self.site + path)].map { URLQueryItem(name: $0.0, value: $0.1) }
             _ = try await call("POST", "/notes.json?" + (c.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B"), token: session.token)
             return
         }
-        let path = subject.replacingOccurrences(of: Self.site, with: "")
         let now = try await call("GET", path + ".json", token: session.token)
         guard fix.element(from: now, changeset: "0") != nil else { return }
         let changes = fix.tags.keys.sorted().joined(separator: ", ").replacingOccurrences(of: "_", with: " ")

@@ -10,7 +10,6 @@ enum Theme {
     static let accent = Color(red: 0xb3 / 255, green: 0x12 / 255, blue: 0x6b / 255)
     static let transit = Color(red: 0x2b / 255, green: 0x55 / 255, blue: 0xa3 / 255)
     static let location = Color(red: 0x17 / 255, green: 0x69 / 255, blue: 0xe0 / 255)
-    static let star = Color(red: 0xe0 / 255, green: 0xa1 / 255, blue: 0)
     static let red = Color(red: 0xa3 / 255, green: 0x34 / 255, blue: 0x1f / 255)
     static let green = Color(red: 0x1f / 255, green: 0x7a / 255, blue: 0x4d / 255)
     static let road = Color(red: 0xb4 / 255, green: 0x53 / 255, blue: 0x09 / 255)
