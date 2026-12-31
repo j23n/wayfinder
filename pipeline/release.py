@@ -81,7 +81,7 @@ class Run:
     def timetables(self, chosen):
         """Every region's files, by its ID."""
         codes = {CODES[r["country"]] for r in chosen}
-        done = self.read("split.json", {})
+        done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
         borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
@@ -107,7 +107,7 @@ class Run:
                 except Exception as e:
                     self.say(f"{name}: it can't be cut up. {type(e).__name__}: {e}", look=True)
                 done["files"][name] = new[name][1]
-                self.write("split.json", done)
+                self.write("split/split.json", done)  # Gone with the folder
         out = {}
         for r in chosen:
             found = transit.choose(self.at("split", r["id"]), lambda text, r=r: self.log(r, text))
