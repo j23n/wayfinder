@@ -59,6 +59,11 @@ public struct Box: Hashable, Sendable {
         p.lon >= west && p.lon <= east && p.lat >= south && p.lat <= north
     }
 
+    /// Meters from its edge to a point, or 0 for a point inside.
+    public func distance(to p: Coordinate) -> Double {
+        p.distance(to: Coordinate(lat: min(max(p.lat, south), north), lon: min(max(p.lon, west), east)))
+    }
+
     public var center: Coordinate { Coordinate(lat: (south + north) / 2, lon: (west + east) / 2) }
 
     public func grown(byMeters m: Double) -> Box {

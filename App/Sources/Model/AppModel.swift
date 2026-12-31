@@ -114,9 +114,11 @@ final class AppModel {
     var zone: TimeZone { area.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current }
     /// The person's own position, if it's in the area.
     var here: Coordinate? { location.coordinate.flatMap { c in area?.info.box.contains(c) == true ? c : nil } }
-    /// What search puts first is near here. Without an offline map and the person's position there is no such place.
-    /// It can be the middle of the map, so never show a distance from it.
-    var origin: Coordinate? { here ?? area?.info.start.coordinate ?? location.coordinate }
+    /// Where the person moved the map to, in the area.
+    private var looked: Coordinate?
+    /// What search puts first is near here: the person, or what they look at when that's another area. Without an
+    /// offline map and the person's position there is no such place. Never show a distance from it.
+    var origin: Coordinate? { here ?? looked ?? area?.info.start.coordinate ?? location.coordinate }
     var center: Coordinate { origin ?? Coordinate(lat: 0, lon: 0) }
 
     /// Whether an offline map covers a point. Search also finds towns that none covers.
@@ -141,6 +143,7 @@ final class AppModel {
     private func change(to pack: Pack) {
         guard pack.id != area?.id else { return }
         area = pack
+        looked = nil
         settings.area = pack.id
         if !query.isEmpty { search() }
     }
@@ -162,6 +165,7 @@ final class AppModel {
         follows = false
         if case .pickOnMap = screen { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
+        if area?.info.box.contains(c) == true { looked = c }
     }
 
     func goToMyLocation() {
@@ -361,6 +365,8 @@ final class AppModel {
     private(set) var isSearching = false
     var openOnly = false { didSet { if openOnly != oldValue { showResults() } } }
     private var searching: Task<Void, Never>?
+    /// Whether another letter may follow. A search that the person tapped is whole.
+    private var isTyping = true
 
     /// The results, with the filter.
     var shown: [Hit] {
@@ -378,25 +384,25 @@ final class AppModel {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = origin, places = area?.places, zone = zone, others = library.packs.filter { $0.id != area?.id }.map(\.places), maps = library.packs.map(\.info.box)
+        let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info.box), waits = isTyping
         searching = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let found = await Task.detached(priority: .userInitiated) {
-                guard let origin, let places else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: origin, outside: maps) ?? [] }
+            let found = await Self.off {
+                guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
-                // Another map can have the town of that name, or the only place that fits
-                let away = others.map { $0.search(text, from: origin, zone: zone) }
-                let towns = away.flatMap { $0 }.filter { $0.place.kind.group == "place" && $0.place.name.compare(text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-                let known = found.isEmpty ? away.first { !$0.isEmpty } ?? [] : towns + found
-                return Towns.world?.add(to: known, asked: text, reading: places.read(text), from: origin, outside: maps) ?? known
-            }.value
+                if Task.isCancelled { return [] }
+                return Towns.world?.add(to: found, asked: text, reading: places.read(text, from: origin), from: origin, outside: maps) ?? found
+            }
             guard !Task.isCancelled else { return }
             hits = withOwnNames(found, asked: text)
             isSearching = false
-            showResults()
+            // The list keeps up with each letter. The map would only stutter, so it waits for a pause.
+            if waits { try? await Task.sleep(for: .milliseconds(400)) }
+            if !Task.isCancelled { showResults() }
         }
     }
+
+    /// Searches off the main thread. Unlike in a detached task, a search for what's no longer in the field stops.
+    @concurrent private static func off(_ work: @Sendable () -> [Hit]) async -> [Hit] { work() }
 
     /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, in box: Box? = nil) -> [Hit] {
@@ -420,7 +426,9 @@ final class AppModel {
     }
 
     func search(for text: String) {
+        isTyping = false
         query = text
+        isTyping = true
         size = .middle
     }
 
@@ -634,11 +642,9 @@ final class AppModel {
         isSearchingSpot = true
         let origin = center, zone = zone, path = spot.isStop ? trip?.path : nil
         searchingSpot = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let found = await Task.detached(priority: .userInitiated) {
+            let found = await Self.off {
                 path.map { places.search(text, along: $0, zone: zone, guess: Guesser.kinds) } ?? places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
-            }.value
+            }
             guard !Task.isCancelled else { return }
             spotHits = withOwnNames(found, asked: text, in: area?.info.box)
             isSearchingSpot = false
@@ -808,7 +814,11 @@ final class AppModel {
         guard var g = guide else {
             if !knowsWhereToLook {
                 knowsWhereToLook = true
-                if stack == [.home], query.isEmpty, let pack = library.pack(at: c) { change(to: pack); move(.go(c, zoom: 15)) }
+                if stack == [.home], let pack = library.pack(at: c) {
+                    // Someone who is already typing gets what's near them, too
+                    if pack.id != area?.id { change(to: pack) } else if !query.isEmpty { search() }
+                    if query.isEmpty { move(.go(c, zoom: 15)) }
+                }
             }
             if ways.values.contains(.noLocation), here != nil { findWays() }
             return

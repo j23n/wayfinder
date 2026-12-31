@@ -52,6 +52,24 @@ import WayfinderKit
         #expect(m.away(cafe) == "600 km" && m.here == nil)
     }
 
+    @Test func findsWhatIsNearby() async throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")).info, gordes = try #require(m.library.pack("gordes"))
+        func isNear(_ c: Coordinate, _ meters: Double) -> Bool { !m.isSearching && !m.hits.isEmpty && m.hits.prefix(5).allSatisfy { $0.place.coordinate.distance(to: c) < meters } }
+        m.look(at: gordes)
+        m.query = "café"
+        try await wait { isNear(gordes.info.start.coordinate, 30_000) }
+        // The first position arrives while the person is already searching
+        stand(m, at: bologna.start.coordinate)
+        try await wait { isNear(bologna.start.coordinate, 2000) }
+        #expect(m.area?.id == "bologna")
+        // They look at Avignon, at the edge of the other map
+        m.query = ""
+        let avignon = Coordinate(lat: 43.9493, lon: 4.8055)
+        m.mapMoved(to: avignon)
+        m.query = "café"
+        try await wait { isNear(avignon, 2000) }
+    }
+
     @Test func showsEveryonesReviews() async throws {
         let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
