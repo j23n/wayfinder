@@ -35,7 +35,7 @@ actor DirectionsEngine {
             return times
         }
         var known: [[Coordinate]: Trip] = [:]
-        let found = journeys.compactMap { j -> Trip? in
+        let found = Array(journeys.lazy.compactMap { j -> Trip? in
             var walks: [Int: Trip] = [:]
             for (i, leg) in j.legs.enumerated() {
                 guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
@@ -43,7 +43,7 @@ actor DirectionsEngine {
                 known[[a, b]] = walks[i]
             }
             return j.timed(walks: walks.mapValues(\.seconds)).map { Trip($0, to: q.name, walks: walks, zone: zone) }
-        }
+        }.prefix(5))
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
     }

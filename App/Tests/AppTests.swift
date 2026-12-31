@@ -50,9 +50,9 @@ import WayfinderKit
         }
     }
 
-    /// The timetable's journeys, with walks from the directions engine: the main square to the airport by bus and people
-    /// mover, and the central station to Pianoro by train.
-    @Test(arguments: [(44.49381, 11.34293, 44.5308, 11.2927, "tram"), (44.5059, 11.3431, 44.3806, 11.3407, "train")])
+    /// The timetable's journeys, with walks from the directions engine: the main square to the airport's terminal by
+    /// bus and people mover, and the central station to Pianoro by train.
+    @Test(arguments: [(44.49381, 11.34293, 44.52953, 11.29338, "tram"), (44.5059, 11.3431, 44.3806, 11.3407, "train")])
     func findsJourneysOffline(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ mode: String) async throws {
         let pack = try #require(try model().library.pack("bologna")), leaving = Date(timeIntervalSince1970: 1_799_827_200)  // January 13, 2027, 9:00
         var q = DirectionsEngine.Question(from: Coordinate(lat: a, lon: b), to: Coordinate(lat: c, lon: d), name: "There", mode: .transit)

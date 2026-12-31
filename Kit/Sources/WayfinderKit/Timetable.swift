@@ -125,8 +125,9 @@ public final class Timetable: @unchecked Sendable {
         return close.count >= 3 ? close : stops(around: c, within: 5000, limit: 6)
     }
 
-    /// Journeys that leave at a time or later, the first to arrive first.
-    public func journeys(from a: Coordinate, to b: Coordinate, leaving: Date, limit: Int = 5, walks: Walks = Timetable.estimate) -> [Journey] {
+    /// Journeys that leave at a time or later, the first to arrive first. There can be many more than were `wanted`,
+    /// because some may not work out once the walks between rides are timed (`Journey.timed`).
+    public func journeys(from a: Coordinate, to b: Coordinate, leaving: Date, wanted: Int = 5, walks: Walks = Timetable.estimate) -> [Journey] {
         let starts = stopsToWalkTo(a), ends = stopsToWalkTo(b)
         guard !starts.isEmpty, !ends.isEmpty else { return [] }
         func near(_ stops: [wt_place], _ times: some Sequence<TimeInterval?>) -> [wt_walk] {
@@ -137,12 +138,12 @@ public final class Timetable: @unchecked Sendable {
         let weeks = weeksPast(leaving), first = Int64((shift(leaving, weeks: -weeks).timeIntervalSince1970 / 60).rounded(.up)) * 60
         // Walking the whole way beats a ride that is no faster, unless it is far
         let foot = there.last.flatMap { $0 }.map { $0 < 3600 ? Int32($0 / 60) : 0 } ?? 0
-        guard let r = wt_search(timetable, from, Int32(from.count), to, Int32(to.count), first, first + 3600, first + 24 * 3600, Int32(limit), max(foot, 0)) else { return [] }
+        guard let r = wt_search(timetable, from, Int32(from.count), to, Int32(to.count), first, first + 3600, first + 24 * 3600, Int32(wanted), max(foot, 0)) else { return [] }
         defer { wt_free(r) }
         var list: UnsafePointer<wt_journey>?
         let count = Int(wt_journeys(r, &list))
         let all = UnsafeBufferPointer(start: list, count: count).map { journey($0, in: r, from: a, to: b, weeks: weeks) }
-        return Array(all.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }.prefix(limit))
+        return all.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }
     }
 
     private func journey(_ j: wt_journey, in r: OpaquePointer, from a: Coordinate, to b: Coordinate, weeks: Int) -> Journey {
