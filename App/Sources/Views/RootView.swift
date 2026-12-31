@@ -56,7 +56,8 @@ struct RootView: View {
 
     private var sheet: some View {
         return PanelView()
-            .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom } action: { model.covered = $0 }
+            // A low panel floats, so its height doesn't say how much of the map it covers
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { model.panelTop = $0 }
             .presentationDetents(Set(model.screen.sizes.map(detent)), selection: .init(
                 get: { detent(model.size) },
                 set: { new in if let size = model.screen.sizes.first(where: { detent($0) == new }) { model.size = size } }))
@@ -73,10 +74,10 @@ struct RootView: View {
     /// Nothing for the sizes that depend on the screen's. The directions are as high as their part above the fold.
     private func fixed(_ size: AppModel.Size, in total: CGFloat) -> CGFloat? {
         switch size {
-        case .bar: 62
+        case .bar: 70
         case .button: 126
         case .small:
-            if let guide = model.guide, guide.trip.mode == .transit || guide.progress.stop != nil || guide.progress.hasArrived { 94 } else { 128 }
+            if let guide = model.guide, guide.trip.mode == .transit || guide.progress.stop != nil || guide.progress.hasArrived { 98 } else { model.guide?.trip.ways.isEmpty == false ? 142 : 128 }
         case .middle: model.screen == .directions ? min(model.headHeight, total * 0.8) - below : nil
         case .large: nil
         }
@@ -114,7 +115,7 @@ struct RootView: View {
 
     @ViewBuilder private func overMap(_ g: GeometryProxy) -> some View {
         let left = isWide ? min(Self.sidebar, g.size.width * 0.44) + 24 : 0
-        let bottom = isWide ? 12 : max(0, model.covered - g.safeAreaInsets.bottom) + 12
+        let bottom = isWide ? 12 : max(0, g.frame(in: .global).maxY - model.panelTop) + 12
         if let guide = model.guide {
             Banner(guide: guide)
                 .frame(maxWidth: 480)

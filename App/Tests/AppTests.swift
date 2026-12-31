@@ -8,7 +8,7 @@ import WayfinderKit
 @MainActor @Suite struct AppTests {
     private func model() throws -> AppModel {
         let name = "test-" + UUID().uuidString
-        return AppModel(support: .temporaryDirectory.appending(path: name), defaults: try #require(UserDefaults(suiteName: name)))
+        return AppModel(support: .temporaryDirectory.appending(path: name), defaults: try #require(UserDefaults(suiteName: name)), location: LocationService(isLive: false))
     }
 
     private func wait(_ seconds: Double = 20, until done: () -> Bool) async throws {
@@ -42,6 +42,7 @@ import WayfinderKit
         let m = try model()
         m.look(at: try #require(m.library.pack(id)))
         let to = m.center.moved(1500, bearing: 100)
+        stand(m, at: m.center)
         m.directions(to: .point(to, name: "There"))
         try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != nil && m.ways[$0] != .looking } }
         for mode in [TravelMode.walk, .bike, .car] {
@@ -83,11 +84,29 @@ import WayfinderKit
         #expect(m.hits.first.map { m.hasMap(at: $0.place.coordinate) } == true)
     }
 
+    /// The way starts where the person is, never at some place in the middle of the map.
+    @Test func startsWhereThePersonIs() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.directions(to: place(m, "There", 1200, 100))
+        #expect(m.ends.first == .here && TravelMode.allCases.allSatisfy { m.ways[$0] == .noLocation } && m.trip == nil)
+        // In Berlin, far from this map
+        m.location.received(CLLocation(latitude: 52.5, longitude: 13.4))
+        #expect(m.here == nil && m.ways[.walk] == .noLocation)
+        let c = m.center.moved(400, bearing: 200)
+        stand(m, at: c)
+        try await wait { m.trip != nil }
+        #expect(try #require(m.trip?.path.points.first).distance(to: c) < 100 && m.startsHere)
+    }
+
+    private func stand(_ m: AppModel, at c: Coordinate) { m.location.received(CLLocation(latitude: c.lat, longitude: c.lon)) }
+
     @Test func leadsToTheEnd() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))
         m.settings.mode = .bike
         m.directions(to: .point(m.center.moved(300, bearing: 100), name: "There"))
+        m.set(.from, to: .place(.point(m.center, name: "Here")))
         try await wait { m.trip != nil }
         #expect(!m.startsHere)
         m.startGuiding()
@@ -105,6 +124,7 @@ import WayfinderKit
         m.look(at: try #require(m.library.pack("bologna")))
         m.settings.mode = .walk
         let a = place(m, "A", 500, 100), b = place(m, "B", 900, 80), end = place(m, "End", 1300, 100)
+        stand(m, at: m.center)
         m.directions(to: end)
         m.set(.newStop, to: .place(b))
         m.set(.newStop, to: .place(a))

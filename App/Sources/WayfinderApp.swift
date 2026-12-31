@@ -40,7 +40,7 @@ extension AppModel {
         defaults.set(false, forKey: "voice")
         defaults.set(false, forKey: "miles")
         let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"].flatMap(URL.init) ?? folder.appending(path: "maps.json")
-        return AppModel(support: folder, defaults: defaults, maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        return AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
     }
 }
 #endif
