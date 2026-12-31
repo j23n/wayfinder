@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "WayfinderKit",
     platforms: [.iOS("26.0"), .macOS("26.0")],
-    products: [.library(name: "WayfinderKit", targets: ["WayfinderKit"])],
+    products: [.library(name: "WayfinderKit", targets: ["WayfinderKit"]), .executable(name: "packcheck", targets: ["PackCheck"])],
     targets: [
         .target(
             name: "WayfinderKit",
@@ -21,6 +21,8 @@ let package = Package(
         ),
         .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
         .systemLibrary(name: "CWayfinderZlib", providers: [.apt(["zlib1g-dev"])]),
+        // Opens a map as the app does, for pipeline/check.py.
+        .executableTarget(name: "PackCheck", dependencies: ["WayfinderKit"]),
         // The search in timetables, nigiri. Sources/CNigiri/update.sh copies it.
         .target(
             name: "CNigiri",
