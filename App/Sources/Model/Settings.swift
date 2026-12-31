@@ -13,6 +13,9 @@ final class Settings {
     var showsSaved: Bool { didSet { defaults.set(showsSaved, forKey: "showsSaved") } }
     /// Whether maps may be downloaded without Wi-Fi.
     var usesMobileData: Bool { didSet { defaults.set(usesMobileData, forKey: "mobileData") } }
+    /// Where the person posts reviews, if they have the account for it.
+    var reviewsOnMangrove: Bool { didSet { defaults.set(reviewsOnMangrove, forKey: "reviewsOnMangrove") } }
+    var reviewsOnCartes: Bool { didSet { defaults.set(reviewsOnCartes, forKey: "reviewsOnCartes") } }
     /// The area the person last looked at.
     var area: String { didSet { defaults.set(area, forKey: "area") } }
 
@@ -30,6 +33,8 @@ final class Settings {
         overlays = Set((defaults.stringArray(forKey: "overlays") ?? []).compactMap(Overlay.init))
         showsSaved = defaults.object(forKey: "showsSaved") as? Bool ?? true
         usesMobileData = defaults.bool(forKey: "mobileData")
+        reviewsOnMangrove = defaults.object(forKey: "reviewsOnMangrove") as? Bool ?? true
+        reviewsOnCartes = defaults.object(forKey: "reviewsOnCartes") as? Bool ?? true
         area = defaults.string(forKey: "area") ?? ""
         recents = defaults.data(forKey: "recents").flatMap { try? JSONDecoder().decode(Recents.self, from: $0) } ?? Recents()
     }

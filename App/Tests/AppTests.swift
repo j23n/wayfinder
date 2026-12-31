@@ -1,5 +1,7 @@
 import CoreLocation
+import CryptoKit
 import Foundation
+import Synchronization
 import Testing
 import UIKit
 import WayfinderKit
@@ -48,15 +50,47 @@ import WayfinderKit
         #expect(m.away(cafe) == "600 km" && m.here == nil)
     }
 
-    @Test func showsEveryonesReviews() throws {
+    @Test func showsEveryonesReviews() async throws {
         let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        let list = #"{"reviews": [{"id": "at://did:plc:a/app.cartes.comment/1", "handle": "a.example", "place": "n1", "text": "Quiet", "date": "2026-01-01T00:00:00Z"}]}"#
-        try Data(list.utf8).write(to: support.appending(path: "reviews.json"))
+        let list = #"""
+        {"reviews": [{"id": "at://did:plc:a/app.cartes.comment/1", "handle": "a.example", "place": "n1", "text": "Quiet", "date": "2026-01-01T00:00:00Z"}],
+         "mangrove": [{"id": "abcdefghijkl", "at": [1, 1], "name": "Café", "within": 30, "stars": 4, "date": "2026-02-01T00:00:00Z"}]}
+        """#
+        try Data(list.utf8).write(to: support.appending(path: "reviews.json.gz"))
         let community = Community(file: support.appending(path: "community.json"))
         let cafe = Place(id: "n1", name: "Café", kind: "cafe", coordinate: Coordinate(lat: 1, lon: 1))
-        #expect(community.reviews(of: cafe).map(\.text) == ["Quiet"])
+        await community.readList()
+        #expect(community.reviews(of: cafe).map(\.text) == ["", "Quiet"])
+        #expect(community.reviews(of: cafe).first?.stars == 4)
         #expect(community.reviews(of: .point(cafe.coordinate, name: "Café")).isEmpty)
+    }
+
+    @Test func postsToMangroveAndDeletes() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeMangrove.self]
+        let account = MangroveAccount(keychain: Keychain(service: "test-" + UUID().uuidString), web: URLSession(configuration: configuration))
+        #expect(await account.create(name: "Jo"))
+        let cafe = Place(id: "n1", name: "Café", kind: "cafe", coordinate: Coordinate(lat: 1, lon: 1)), picture = Data("a picture".utf8)
+        let posted = try await account.post(Review(source: .mangrove, handle: "", place: cafe, stars: 5, text: "Quiet"), pictures: [picture])
+        try await account.delete(posted)
+        #expect(posted.handle == "Jo" && posted.pictures == [Mangrove.picture(Data(SHA256.hash(data: picture)).base64URL)])
+
+        let tokens = FakeMangrove.tokens.withLock { $0 }
+        #expect(tokens.count == 2 && tokens[0].hasSuffix("." + posted.id))
+        let copy = try #require(await account.copy), key = try #require(Mangrove.Key(copy))
+        let own = try P256.Signing.PublicKey(rawRepresentation: key.x + key.y)
+        for token in tokens {
+            let end = try #require(token.lastIndex(of: ".")), signature = try #require(Data(base64URL: String(token[token.index(after: end)...])))
+            #expect(own.isValidSignature(try P256.Signing.ECDSASignature(rawRepresentation: signature), for: Data(token[..<end].utf8)))
+        }
+
+        // The copy opens the same account somewhere else
+        await account.signOut()
+        #expect(await account.session == nil)
+        try await account.use(copy)
+        #expect(await account.copy == copy)
+        await account.signOut()
     }
 
     @Test func opensMaps() throws {
@@ -286,5 +320,33 @@ import WayfinderKit
         let signs: [Sign] = [.straight, .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn, .merge, .ferry, .start, .arrive, .roundabout(exit: 2), .stop(1), .stop(8)]
         for s in signs + ["bus", "tram", "train", "ferry", "cable"].map(Sign.ride) { #expect(UIImage(systemName: s.symbol) != nil, "\(s.symbol)") }
         for a in Lane.Arrow.allCases { #expect(UIImage(systemName: a.symbol) != nil) }
+    }
+}
+
+/// Takes what the app sends to Mangrove, and answers as its servers do.
+private final class FakeMangrove: URLProtocol {
+    static let tokens = Mutex<[String]>([])
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&chunk, maxLength: chunk.count), n > 0 { body += chunk[..<n] }
+            stream.close()
+        }
+        var answer = "{\"reviews\": []}"
+        if url.path() == "/submit" { Self.tokens.withLock { $0.append(String(decoding: body, as: UTF8.self)) } } else if url.host() == "upload.mangrove.reviews" {
+            let parts = String(decoding: body, as: UTF8.self).components(separatedBy: "\r\n")
+            answer = "[\"" + Data(SHA256.hash(data: Data(parts[4].utf8))).base64URL + "\"]"
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

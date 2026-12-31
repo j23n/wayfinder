@@ -30,8 +30,6 @@ actor ATProto {
     /// Where the app says who it is. The file is docs/client-metadata.json.
     static let client = "https://j23n.github.io/wayfinder/client-metadata.json"
     static let scheme = "io.github.j23n"
-    /// The list that pipeline/reviews.py makes once a day.
-    private static let reviews = URL(string: "https://github.com/j23n/wayfinder/releases/download/reviews/reviews.json")
     private static let callback = scheme + ":/callback"
     private static let scope = "atproto repo:" + Review.collection
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "atproto")
@@ -286,13 +284,5 @@ actor ATProto {
         guard let s = session else { return [] }
         let page = try await get(Records.self, url(s.server.absoluteString, "/xrpc/com.atproto.repo.listRecords", [("repo", s.did), ("collection", Review.collection), ("limit", "100")]))
         return page.records.compactMap { Review(id: $0.uri, record: $0.value.data, handle: s.handle) }
-    }
-
-    /// Everyone's reviews. Asking for all of them tells nobody which place the person looks at.
-    func everyonesReviews() async throws -> Data {
-        guard let url = Self.reviews else { throw Problem.noServer }
-        let (data, response) = try await load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
-        guard response.statusCode == 200 else { throw Problem.noServer }
-        return data
     }
 }

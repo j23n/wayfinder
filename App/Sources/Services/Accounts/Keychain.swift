@@ -1,12 +1,14 @@
 import Foundation
 import Security
 
-/// Sign-ins, in the system's keychain. They stay on this device.
+/// Sign-ins, in the system's keychain.
 struct Keychain: Sendable {
     var service = "com.j23n.wayfinder"
+    /// Whether iCloud Keychain brings them to the person's other devices. Otherwise they stay on this one.
+    var isShared = false
 
     private func query(_ name: String) -> [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name, kSecUseDataProtectionKeychain: true]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: name, kSecUseDataProtectionKeychain: true, kSecAttrSynchronizable: isShared]
     }
 
     func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
@@ -16,12 +18,14 @@ struct Keychain: Sendable {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    func write(_ value: (some Encodable)?, _ name: String) {
+    /// - Returns: false when it couldn't be kept.
+    @discardableResult
+    func write(_ value: (some Encodable)?, _ name: String) -> Bool {
         SecItemDelete(query(name) as CFDictionary)
-        guard let value, let data = try? JSONEncoder().encode(value) else { return }
+        guard let value, let data = try? JSONEncoder().encode(value) else { return true }
         var q = query(name)
         q[kSecValueData] = data
-        q[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        q[kSecAttrAccessible] = isShared ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 }

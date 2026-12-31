@@ -26,12 +26,13 @@ MapLibre, ValhallaMobile, nigiri, opening-hours-rs, SyncKit and the Automerge th
 
 ## Rules
 
-- **Nothing about where a person is or what they search for leaves the device.** Only reviews, OpenStreetMap fixes, sync and map downloads use a connection, and each only after the person signed in, turned it on or asked for it. Opening a place's page gets the list of everyone's reviews, at most once a day and always all of them, so nobody learns which place it was. The app gets the list of maps when the person opens the page with the maps or taps “Look for a map” at a place without one, and never picks one from where they are: the host sees which map they download, and both say so.
+- **Nothing about where a person is or what they search for leaves the device.** Only reviews, OpenStreetMap fixes, sync and map downloads use a connection, and each only after the person signed in, turned it on or asked for it. Opening a place's page gets the list of everyone's reviews, at most once a day and always all of them, so nobody learns which place it was. A review's pictures load only when the person taps “Show pictures”, because their server sees which ones someone opens. The app gets the list of maps when the person opens the page with the maps or taps “Look for a map” at a place without one, and never picks one from where they are: the host sees which map they download, and both say so.
 - **The Kit has the logic and the App the screens.** What can be tested on Linux goes into the Kit.
 - `Kit/Sources/WayfinderKit/Resources/kinds.json` is the one list of kinds of places. The pipeline, the search and the icons all use it. After a change, build the maps again (`make maps`).
 - `Kit/Sources/WayfinderKit/Resources/towns.sqlite` has the world's towns. `pipeline/towns.py` makes it, so never edit it by hand.
 - The map's format is in `pipeline/README.md`. A change that older apps can't read needs the next number for `format` in `manifest.json` and in `Pack.swift`.
-- Reviews are records of cartes.app's `app.cartes.comment`, which other people's apps read and write. Never add a field to it or invent a format of our own. `pipeline/reviews.py` collects them all, because no public index finds them by their place.
+- Reviews are in two formats that other people's apps read and write too: cartes.app's `app.cartes.comment` records (`Review.swift`) and Mangrove's signed tokens (`Mangrove.swift`). Never add a field to them or invent a format of our own. `pipeline/reviews.py` collects them all, because nothing else finds a place's reviews without telling a server which place it is.
+- A Mangrove account is only a key. Whoever loses it can't delete their reviews any more, so it's in iCloud Keychain and can be saved as a file. Tests never post to Mangrove's real server.
 - `docs/client-metadata.json` is what AT Protocol servers read when someone signs in. Its address and redirect are in `ATProto.swift` too.
 - Only `SyncDocuments.swift` touches Automerge documents. `docs/sync.md` says what is in them.
 - Every text is written for the person who uses the app: short, plain and in US English.
