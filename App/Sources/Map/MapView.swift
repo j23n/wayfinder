@@ -95,6 +95,19 @@ struct MapView: UIViewRepresentable {
             draw(overlays, in: style)
         }
 
+        /// Where there are detailed maps. The style frames them, and grays out the world around them.
+        private func draw(_ boxes: [Box], in style: MLNStyle) {
+            let shapes = boxes.map { b in
+                var corners = [(b.south, b.west), (b.south, b.east), (b.north, b.east), (b.north, b.west), (b.south, b.west)].map { CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1) }
+                return MLNPolygonFeature(coordinates: &corners, count: UInt(corners.count))
+            }
+            (style.source(withIdentifier: "maps") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
+            // A detailed map has its own names of towns
+            let rings = boxes.map { [[[$0.west, $0.south], [$0.east, $0.south], [$0.east, $0.north], [$0.west, $0.north], [$0.west, $0.south]]] }
+            let isTown: [Any] = ["==", ["get", "t"], "city"]
+            (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
+        }
+
         private func draw(_ marks: [MapMark], in style: MLNStyle) {
             let shapes = marks.map { m in
                 let f = MLNPointFeature()
@@ -130,6 +143,7 @@ struct MapView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             shownOverlays = nil
+            draw(model.library.packs.map(\.info.box), in: style)
             draw(marks, in: style)
             draw(lines, in: style)
             draw(overlays, in: style)
@@ -188,6 +202,7 @@ struct MapView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, regionDidChangeWith reason: MLNCameraChangeReason, animated: Bool) {
             if Self.isByPerson(reason) { model.mapMoved(to: center(of: mapView)) }
+            model.mapStopped(at: center(of: mapView), zoom: mapView.zoomLevel)
         }
 
         private static func isByPerson(_ reason: MLNCameraChangeReason) -> Bool {

@@ -68,6 +68,23 @@ final class TourTests: XCTestCase {
         }
     }
 
+    /// Out to the world and around the maps, and in again where there's no map.
+    @MainActor func testWorld() {
+        tap("Bologna")
+        picture("30-map", after: 3)
+        for (i, times) in [5, 1, 1, 1, 1, 1].enumerated() {
+            for _ in 0 ..< times { tap("Zoom out"); Thread.sleep(forTimeInterval: 0.4) }
+            picture("31-out-\(i)")
+        }
+        let map = app.windows.firstMatch
+        map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        picture("32-north")
+        for i in 0 ..< 6 { tap("Zoom in"); picture("33-in-\(i)", after: 1.5) }
+        tap("Get maps")
+        XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
+        picture("34-get-maps", after: 1)
+    }
+
     @MainActor func testGordesLayersAndSettings() {
         // It's the map that shows first, so its row also says so.
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes and the Luberon'")).firstMatch.tap()

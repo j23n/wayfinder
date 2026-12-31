@@ -88,20 +88,23 @@ struct RootView: View {
         }
         // With a big panel there's no room for buttons, and no need
         if bottom < g.size.height * 0.68 {
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let guide = model.guide, guide.trip.mode == .car, !guide.progress.hasArrived { SpeedSign(guide: guide) }
-                    Text("© OpenStreetMap contributors")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.white.opacity(0.75), in: .rect(cornerRadius: 4))
+            VStack(spacing: 10) {
+                HStack(alignment: .bottom) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let guide = model.guide, guide.trip.mode == .car, !guide.progress.hasArrived { SpeedSign(guide: guide) }
+                        Text("© OpenStreetMap contributors")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.white.opacity(0.75), in: .rect(cornerRadius: 4))
+                    }
+                    Spacer()
+                    VStack(spacing: 10) {
+                        if model.guide != nil { guidingButtons } else { mapButtons(roomy: g.size.height - bottom > 260) }
+                    }
                 }
-                Spacer()
-                VStack(spacing: 10) {
-                    if model.guide != nil { guidingButtons } else { mapButtons(roomy: g.size.height - bottom > 260) }
-                }
+                if model.isOffMaps { NoMapBar { model.openMaps() } }
             }
             .padding(.leading, left + 10)
             .padding(.trailing, 12)
@@ -147,6 +150,25 @@ extension AppModel.Size {
         case .low: total * 0.4
         case .middle, .large: total * 0.56
         }
+    }
+}
+
+/// Says that the map has no more to show here.
+private struct NoMapBar: View {
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("No detailed map here").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
+            Spacer()
+            Button("Get maps", action: action).font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 480)
+        .background(.white, in: .rect(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
     }
 }
 

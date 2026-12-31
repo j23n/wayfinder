@@ -42,6 +42,8 @@ final class AppModel {
     var screen: Screen { stack.last ?? .home }
     var size = Size.low
     var showsSettings = false
+    /// Settings opens at the page with the maps.
+    var opensMaps = false
     /// The list menu for the place on screen.
     var choosesList = false
     private(set) var notice: Notice?
@@ -127,6 +129,19 @@ final class AppModel {
     }
 
     // MARK: The map
+
+    private var looksAt: (center: Coordinate, zoom: Double)?
+
+    /// Whether the map is so close, at a place without a detailed map, that there's nothing left to see.
+    var isOffMaps: Bool { guide == nil && looksAt.map { $0.zoom >= 8 && library.pack(at: $0.center) == nil } ?? false }
+
+    /// The map came to rest.
+    func mapStopped(at c: Coordinate, zoom: Double) { if guide == nil { looksAt = (c, zoom) } }
+
+    func openMaps() {
+        opensMaps = true
+        showsSettings = true
+    }
 
     private(set) var camera = CameraMove(id: 0, kind: .none, animated: false)
     /// How much of the map the panel covers at the bottom.
