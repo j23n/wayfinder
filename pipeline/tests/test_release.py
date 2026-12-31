@@ -2,6 +2,7 @@
 import concurrent.futures
 import contextlib
 import datetime
+import importlib.util
 import io
 import json
 import os
@@ -340,6 +341,16 @@ class Unlike(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("in naples, 20 have none", found[0])
         self.assertEqual(check.unlike(like, [True] * 38 + [False] * 2, zone), [])
+
+
+class Drive(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("valhalla"), "needs pyvalhalla")
+    def test_opens_several_maps_at_the_same_time(self):
+        maps = [os.path.join(check.ROOT, "TestMaps", x) for x in ("bologna", "gordes")] * 2
+        trips = [check.pairs(check.towns(x), 5) for x in maps]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            found = list(pool.map(lambda x: check.drive(os.path.join(x[0], "routing.tar"), x[1]), zip(maps, trips)))
+        self.assertTrue(all(sum(x is not None for x in one["auto"]) > 2 for one in found))
 
 
 class Border(unittest.TestCase):
