@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Compares a new map with the one that is published, and says what looks broken.
+
+    pipeline/check.py rome                         Maps/rome or TestMaps/rome with the published one
+    pipeline/check.py rome --new a --old b         any two folders of maps
+
+It ends with an error when something must be looked at before the map is published. OpenStreetMap changes little from
+one build to the next: of 19,558 updates of CoMaps' maps, 60 shrank by more than 5% or grew by more than 15%.
+
+- The parts, their sizes, the places of each kind, the drawn tiles and the squares of the roads.
+- 60 trips between the area's towns, on foot, by bike and by car. Needs `pip install pyvalhalla`.
+- In the app's own code, `packcheck` in the Kit: whether it opens the map, trips by public transport, departures and searches.
+
+What didn't change isn't checked again. So a map with only a new timetable needs no Valhalla.
+"""
+import argparse
+import datetime
+import filecmp
+import gzip
+import hashlib
+import json
+import os
+import random
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+from zoneinfo import ZoneInfo
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
+NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "timetable": "the timetable"}
+SHRINK, GROW = 0.95, 1.15
+TRIPS = 60
+
+
+# The published map
+
+def published(area, folder, cache, source=LIST):
+    """Downloads the published map of an area into a folder. Files that the cache has aren't downloaded again.
+    None when the area has no map yet."""
+    try:
+        with urllib.request.urlopen(source) as r:
+            maps = json.load(r)["maps"]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        maps = []
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, FileNotFoundError):
+            raise
+        maps = []
+    found = [m for m in maps if m["info"]["id"] == area]
+    if not found:
+        return None
+    os.makedirs(cache, exist_ok=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    for f in max(found, key=lambda m: m["info"]["format"])["files"]:
+        packed, path = os.path.join(cache, f["sha256"] + ".gz"), os.path.normpath(os.path.join(folder, f["path"]))
+        if not path.startswith(os.path.normpath(folder) + os.sep):
+            raise ValueError(f"the list of maps names {f['path']}")
+        if not os.path.exists(packed):
+            sha = hashlib.sha256()
+            with urllib.request.urlopen(f["url"]) as a, open(packed + ".part", "wb") as b:
+                for piece in iter(lambda: a.read(1 << 20), b""):
+                    sha.update(piece)
+                    b.write(piece)
+            if sha.hexdigest() != f["sha256"]:
+                raise ValueError(f"{f['path']} didn't arrive whole")
+            os.rename(packed + ".part", packed)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with gzip.open(packed) as a, open(path, "wb") as b:
+            shutil.copyfileobj(a, b, 1 << 20)
+    return folder
+
+
+# The parts
+
+def same(a, b):
+    """Whether two files or folders have the same content."""
+    if os.path.isfile(a) or os.path.isfile(b):
+        return os.path.isfile(a) and os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+    names = [sorted(os.path.relpath(os.path.join(d, f), x) for d, _, fs in os.walk(x) for f in fs) for x in (a, b)]
+    return names[0] == names[1] and all(filecmp.cmp(os.path.join(a, n), os.path.join(b, n), shallow=False) for n in names[0])
+
+
+def rows(path, query):
+    db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+    try:
+        return db.execute(query).fetchall()
+    finally:
+        db.close()
+
+
+def compare_places(new, old):
+    query = "SELECT kind, count(*) FROM place GROUP BY kind"
+    a, b, found = dict(rows(old, query)), dict(rows(new, query)), []
+    for kind, n in sorted(a.items()):
+        m = b.get(kind, 0)
+        if (n >= 50 and m < 0.9 * n) or (n >= 10 and m < 0.5 * n):
+            found.append(f"{m:,} places of the kind {kind}, and {n:,} before")
+    return found
+
+
+def compare_tiles(new, old):
+    query, found = "SELECT zoom_level, count(*) FROM tiles GROUP BY zoom_level", []
+    a, b = dict(rows(old, query)), dict(rows(new, query))
+    for zoom, n in sorted(a.items()):
+        if b.get(zoom, 0) < 0.98 * n:
+            found.append(f"{b.get(zoom, 0):,} drawn tiles at zoom {zoom}, and {n:,} before")
+    return found
+
+
+def compare_squares(new, old):
+    """Trips miss the loss of a remote square of roads, so all of them are compared."""
+    def squares(path):
+        with tarfile.open(path) as t:
+            return {m.name: m.size for m in t if m.isfile()}
+    a, b = squares(old), squares(new)
+    lost = [n for n in a if n not in b]
+    small = [n for n, size in a.items() if n in b and size > 100_000 and b[n] < size / 2]
+    return ([f"{len(lost)} of {len(a)} squares of roads are gone, such as {lost[0]}"] if lost else []) + \
+        ([f"{len(small)} squares of roads lost more than half, such as {small[0]}"] if small else [])
+
+
+# Trips
+
+def towns(folder, count=40):
+    """The middle of the area's largest towns and villages, away from the edge."""
+    w, s, e, n = json.load(open(os.path.join(folder, "manifest.json")))["bbox"]
+    return rows(os.path.join(folder, "places.sqlite"), f"""SELECT name, lat, lon FROM place
+        WHERE kind IN ('place:city', 'place:town', 'place:village', 'place:suburb', 'place:hamlet')
+        AND lat BETWEEN {s + 0.02} AND {n - 0.02} AND lon BETWEEN {w + 0.02} AND {e - 0.02} ORDER BY weight DESC, id LIMIT {count}""")
+
+
+def pairs(places, count=TRIPS):
+    return [random.Random(i).sample(places, 2) for i in range(count)] if len(places) > 1 else []
+
+
+def drive(tar, trips):
+    """The minutes of each trip, on foot, by bike and by car. None where there is no way."""
+    import valhalla
+    from valhalla.config import get_config
+    config = get_config(tile_extract=tar, tile_dir=os.path.dirname(tar), verbose=False)
+    config["mjolnir"].pop("tile_dir", None)
+    config["mjolnir"].pop("traffic_extract", None)
+    config["mjolnir"]["logging"] = {"type": ""}
+    config["loki"]["use_connectivity"] = False
+    actor, found = valhalla.Actor(config), {}
+    for way in ("pedestrian", "bicycle", "auto"):
+        found[way] = []
+        for (_, a, b), (_, c, d) in trips:
+            try:
+                r = actor.route({"locations": [{"lat": a, "lon": b}, {"lat": c, "lon": d}], "costing": way})
+                found[way].append((r if isinstance(r, dict) else json.loads(r))["trip"]["summary"]["time"] / 60)
+            except RuntimeError:
+                found[way].append(None)
+    return found
+
+
+def compare_roads(new, old, trips):
+    a, b, found = drive(old, trips), drive(new, trips), []
+    for way, name in (("pedestrian", "on foot"), ("bicycle", "by bike"), ("auto", "by car")):
+        both = list(zip(a[way], b[way]))
+        lost = sum(x is not None and y is None for x, y in both)
+        other = sum(x is not None and y is not None and abs(y / x - 1) > 0.1 for x, y in both)
+        if lost > 1 or other > len(both) / 10:
+            found.append(f"of {len(both)} test trips {name}, {lost} have no way any more and {other} take a different time")
+    return found
+
+
+# The app's own code
+
+def packcheck():
+    """Builds the Kit's packcheck, or takes the one that PACKCHECK names."""
+    if os.environ.get("PACKCHECK"):
+        return os.environ["PACKCHECK"]
+    build = ["swift", "build", "-c", "release", "--package-path", os.path.join(ROOT, "Kit"), "--product", "packcheck"]
+    subprocess.run(build, check=True, stdout=subprocess.DEVNULL)
+    return os.path.join(subprocess.run(build + ["--show-bin-path"], check=True, capture_output=True, text=True).stdout.strip(), "packcheck")
+
+
+def ask(tool, folder, questions):
+    r = subprocess.run([tool, folder], input=json.dumps(questions), capture_output=True, text=True)
+    if r.returncode:
+        raise ValueError((r.stderr.strip() or f"packcheck ended with {r.returncode}").splitlines()[-1])
+    return json.loads(r.stdout)
+
+
+def times(zone, today):
+    """The mornings of the next Tuesday and Sunday, and of a Tuesday in three weeks."""
+    at = lambda day, hour: datetime.datetime(day.year, day.month, day.day, hour, tzinfo=ZoneInfo(zone)).timestamp()
+    day = lambda weekday, after: after + datetime.timedelta(days=(weekday - after.weekday()) % 7 or 7)
+    tuesday = day(1, today)
+    return [at(tuesday, 8), at(day(6, today), 10), at(tuesday + datetime.timedelta(days=21), 8)]
+
+
+def compare_app(new, old, tool, today):
+    """Asks the old and the new map the same."""
+    info = json.load(open(os.path.join(new, "manifest.json")))
+    places = towns(old or new)
+    stations = rows(os.path.join(old or new, "places.sqlite"), "SELECT lat, lon FROM place WHERE kind = 'station' ORDER BY weight DESC, id LIMIT 25")
+    questions = {"times": times(info["timezone"], today), "trips": [[a, b, c, d] for (_, a, b), (_, c, d) in pairs(places)],
+                 "stops": [list(x) for x in stations] + [[a, b] for _, a, b in places[:15]], "searches": [name for name, _, _ in places[:10]]}
+    try:
+        b = ask(tool, new, questions)
+    except ValueError as e:
+        return [str(e)], []
+    problems, notes = [], []
+    if not all(b["searches"]):
+        problems.append(f"a search for {places[b['searches'].index(False)][0]} finds nothing")
+    days = ["next Tuesday", "next Sunday", "a Tuesday in three weeks"]
+    if info["timetables"] and not any(any(d.values()) for d in b["departures"]):
+        problems.append("public transport: the main stops have no departures")
+    try:
+        a = ask(tool, old, questions) if old else None
+    except ValueError as e:
+        notes.append(f"the published map can't be compared in the app's code: {e}")
+        a = None
+    if not a or not a["departures"]:
+        return problems, notes
+    if not b["departures"]:
+        return problems + ["public transport: the timetable is gone"], notes
+    n = len(questions["trips"])
+    for i, day in enumerate(days):
+        for mode, count in sorted(a["departures"][i].items()):
+            if count >= 5 and b["departures"][i].get(mode, 0) < 0.6 * count:
+                problems.append(f"public transport: {b['departures'][i].get(mode, 0)} departures by {mode} on {day}, and {count} before")
+        both = list(zip(a["trips"][i * n:(i + 1) * n], b["trips"][i * n:(i + 1) * n]))
+        lost, had = sum(x is not None and y is None for x, y in both), sum(x is not None for x, _ in both)
+        slow = sum(x is not None and y is not None and y > 1.5 * x + 15 for x, y in both)
+        if lost + slow > max(2, had / 10):
+            problems.append(f"public transport: of {had} test trips on {day}, {lost} have no connection any more and {slow} take much longer")
+    return problems, notes
+
+
+# All of it
+
+def check(new, old, tool=None, today=None):
+    """What must be looked at before the new map is published, and what is only worth knowing. `old` may be None."""
+    today = today or datetime.date.today()
+    problems, notes = [], []
+    info = json.load(open(os.path.join(new, "manifest.json")))
+    before = json.load(open(os.path.join(old, "manifest.json"))) if old else None
+    path = lambda folder, part: os.path.join(folder, FILES[part])
+    parts = [p for p in FILES if p != "timetable" or info["timetables"] or (before and before["timetables"])]
+    missing = [p for p in parts if not os.path.exists(path(new, p))]
+    if missing:
+        return [f"{NAMES[p]}: missing" for p in missing], []
+    for t in info["timetables"]:
+        left = (datetime.date.fromisoformat(t["last"]) - today).days
+        if left < 14:
+            notes.append(f"{t['name']}'s timetable {'ended' if left < 0 else 'ends'} on {t['last']}")
+    if before and before["bbox"] != info["bbox"]:
+        notes.append("the area's box changed, so its size and places aren't compared")
+        old_parts = []
+    else:
+        old_parts = [p for p in parts if before and os.path.exists(path(old, p)) and not same(path(new, p), path(old, p))]
+    for p in old_parts:
+        if p == "timetable":
+            continue  # It gets smaller each day until the operators publish more
+        a, b = os.path.getsize(path(old, p)), os.path.getsize(path(new, p))
+        if not SHRINK <= b / a <= GROW:
+            problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
+        try:
+            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places}[p](path(new, p), path(old, p))
+            if p == "directions":
+                problems += compare_roads(path(new, p), path(old, p), pairs(towns(old)))
+        except (sqlite3.Error, tarfile.TarError) as e:
+            problems.append(f"{NAMES[p]} can't be read: {e}")
+    if old_parts or not before or before["bbox"] != info["bbox"]:
+        more = compare_app(new, old, tool or packcheck(), today)
+        problems += more[0]
+        notes += more[1]
+    return problems, notes
+
+
+def report(name, problems, notes):
+    print(f"{name}: " + ("fine" if not problems else f"{len(problems)} problem{'s' if len(problems) > 1 else ''}"), flush=True)
+    for p in problems:
+        print("  PROBLEM:", p, flush=True)
+    for n in notes:
+        print("  note:", n, flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("area")
+    p.add_argument("--new", metavar="FOLDER", help="the new map, when it isn't in Maps or TestMaps")
+    p.add_argument("--old", metavar="FOLDER", help="the map to compare with, when it isn't the published one")
+    p.add_argument("--cache", default=os.path.join(ROOT, ".build/published"))
+    a = p.parse_args()
+    new = a.new or next((f for f in (os.path.join(ROOT, x, a.area) for x in ("Maps", "TestMaps")) if os.path.exists(os.path.join(f, "manifest.json"))), None)
+    if not new:
+        sys.exit(f"There is no map of {a.area}. Build it with pipeline/build.py first.")
+    with tempfile.TemporaryDirectory() as work:
+        old = a.old or published(a.area, os.path.join(work, a.area), a.cache)
+        if not old:
+            print("There is no published map of it yet, so there is nothing to compare with.")
+        problems, notes = check(new, old)
+    report(a.area, problems, notes)
+    sys.exit(bool(problems))
+
+
+if __name__ == "__main__":
+    main()
