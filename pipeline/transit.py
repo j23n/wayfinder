@@ -2,6 +2,7 @@
 
 The files come from Transitous (https://transitous.org), whose volunteers keep a list of open timetables all over the
 world, look for new ones and mend them. https://transitous.org/sources/ has where each comes from and its license.
+In Italy, netex.py adds what is only in the state's own catalog.
 
 - `refresh` downloads what changed. A file that lost many of its trips is left out, and the last good one stays.
 - `split` makes one GTFS file for each region that a file has stops in. Trips stay whole, so a journey can go beyond a
@@ -23,6 +24,8 @@ import urllib.parse
 import urllib.request
 import zipfile
 from zoneinfo import ZoneInfo
+
+import netex
 
 SOURCE = "https://api.transitous.org/gtfs/"
 AHEAD = 400  # Days to keep. nigiri has room for 512
@@ -65,32 +68,50 @@ def listed(countries):
 def refresh(folder, countries, today, say, anyway=()):
     """Brings the files in a folder up to date. Returns the good ones, by name, with their version."""
     os.makedirs(folder, exist_ok=True)
-    good = {}
-    for name, (url, version) in sorted(listed(countries).items()):
+    good, there = {}, listed(countries)
+    if "it" in countries:
+        try:
+            there.update(netex.listed(get, today))
+        except Exception as e:
+            say(f"Italy's catalog can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
+            there.update({f[:-5]: (None, json.load(open(os.path.join(folder, f)))["seen"]) for f in os.listdir(folder) if f.startswith("it_nap-") and f.endswith(".json")})
+    for name, (url, version) in sorted(there.items()):
         path, note = os.path.join(folder, name + ".zip"), os.path.join(folder, name + ".json")
-        had = json.load(open(note)) if os.path.exists(note) and os.path.exists(path) else None
+        had = json.load(open(note)) if os.path.exists(note) else None
+        if had and had["version"] and not os.path.exists(path):
+            had = None
         if not had or had["seen"] != version:
             new, kept = path + ".new", had["version"] if had else None
             try:
                 with get(url) as a, open(new, "wb") as b:
                     shutil.copyfileobj(a, b, 1 << 20)
+            except OSError as e:
+                say(f"{name}: the download failed{', so the last good file stays' if kept else ''}. {e}", look=bool(kept))
+                if kept:
+                    good[name] = (path, kept)
+                continue
+            try:
+                if name.startswith("it_nap-"):
+                    netex.to_gtfs(new, new + ".zip")
+                    os.replace(new + ".zip", new)
                 n = busy(new, today)
-                before = busy(path, today) if had else 0
+                before = busy(path, today) if kept else 0
                 if n < FEWER * before and name not in anyway:
                     say(f"{name}: the new file is left out, because it has {n:,} trips in the next {SOON} days, and the last one {before:,}", look=True)
                 else:
                     os.replace(new, path)
                     kept = version
             except Exception as e:
-                say(f"{name}: the new file can't be used{', so the last good one stays' if had else ''}. {e}", look=bool(had))
-            if os.path.exists(new):
-                os.remove(new)
-            if kept is None:
-                continue
+                if kept or not name.startswith("it_nap-"):  # The catalog has scooters and parking too
+                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
+            for x in (new, new + ".zip"):
+                if os.path.exists(x):
+                    os.remove(x)
             had = {"seen": version, "version": kept}
             with open(note, "w") as f:
                 json.dump(had, f)
-        good[name] = (path, had["version"])
+        if had["version"]:
+            good[name] = (path, had["version"])
     return good
 
 

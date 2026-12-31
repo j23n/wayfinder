@@ -13,6 +13,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
 import check
+import netex
 import publish
 import release
 import transit
@@ -96,6 +97,8 @@ class Transit(Case):
         said, files = [], {"it_Bus": ("file://" + gtfs(self.at("web.zip"), many), "1")}
         self.addCleanup(setattr, transit, "listed", transit.listed)
         transit.listed = lambda countries: files
+        self.addCleanup(setattr, netex, "listed", netex.listed)
+        netex.listed = lambda get, today: {}
         go = lambda *anyway: transit.refresh(self.at("feeds"), {"it"}, TODAY, lambda text, look=False: said.append(text), anyway)["it_Bus"][1]
         self.assertEqual((go(), said), ("1", []))
         files["it_Bus"] = ("file://" + gtfs(self.at("web.zip"), few), "2")
@@ -103,6 +106,27 @@ class Transit(Case):
         self.assertEqual((go(), len(said)), ("1", 1))  # It isn't downloaded twice
         files["it_Bus"] = (files["it_Bus"][0], "3")
         self.assertEqual(go("it_Bus"), "3")
+
+
+class Netex(Case):
+    def test_becomes_gtfs(self):
+        point = lambda i, more="": f'<StopPointInJourneyPattern id="p{i}" order="{i}"><ScheduledStopPointRef ref="s{i}"/><OnwardServiceLinkRef ref="l{i}"/>{more}</StopPointInJourneyPattern>'
+        stop = lambda i: f'<ScheduledStopPoint id="s{i}"><Name>Stop {i}</Name><Location><Longitude>{0.1 * i:.1f}</Longitude><Latitude>45</Latitude></Location></ScheduledStopPoint>'
+        time = lambda i, clock: f'<TimetabledPassingTime><StopPointInJourneyPatternRef ref="p{i}"/><DepartureTime>{clock}</DepartureTime></TimetabledPassingTime>'
+        with open(self.at("a.xml"), "w") as f:
+            f.write(f"""<a xmlns="http://www.netex.org.uk/netex" xmlns:gml="http://www.opengis.net/gml/3.2"><Operator id="o"><Name>Blue Bus</Name></Operator>
+<UicOperatingPeriod id="u"><FromDate>2026-12-31T00:00:00</FromDate><ValidDayBits>1011</ValidDayBits></UicOperatingPeriod><DayTypeAssignment><OperatingPeriodRef ref="u"/><DayTypeRef ref="d"/></DayTypeAssignment>
+<Line id="7"><Name>Long</Name><PublicCode>7</PublicCode><TransportMode>tram</TransportMode><OperatorRef ref="o"/></Line>{stop(1)}{stop(2)}
+<ServiceLink id="l1"><gml:LineString><gml:posList>0.1 45 0.15 45.1 0.2 45</gml:posList></gml:LineString></ServiceLink>
+<ServiceJourneyPattern id="j"><RouteView><LineRef ref="7"/></RouteView><pointsInSequence>{point(1)}{point(2, "<ForBoarding>false</ForBoarding>")}</pointsInSequence></ServiceJourneyPattern>
+<ServiceJourney id="t"><dayTypes><DayTypeRef ref="d"/></dayTypes><ServiceJourneyPatternRef ref="j"/><passingTimes>{time(1, "23:55:00")}{time(2, "00:05:00")}</passingTimes></ServiceJourney></a>""")
+        netex.to_gtfs(self.at("a.xml"), self.at("a.zip"))
+        table = lambda name: self.read("a.zip", name + ".txt")[1:]
+        self.assertEqual(table("stop_times"), ["t,23:55:00,23:55:00,s1,0,0,0", "t,24:05:00,24:05:00,s2,1,1,0"])
+        self.assertEqual(table("routes"), ["7,o,7,Long,0"])
+        self.assertEqual(table("calendar_dates"), ["s0,20261231,1", "s0,20270102,1", "s0,20270103,1"])
+        self.assertEqual(table("shapes")[1], "j,45.1,0.15,1")
+        self.assertEqual(transit.busy(self.at("a.zip"), TODAY), 3)
 
 
 class Border(unittest.TestCase):
