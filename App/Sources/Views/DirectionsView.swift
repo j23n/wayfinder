@@ -14,7 +14,7 @@ struct DirectionsView: View {
                     if model.settings.mode != .transit { OptionsRow() }
                     way
                 }
-                .padding(.bottom, 18)
+                .padding(.bottom, 26)
                 // The panel is as high as this, so the rest comes when it's pulled up
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.headHeight = $0 }
                 if let trip = model.trip {
@@ -38,6 +38,7 @@ struct DirectionsView: View {
     private func text(_ problem: DirectionsProblem) -> String {
         switch problem {
         case .outside: model.ends.count > 2 ? "One of the places is outside this offline map." : "The start or the end is outside this offline map."
+        case .walkingIsFaster: "Walking is faster than any bus or train here."
         case .noWay where model.settings.mode == .transit: "No bus or train goes there in the next few hours."
         case .noWay: "There’s no way there that this map knows."
         case .broken: "Directions don’t work with this map."
@@ -161,10 +162,8 @@ private struct EndsCard: View {
                     line(row.index, of: count)
                         .frame(height: height)
                         .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 6))
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(row.index == 0 ? .hidden : .visible, edges: .top)
-                        .listRowSeparator(.hidden, edges: .bottom)
-                        .listRowSeparatorTint(Color(hex: "DCD9D0"))
+                        .listRowBackground(Color.clear.overlay(alignment: .top) { if row.index > 0 { Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14) } })
+                        .listRowSeparator(.hidden)
                 }
                 .onMove { from, to in
                     guard let i = from.first else { return }
@@ -179,6 +178,7 @@ private struct EndsCard: View {
             .environment(\.editMode, .constant(count < 3 ? .inactive : .active))
             .contentMargins(.all, 0, for: .scrollContent)
             .frame(height: height * Double(count))
+            .padding(.trailing, count < 3 ? 0 : 8)
             Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14)
             HStack(spacing: 0) {
                 Button { model.choose(.newStop) } label: {

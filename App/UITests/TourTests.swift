@@ -100,7 +100,7 @@ final class TourTests: XCTestCase {
         tap("Start here")
         tap("Add stop")
         picture("32-add-stop")
-        button(startingWith: "☕").tap()
+        button(startingWith: "☕️").tap()
         let near = app.buttons.matching(NSPredicate(format: "label CONTAINS 'your route'")).firstMatch
         XCTAssertTrue(near.waitForExistence(timeout: 10))
         picture("33-cafes-on-the-way")
@@ -109,11 +109,12 @@ final class TourTests: XCTestCase {
         tap("Add stop")
         app.textFields["Add a stop"].typeText("Basilica di San Domenico\n")
         XCTAssertTrue(near.waitForExistence(timeout: 10))
+        XCTAssertTrue(near.label.hasPrefix("Basilica di San Domenico"), near.label)
         near.tap()
         XCTAssertTrue(button(startingWith: "Stop 2: ").waitForExistence(timeout: 5))
         picture("34-two-stops", after: 4)
         let first = button(startingWith: "Stop 1: ").label
-        app.images.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).element(boundBy: 1).press(forDuration: 0.6, thenDragTo: app.images.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).element(boundBy: 2))
+        button(startingWith: "Reorder Stop 1").press(forDuration: 0.6, thenDragTo: button(startingWith: "Reorder Stop 2"))
         picture("35-other-order", after: 3)
         XCTAssertNotEqual(first, button(startingWith: "Stop 1: ").label)
         app.swipeUp()
@@ -125,7 +126,7 @@ final class TourTests: XCTestCase {
         tap("Go on")
         picture("38-going-on", after: 3)
         tap("End")
-        button(startingWith: "Remove ").tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove '")).element(boundBy: 1).tap()
         picture("39-one-stop", after: 3)
     }
 
@@ -133,8 +134,8 @@ final class TourTests: XCTestCase {
         look(at: "Gordes")
         picture("20-gordes", after: 3)
         tap("Map layers")
-        tap("Cycling")
-        tap("Hiking")
+        app.switches["Cycling"].firstMatch.tap()
+        app.switches["Hiking"].firstMatch.tap()
         picture("21-layers", after: 3)
         tap("Back")
         picture("22-hiking", after: 3)

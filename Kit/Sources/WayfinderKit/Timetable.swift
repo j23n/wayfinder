@@ -27,6 +27,12 @@ public struct Journey: Hashable, Sendable {
     public var arrive: Date
     public var legs: [Leg]
 
+    public init(leave: Date, arrive: Date, legs: [Leg]) {
+        self.leave = leave
+        self.arrive = arrive
+        self.legs = legs
+    }
+
     public var duration: TimeInterval { arrive.timeIntervalSince(leave) }
     public var rides: Int { legs.filter { if case .ride = $0 { true } else { false } }.count }
 

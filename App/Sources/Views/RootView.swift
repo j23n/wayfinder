@@ -7,6 +7,8 @@ struct RootView: View {
     @State private var isWide = false
     @State private var isReady = false
     @State private var height: CGFloat = 800
+    /// What the system keeps free at the bottom. A panel is this much higher than its detent.
+    @State private var below: CGFloat = 34
 
     private static let sidebar: CGFloat = 392
 
@@ -42,6 +44,7 @@ struct RootView: View {
             .onChange(of: g.size, initial: true) {
                 isWide = g.size.width > 620
                 height = g.size.height
+                below = g.safeAreaInsets.bottom
                 isReady = true
             }
         }
@@ -52,13 +55,11 @@ struct RootView: View {
     // MARK: The panel
 
     private var sheet: some View {
-        // As high as its part above the fold, if that fits
-        let middle = model.screen == .directions ? min(model.headHeight, height * 0.8) : nil
         return PanelView()
             .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.bottom } action: { model.covered = $0 }
-            .presentationDetents(Set(model.screen.sizes.map { $0.detent(middle: middle) }), selection: .init(
-                get: { model.size.detent(middle: middle) },
-                set: { new in if let size = model.screen.sizes.first(where: { $0.detent(middle: middle) == new }) { model.size = size } }))
+            .presentationDetents(Set(model.screen.sizes.map(detent)), selection: .init(
+                get: { detent(model.size) },
+                set: { new in if let size = model.screen.sizes.first(where: { detent($0) == new }) { model.size = size } }))
             .presentationBackgroundInteraction(.enabled)
             .presentationDragIndicator(.visible)
             .presentationBackground(.white)
@@ -69,9 +70,26 @@ struct RootView: View {
             .tint(Theme.accent)
     }
 
+    /// Nothing for the sizes that depend on the screen's. The directions are as high as their part above the fold.
+    private func fixed(_ size: AppModel.Size, in total: CGFloat) -> CGFloat? {
+        switch size {
+        case .bar: 62
+        case .button: 126
+        case .small:
+            if let guide = model.guide, guide.trip.mode == .transit || guide.progress.stop != nil || guide.progress.hasArrived { 94 } else { 128 }
+        case .middle: model.screen == .directions ? min(model.headHeight, total * 0.8) - below : nil
+        case .large: nil
+        }
+    }
+
+    private func detent(_ size: AppModel.Size) -> PresentationDetent {
+        if let h = fixed(size, in: height) { return .height(h) }
+        return size == .large ? .large : .fraction(0.56)
+    }
+
     private func side(_ g: GeometryProxy) -> some View {
         // Where only the search bar or a button shows, the rest is map
-        let short: CGFloat? = model.size == .bar ? 78 : model.size == .button ? 160 : nil
+        let short: CGFloat? = model.size == .bar ? 82 : model.size == .button ? 146 : nil
         return PanelView()
             .frame(width: min(Self.sidebar, g.size.width * 0.44))
             .frame(height: short)
@@ -89,8 +107,7 @@ struct RootView: View {
 
     /// About how high the panel is, for the map to keep clear of it.
     private func panel(_ total: CGFloat) -> CGFloat {
-        if model.screen == .directions, model.size == .middle || model.size == .large { return min(model.headHeight, total * 0.8) }
-        return model.size.height ?? total * 0.56
+        fixed(model.size == .large ? .middle : model.size, in: total) ?? total * 0.56
     }
 
     // MARK: Over the map
@@ -154,22 +171,7 @@ struct RootView: View {
 
 extension AppModel.Size {
     /// Whether the panel has no room for a notice.
-    var isLow: Bool { height != nil }
-
-    /// Nothing for the sizes that depend on the screen's.
-    var height: CGFloat? {
-        switch self {
-        case .bar: 78
-        case .small: 128
-        case .button: 160
-        case .middle, .large: nil
-        }
-    }
-
-    func detent(middle: CGFloat?) -> PresentationDetent {
-        if let height { return .height(height) }
-        return self == .large ? .large : middle.map { .height($0) } ?? .fraction(0.56)
-    }
+    var isLow: Bool { self != .middle && self != .large }
 }
 
 /// Stays in the middle of the map while the person moves the map under it. Its point is where the place is.

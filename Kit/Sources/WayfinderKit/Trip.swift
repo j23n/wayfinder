@@ -128,6 +128,8 @@ public enum DirectionsProblem: Error, Equatable, Sendable {
     /// One of the ends isn't on the map.
     case outside
     case noWay
+    /// Buses and trains go there, but later than someone on foot.
+    case walkingIsFaster
     case broken(String)
 }
 
