@@ -1,19 +1,30 @@
 import SwiftUI
 import WayfinderKit
 
-/// Search, its results, and the saved places.
+/// Only a search bar over the map. Tapping it shows what people often look for, the last searches and the saved places.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @FocusState private var isTyping: Bool
 
-    private static let ideas = [("Cafés", "Café"), ("Bike repair", "Bike repair"), ("Bookshops", "Bookshop"), ("By the water", "By the water"), ("Viewpoints", "Viewpoint")]
-
     var body: some View {
         VStack(spacing: 0) {
-            field.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
-            if model.query.isEmpty { home } else { results }
+            HStack(spacing: 4) {
+                field
+                if model.size != .bar, model.query.isEmpty { Button("Cancel") { close() }.foregroundStyle(Theme.transit).frame(minHeight: 44).padding(.horizontal, 6) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+            if !model.query.isEmpty { results } else if model.size != .bar { ideas }
         }
         .onChange(of: isTyping) { if isTyping { model.size = .large } }
+        .onChange(of: model.size) { if model.size == .bar { isTyping = false } }
+    }
+
+    private func close() {
+        model.query = ""
+        isTyping = false
+        model.size = .bar
     }
 
     private var field: some View {
@@ -24,19 +35,18 @@ struct HomeView: View {
                 .focused($isTyping)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
-                .onSubmit { model.size = .middle }
-            if model.query.isEmpty {
-                Button { model.showsSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 40, height: 44) }
+                .onSubmit {
+                    model.settings.recents.add(search: model.query)
+                    model.size = model.query.isEmpty ? .bar : .middle
+                }
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted).frame(width: 40, height: 44).contentShape(.rect) }
+                    .accessibilityLabel("Clear search")
+            } else if model.size == .bar {
+                Button { model.showsSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 40, height: 44).contentShape(.rect) }
                     .overlay(alignment: .topTrailing) { if needsAnswer { Circle().fill(Theme.red).frame(width: 8, height: 8).padding(8).accessibilityHidden(true) } }
                     .accessibilityLabel("Settings")
                     .accessibilityValue(needsAnswer ? "Sync needs you" : "")
-            } else {
-                Button {
-                    model.query = ""
-                    isTyping = false
-                    model.size = .low
-                } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted).frame(width: 40, height: 44) }
-                    .accessibilityLabel("Clear search")
             }
         }
         .buttonStyle(.plain)
@@ -49,59 +59,56 @@ struct HomeView: View {
     /// Whether something about sync waits for the person.
     private var needsAnswer: Bool { (model.sync.model?.badge ?? 0) > 0 }
 
-    // MARK: Without a search
+    // MARK: Before a search
 
-    private var home: some View {
+    private var ideas: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) { ForEach(Self.ideas, id: \.0) { idea in Chip(label: idea.0) { model.search(for: idea.1) } } }.padding(.horizontal, 20)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    if !model.store.saved.all.isEmpty {
-                        SectionTitle("Saved")
-                        ForEach(model.store.saved.all.prefix(30)) { saved in
-                            Line()
-                            Button { model.open(saved.place) } label: { row(saved) }.buttonStyle(.plain)
-                        }
-                    }
-                    if model.library.packs.count > 1 {
-                        SectionTitle("Offline maps")
-                        ForEach(model.library.packs) { pack in
-                            Line()
-                            Button { model.look(at: pack) } label: {
-                                HStack {
-                                    Text(pack.info.name).font(.body.weight(.medium))
-                                    Spacer()
-                                    if pack.id == model.area?.id { Image(systemName: "checkmark").font(.subheadline.bold()).foregroundStyle(Theme.accent).accessibilityLabel("On the map") }
-                                }
-                                .frame(minHeight: 50)
-                                .contentShape(.rect)
+                if model.library.packs.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted).padding(.vertical, 12) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
+                    ForEach(Category.all) { c in
+                        Button { isTyping = false; model.search(for: c.label) } label: {
+                            VStack(spacing: 5) {
+                                Text(c.emoji).font(.system(size: 28)).frame(width: 58, height: 58).background(Theme.soft, in: .rect(cornerRadius: 18)).accessibilityHidden(true)
+                                Text(c.label).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
                             }
-                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity)
+                            .contentShape(.rect)
                         }
                     }
-                    if model.library.packs.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted).padding(.vertical, 20) }
                 }
-                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                if !model.settings.recents.searches.isEmpty {
+                    HStack(alignment: .lastTextBaseline) {
+                        SectionTitle("Recent")
+                        Spacer()
+                        Button("Clear") { model.settings.recents = Recents() }.font(.subheadline).foregroundStyle(Theme.transit).accessibilityLabel("Clear recent searches")
+                    }
+                    ForEach(model.settings.recents.searches.prefix(5), id: \.self) { text in
+                        Line()
+                        Button { isTyping = false; model.search(for: text) } label: { FoundRow(symbol: "clock", title: text) }
+                    }
+                }
+                if !model.store.saved.all.isEmpty {
+                    SectionTitle("Saved")
+                    ForEach(model.store.saved.all.prefix(30)) { saved in
+                        Line()
+                        Button { isTyping = false; model.open(saved.place) } label: {
+                            FoundRow(symbol: "bookmark.fill", ink: Theme.accent, title: saved.place.title, detail: detail(saved))
+                        }
+                    }
+                }
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20)
             .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.immediately)
     }
 
-    private func row(_ saved: SavedPlace) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: "bookmark.fill").foregroundStyle(Theme.accent).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(saved.place.title).font(.body.weight(.medium)).lineLimit(1)
-                Text([model.store.saved.list(of: saved.id)?.name ?? "", model.area?.info.box.contains(saved.place.coordinate) == true ? model.away(saved.place) : saved.place.city]
-                    .filter { !$0.isEmpty }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 56)
-        .contentShape(.rect)
+    private func detail(_ saved: SavedPlace) -> String {
+        let isNear = model.area?.info.box.contains(saved.place.coordinate) == true
+        return [model.store.saved.list(of: saved.id)?.name ?? "", isNear ? model.away(saved.place) : saved.place.city].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: Results
@@ -119,16 +126,38 @@ struct HomeView: View {
                 .padding(.bottom, 6)
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, hit in
                     Line()
-                    Button { model.open(hit.place) } label: { ResultRow(number: i + 1, hit: hit) }.buttonStyle(.plain)
+                    Button { model.openResult(hit.place) } label: { ResultRow(number: i + 1, hit: hit) }.buttonStyle(.plain)
                 }
                 if shown.isEmpty, !model.isSearching {
-                    Text(model.hits.isEmpty ? "Nothing found in \(model.area?.info.name ?? "")." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
+                    Text(model.hits.isEmpty ? "Nothing found." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.immediately)
+    }
+}
+
+/// A line in a list of places or searches.
+struct FoundRow: View {
+    let symbol: String
+    var ink = Theme.muted
+    let title: String
+    var detail = ""
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol).foregroundStyle(ink).frame(width: 22).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.body.weight(.medium)).lineLimit(1)
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1) }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: detail.isEmpty ? 48 : 56)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -32,7 +32,7 @@ struct PlaceView: View {
             }
             Spacer(minLength: 0)
             Menu {
-                Button("Start directions here", systemImage: "mappin.and.ellipse") { model.startFrom(place) }
+                Button("Directions from here", systemImage: "mappin.and.ellipse") { model.directions(from: place) }
                 ShareLink(item: URL(string: "https://www.openstreetmap.org/?mlat=\(place.coordinate.lat)&mlon=\(place.coordinate.lon)#map=18/\(place.coordinate.lat)/\(place.coordinate.lon)") ?? .documentsDirectory)
             } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)) }
                 .buttonStyle(RoundButton())

@@ -14,6 +14,9 @@ final class Settings {
     /// The area the person last looked at.
     var area: String { didSet { defaults.set(area, forKey: "area") } }
 
+    /// The last searches and places. They stay on this device.
+    var recents: Recents { didSet { defaults.set(try? JSONEncoder().encode(recents), forKey: "recents") } }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     init(_ defaults: UserDefaults, locale: Locale = .current) {
@@ -25,6 +28,7 @@ final class Settings {
         overlays = Set((defaults.stringArray(forKey: "overlays") ?? []).compactMap(Overlay.init))
         showsSaved = defaults.object(forKey: "showsSaved") as? Bool ?? true
         area = defaults.string(forKey: "area") ?? ""
+        recents = defaults.data(forKey: "recents").flatMap { try? JSONDecoder().decode(Recents.self, from: $0) } ?? Recents()
     }
 
     var units: Units { Units(miles: miles) }
@@ -32,32 +36,41 @@ final class Settings {
 
 /// Something extra to see on the map. Its layers are in Resources/Style/style.json, called "overlay-<name>-…".
 enum Overlay: String, CaseIterable, Identifiable {
-    case cycling, transit, parking, amenities
+    case hiking, cycling, transit, parking, amenities
     var id: String { rawValue }
 
     var label: String {
         switch self {
+        case .hiking: "Hiking"
         case .cycling: "Cycling"
         case .transit: "Public transport"
         case .parking: "Car parking"
-        case .amenities: "Toilets and drinking water"
+        case .amenities: "Toilets and water"
         }
     }
 
     var detail: String {
         switch self {
+        case .hiking: "Marked trails, how hard they are, contour lines"
         case .cycling: "Cycle paths, bike parking, bike hire"
         case .transit: "Lines, stations, bus stops"
-        case .parking, .amenities: ""
+        case .parking: "Car parks, charging stations"
+        case .amenities: "Public toilets, drinking water"
         }
     }
 
     var color: String {
         switch self {
+        case .hiking: "E8590C"
         case .cycling: "7A3FC4"
         case .transit: "4C9A2A"
         case .parking: "1769E0"
         case .amenities: "0B6E8F"
         }
+    }
+
+    /// What its lines' colors mean.
+    var legend: [(color: String, label: String)] {
+        self == .hiking ? [("B7791F", "Easy path"), ("C92A2A", "Mountain path"), ("1C4FD8", "Alpine")] : []
     }
 }
