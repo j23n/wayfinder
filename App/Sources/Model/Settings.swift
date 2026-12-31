@@ -66,7 +66,7 @@ enum Overlay: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .hiking: "Marked trails, how hard they are, contour lines"
-        case .cycling: "Cycle paths, bike parking, bike hire"
+        case .cycling: "Marked routes, cycle paths, mountain bike trails"
         case .transit: "Lines, stations, bus stops"
         case .parking: "Car parks, charging stations"
         case .amenities: "Public toilets, drinking water"
@@ -85,6 +85,10 @@ enum Overlay: String, CaseIterable, Identifiable {
 
     /// What its lines' colors mean.
     var legend: [(color: String, label: String)] {
-        self == .hiking ? [("B7791F", "Easy path"), ("C92A2A", "Mountain path"), ("1C4FD8", "Alpine")] : []
+        switch self {
+        case .hiking: [("B7791F", "Easy path"), ("C92A2A", "Mountain path"), ("1C4FD8", "Alpine")]
+        case .cycling: [("7A3FC4", "Route or cycle path"), ("A8326F", "Mountain bike trail")]
+        default: []
+        }
     }
 }
