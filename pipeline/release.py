@@ -86,6 +86,7 @@ class Run:
         borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
+            os.makedirs(self.at("split"))
             done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
         day = datetime.date.fromisoformat(done["day"])
         files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)

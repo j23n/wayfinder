@@ -181,6 +181,19 @@ class Border(unittest.TestCase):
         self.assertEqual(build.lines(MultiPolygon([box(0, 0, 0.000001, 0.000001)])), [["?AA??@@??A"]])
 
 
+class Files(Case):
+    def test_cuts_up_a_file_without_stops_in_any_region(self):
+        far = gtfs(self.at("far.zip"), [("1", [5, 6], [8])])
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: {"far": (far, "1")})):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = release.Run(self.at("work"), to=self.at("web"), today=TODAY).timetables([WEST])
+        self.assertEqual(found, {"west": []})
+        with open(self.at("work", "split", "split.json")) as f:
+            self.assertEqual(json.load(f)["files"], {"far": "1"})
+
+
 class Release(Case):
     """Which regions are built, held back and published, without building a map."""
 
