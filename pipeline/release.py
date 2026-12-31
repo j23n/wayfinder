@@ -237,7 +237,8 @@ class Run:
             db.execute("CREATE TABLE tiles(zoom_level, tile_column, tile_row, tile_data)")
             db.commit()
             db.close()
-        open(os.path.join(folder, "routing.tar"), "a").close()
+        for name in ("routing.tar", "trails.sqlite"):
+            open(os.path.join(folder, name), "a").close()
 
     def unstub(self, new, old):
         """Leaves only what changed, and the manifest of the whole map."""
@@ -246,7 +247,7 @@ class Run:
         info["sizes"] = {**{k: v for k, v in before["sizes"].items() if k != "timetable"}, **{k: v for k, v in info["sizes"].items() if k == "timetable"}}
         with open(path, "w") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)
-        for name in ("map.mbtiles", "places.sqlite", "routing.tar"):
+        for name in ("map.mbtiles", "places.sqlite", "routing.tar", "trails.sqlite"):
             os.remove(os.path.join(new, name))
 
     # All of them
@@ -259,7 +260,7 @@ class Run:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or best[r["id"]].get("border") != build.lines(r["border"])
+        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or best[r["id"]].get("border") != build.lines(r["border"])
         whole = [] if only_timetables else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]

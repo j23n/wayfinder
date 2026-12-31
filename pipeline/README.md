@@ -20,6 +20,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 4. A region has its `border` too | `build.py` |
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
+| `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
 
@@ -41,7 +42,7 @@ pipeline/release.py --timetables             # never builds a new map
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
-1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de).
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet.
 2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
@@ -72,6 +73,28 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 
 - `hike` comes from OpenStreetMap: `route`, a marked hiking route with its `name` and its `rank` from 1 (crosses countries) to 4 (local), `path`, how `hard` a path is from 1 to 6 by the Swiss Alpine Club's scale, and `pass`.
 - `contour` has a line for every 20 m of height, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
+
+## Trails
+
+`trails.sqlite` has the marked routes of OpenStreetMap, the ones that [Waymarked Trails](https://waymarkedtrails.org) shows too: relations of the type `route` for `hiking`, `foot`, `bicycle` and `mtb`. A map without the file still opens, and the app then finds no trails in it.
+
+The table `trail` has a row for each: its `id`, `r` and the relation's number, `name`, `kind` (`hiking`, `biking` or `mtb`), `rank` from 1 (crosses countries) to 4 (local), its box, and `data`, which is JSON:
+
+| Field | What is in it |
+| --- | --- |
+| `line` | The parts of its line, each in the format of Google's polylines with six decimals. A trail with a gap has several |
+| `heights`, `climb`, `descent` | Up to 120 heights along it, and the meters up and down |
+| `ways`, `surface` | How many meters are on which kind of way and surface, such as `path`, `track` or `road` |
+| `hard` | The hardest path on it, from 1 to 6 by the Swiss Alpine Club's scale |
+| `ref`, `from`, `to`, `marks`, `runBy`, `website`, `about`, `checked` | What OpenStreetMap says about it. `marks` puts `osmc:symbol` into words |
+| `stages` | The routes that it consists of, with their IDs, names and lengths |
+| `isCut` | Part of it is outside the OpenStreetMap file |
+
+- The length and the climb are measured, because few routes have them as tags, and many of those are wrong. The heights come from the same Terrain Tiles as the directions'. They are evened out over 250 m, and only a climb of more than 5 m counts.
+- The members of a route are often out of order, so `trails.py` joins them by their ends, over gaps of up to 30 m.
+- Detours, shortcuts and ways to a trail (`role`) are left out. So are routes that are only planned, and pieces shorter than 300 m.
+
+In the drawn map, `cycle` has the `ref` or name of a cycling route, and the class `mtb` for a mountain bike route.
 
 ## The coast
 
@@ -108,6 +131,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | --- | --- |
 | Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
 | Places | A kind with 10% fewer, or half for a rare kind |
+| Trails | No file, or a kind with 10% fewer, or half for a rare kind |
 | Drawn tiles | 2% fewer at a zoom |
 | Squares of roads | Any that is gone, or that lost half its size |
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
