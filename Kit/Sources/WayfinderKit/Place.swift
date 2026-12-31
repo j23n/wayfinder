@@ -32,7 +32,7 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
     public var title: String { name.isEmpty ? kind.label : name }
     public var address: String { [street, city].filter { !$0.isEmpty }.joined(separator: ", ") }
     public var isOnOpenStreetMap: Bool { ["n", "w", "r"].contains(id.prefix(1)) && Int(id.dropFirst()) != nil }
-    public var openingHours: OpeningHours? { hours.isEmpty ? nil : OpeningHours(hours) }
+    public var openingHours: OpeningHours? { hours.isEmpty ? nil : OpeningHours(hours, at: coordinate) }
 }
 
 extension Place {

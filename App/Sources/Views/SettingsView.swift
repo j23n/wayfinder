@@ -216,6 +216,7 @@ private struct AboutView: View {
                 Text("Valhalla, MIT")
                 Text("nigiri with cista, ctx, date, fmt, geo, unordered_dense and utl, MIT")
                 Text("OpenTelemetry C++, Apache 2.0")
+                Text("opening-hours-rs and its libraries, MIT or Apache 2.0")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
                 Text("SQLCipher, BSD 3-Clause")

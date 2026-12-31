@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "1.0",
+  "artifacts": {
+    "COpeningHoursLinux": {
+      "type": "staticLibrary",
+      "version": "VERSION",
+      "variants": [
+        {
+          "path": "x86_64-unknown-linux-gnu/libCOpeningHours.a",
+          "supportedTriples": ["x86_64-unknown-linux-gnu"],
+          "staticLibraryMetadata": {
+            "headerPaths": ["x86_64-unknown-linux-gnu/Headers/COpeningHours"],
+            "moduleMapPath": "x86_64-unknown-linux-gnu/Headers/COpeningHours/module.modulemap"
+          }
+        }
+      ]
+    }
+  }
+}

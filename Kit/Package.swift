@@ -14,6 +14,8 @@ let package = Package(
                 .target(name: "CSQLite", condition: .when(platforms: [.linux])),
                 "CWayfinderZlib",
                 "CNigiri",
+                .target(name: "COpeningHours", condition: .when(platforms: [.iOS, .macOS])),
+                .target(name: "COpeningHoursLinux", condition: .when(platforms: [.linux])),
             ],
             resources: [.copy("Resources/kinds.json")]
         ),
@@ -32,6 +34,9 @@ let package = Package(
                 .disableWarning("shorten-64-to-32"), .disableWarning("deprecated-literal-operator"),
             ] + ["ctx", "utl", "geo", "cista", "fmt", "date", "unordered_dense", "opentelemetry-cpp/api"].map { .headerSearchPath("nigiri/deps/\($0)/include") }
         ),
+        // Opening hours, opening-hours-rs. OpeningHours/build.sh makes them.
+        .binaryTarget(name: "COpeningHours", path: "Binaries/COpeningHours.xcframework"),
+        .binaryTarget(name: "COpeningHoursLinux", path: "Binaries/COpeningHoursLinux.artifactbundle"),
         .testTarget(name: "WayfinderKitTests", dependencies: ["WayfinderKit"], resources: [.copy("Answers")]),
     ],
     cxxLanguageStandard: .cxx2b

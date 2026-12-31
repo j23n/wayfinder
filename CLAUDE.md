@@ -15,10 +15,11 @@ Offline maps and directions for iPhone and iPad. The README says what it does an
 
 ## Dependencies
 
-MapLibre, ValhallaMobile, nigiri, SyncKit and the Automerge that SyncKit uses. Nothing else. Each has its license under Settings, About. The Kit has only nigiri, and uses the system's SQLite and zlib.
+MapLibre, ValhallaMobile, nigiri, opening-hours-rs, SyncKit and the Automerge that SyncKit uses. Nothing else. Each has its license under Settings, About. The Kit has only nigiri and opening-hours-rs, and uses the system's SQLite and zlib.
 
 - SyncKit comes before WayfinderKit in `project.yml`, because the Kit links the system's SQLite and SyncKit needs SQLCipher's.
 - nigiri, the search in timetables, is a copy in `Kit/Sources/CNigiri/nigiri`, because it has no Swift package. Never edit the copy. `update.sh` next to it takes a newer one, and then the maps' timetables have to be built again with the same version.
+- opening-hours-rs is a Rust library, which Xcode can't build. `Kit/OpeningHours` has its C functions, and `build.sh` there makes the libraries in `Kit/Binaries`, which are in git. Run it after a change to that folder, and commit both together.
 - Look for an established tool before writing something that maps everywhere need, and say why when none fits.
 - Pins follow the other apps: SyncKit's commit moves in all of them together.
 

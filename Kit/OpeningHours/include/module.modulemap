@@ -1,0 +1,4 @@
+module COpeningHours {
+    header "opening_hours.h"
+    export *
+}

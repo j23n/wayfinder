@@ -1,2 +1,4 @@
 # Copied as it is from nigiri (Kit/Sources/CNigiri/update.sh).
 Kit/Sources/CNigiri/nigiri/** linguist-vendored -diff
+# Made by Kit/OpeningHours/build.sh.
+Kit/Binaries/** linguist-generated -diff
