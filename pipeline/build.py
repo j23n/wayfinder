@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Builds one area's offline map, everything the app needs for it, into Maps/<area>.
+
+    pipeline/build.py gordes                      downloads the OpenStreetMap extract first
+    pipeline/build.py gordes --osm file.osm.pbf   uses one you have
+    pipeline/build.py gordes --only map places    rebuilds some parts
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+PARTS = ["map", "directions", "places", "timetable"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "transit.sqlite"}
+
+
+def run(*cmd, **kw):
+    print("  $", " ".join(str(c) for c in cmd)[:160], flush=True)
+    subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def fetch(url, path):
+    if not os.path.exists(path):
+        print("  downloading", url, flush=True)
+        urllib.request.urlretrieve(url, path + ".part")
+        os.rename(path + ".part", path)
+    return path
+
+
+def cut(src, area, work, margin, name):
+    w, s, e, n = area["bbox"]
+    out = os.path.join(work, name)
+    if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(src):
+        box = f"{w - margin},{s - margin},{e + margin},{n + margin}"
+        run("osmium", "extract", "-s", "smart", "-S", "types=any", "-b", box, src, "-o", out, "--overwrite", "--no-progress")
+    return out
+
+
+def kinds_lua(path):
+    kinds = json.load(open(os.path.join(ROOT, "Kit/Sources/WayfinderKit/Resources/kinds.json")))
+    from places import NAMELESS_OK
+    skip = {"bench", "water"}
+    lines, keys = [], []
+    for i, k in enumerate(kinds):
+        if k["id"] in skip:
+            continue
+        for rule in k["match"]:
+            key = rule.split("=")[0]
+            keys.append(key) if key not in keys else None
+            lines.append(f'["{rule}"]={{id="{k["id"]}",group="{k["group"]}",rank={k["rank"]},order={i},nameless={"true" if k["id"] in NAMELESS_OK else "false"}}}')
+    with open(path, "w") as f:
+        f.write("KIND_KEYS={" + ",".join(f'"{k}"' for k in keys) + "}\nKIND_RULES={" + ",\n".join(lines) + "}\n")
+
+
+def build_map(osm, area, out, work):
+    kinds = os.path.join(work, "kinds.lua")
+    kinds_lua(kinds)
+    box = ",".join(map(str, area["bbox"]))
+    if os.path.exists(out):
+        os.remove(out)
+    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", f"{HERE}/tiles/config.json",
+        "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
+
+
+def build_directions(osm, area, out, work):
+    tiles = os.path.join(work, "valhalla")
+    shutil.rmtree(tiles, ignore_errors=True)
+    os.makedirs(tiles)
+    heights = os.path.join(work, "heights")
+    w, s, e, n = area["bbox"]
+    m = 0.1
+    for lat in range(int(s - m), int(n + m) + 1):
+        for lon in range(int(w - m), int(e + m) + 1):
+            name = f"N{lat:02d}/N{lat:02d}E{lon:03d}.hgt.gz"
+            os.makedirs(os.path.dirname(os.path.join(heights, name)), exist_ok=True)
+            fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(heights, name))
+    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights,
+                                        "--mjolnir-concurrency", str(os.cpu_count())], check=True, capture_output=True, text=True).stdout)
+    config["mjolnir"].pop("tile_extract", None)
+    config["mjolnir"].pop("traffic_extract", None)
+    path = os.path.join(work, "valhalla.json")
+    json.dump(config, open(path, "w"))
+    with open(os.path.join(work, "valhalla.log"), "w") as log:
+        run("valhalla_build_tiles", "-c", path, osm, stdout=log, stderr=log)
+    if os.path.exists(out):
+        os.remove(out)
+    names = sorted(os.path.relpath(os.path.join(d, f), tiles) for d, _, fs in os.walk(tiles) for f in fs if f.endswith(".gph"))
+    run("tar", "-cf", out, "-C", tiles, *names)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("area")
+    p.add_argument("--osm")
+    p.add_argument("--date", help="the day the OpenStreetMap file is from, when it doesn't say")
+    p.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
+    p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
+    p.add_argument("--out", default=os.path.join(ROOT, "App/Maps"))
+    a = p.parse_args()
+    area = next(x for x in json.load(open(os.path.join(HERE, "areas.json"))) if x["id"] == a.area)
+    work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
+    os.makedirs(work, exist_ok=True)
+    os.makedirs(out, exist_ok=True)
+    src = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
+    # Directions and outlines need a little more than the area itself.
+    osm = cut(src, area, work, 0.03, "area.osm.pbf")
+    path = lambda part: os.path.join(out, FILES[part])
+    if "map" in a.only:
+        build_map(osm, area, path("map"), work)
+    if "directions" in a.only:
+        build_directions(osm, area, path("directions"), work)
+    if "places" in a.only:
+        import places
+        places.build(osm, area, path("places"))
+    if "timetable" in a.only:
+        import timetable
+        feeds = [dict(f, path=fetch(f["url"], os.path.join(work, "gtfs-" + "".join(c if c.isalnum() else "-" for c in f["name"]) + ".zip"))) for f in area["timetables"]]
+        timetable.build(feeds, area, path("timetable"))
+    stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
+    date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
+    old = {}
+    manifest = os.path.join(out, "manifest.json")
+    if os.path.exists(manifest):
+        old = json.load(open(manifest))
+    info = {"format": 2, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
+            "timezone": area["timezone"], "date": date if set(a.only) & {"map", "places", "directions"} else old.get("date", date),
+            "sizes": {part: os.path.getsize(path(part)) for part in PARTS if os.path.exists(path(part))},
+            "timetables": [f["name"] for f in area["timetables"]]}
+    with open(manifest, "w") as f:
+        json.dump(info, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print(json.dumps(info["sizes"]))
+
+
+if __name__ == "__main__":
+    main()

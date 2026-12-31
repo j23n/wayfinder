@@ -1,0 +1,28 @@
+[
+  {
+    "id": "gordes",
+    "name": "Gordes and the Luberon",
+    "country": "France",
+    "bbox": [4.76, 43.70, 5.58, 44.20],
+    "start": {"name": "Place du Château, Gordes", "lat": 43.91133, "lon": 5.20031},
+    "timezone": "Europe/Paris",
+    "osm": "https://download.geofabrik.de/europe/france/provence-alpes-cote-d-azur-latest.osm.pbf",
+    "timetables": [
+      {"name": "SNCF TER", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/fr-unknown-ter-sncf-gtfs-1205.zip?alt=media"},
+      {"name": "Orizo, Grand Avignon", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/fr-provence-alpes-cote-dazur-caa-gtfs-1878.zip?alt=media"}
+    ]
+  },
+  {
+    "id": "bologna",
+    "name": "Bologna",
+    "country": "Italy",
+    "bbox": [11.12, 44.33, 11.62, 44.64],
+    "start": {"name": "Piazza Maggiore", "lat": 44.49381, "lon": 11.34293},
+    "timezone": "Europe/Rome",
+    "osm": "https://download.geofabrik.de/europe/italy/nord-est-latest.osm.pbf",
+    "timetables": [
+      {"name": "TPER", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/it-bologna-tper-bus-gtfs-3040.zip?alt=media"},
+      {"name": "Marconi Express", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/it-bologna-tper-marconi-gtfs-3041.zip?alt=media"}
+    ]
+  }
+]
