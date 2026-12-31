@@ -91,6 +91,10 @@ final class TourTests: XCTestCase {
         search("Giardini Margherita")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
         tap("Directions")
+        picture("09-without-a-location")
+        tap("Choose a start")
+        tap("Choose on the map")
+        tap("Start here")
         for mode in ["Walk", "Bike", "Car", "Transit"] {
             let tab = app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", mode)).firstMatch
             XCTAssertTrue(tab.waitForExistence(timeout: 10))
