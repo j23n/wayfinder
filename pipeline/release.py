@@ -340,6 +340,8 @@ def main():
     except Exception as e:
         traceback.print_exc()
         run.say(f"it stopped: {e}. Run it again to carry on.", look=True)
+        if not any(run.counts.values()):
+            sys.exit(run.look)
     run.end()
     sys.exit(run.look)
 

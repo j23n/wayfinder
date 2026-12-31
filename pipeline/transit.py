@@ -83,13 +83,25 @@ def listed(countries):
 def refresh(folder, countries, today, say, anyway=()):
     """Brings the files in a folder up to date. Returns the good ones, by name, with their version."""
     os.makedirs(folder, exist_ok=True)
-    good, there = {}, listed(countries)
+    good, last = {}, {}
+    for f in os.listdir(folder):
+        if f.endswith(".json"):
+            with open(os.path.join(folder, f)) as x:
+                last[f[:-5]] = None, json.load(x)["seen"]
+    mine = {name: x for name, x in last.items() if "_nap-" not in name and name.split("_")[0].split("-")[0] in countries}
+    try:
+        there = listed(countries)
+    except Exception as e:
+        if {name.split("_")[0].split("-")[0] for name in mine} != set(countries):
+            raise
+        say(f"Transitous can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
+        there = mine
     if "it" in countries:
         try:
             there.update(netex.listed(get, today))
         except Exception as e:
             say(f"Italy's catalog can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
-            there.update({f[:-5]: (None, json.load(open(os.path.join(folder, f)))["seen"]) for f in os.listdir(folder) if f.startswith("it_nap-") and f.endswith(".json")})
+            there.update({name: x for name, x in last.items() if name.startswith("it_nap-")})
     reading = threading.Lock()
 
     def one(item):

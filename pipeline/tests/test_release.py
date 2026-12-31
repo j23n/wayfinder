@@ -195,6 +195,13 @@ class Transit(Case):
         files["it_Bus"] = (files["it_Bus"][0], "3")
         self.assertEqual(go("it_Bus"), "3")
 
+        def gone(countries):
+            raise OSError("no answer")
+        transit.listed = gone
+        self.assertEqual((go(), "Transitous can't be read" in said[-1]), ("3", True))
+        with self.assertRaises(OSError):  # Germany would have no timetables at all
+            transit.refresh(self.at("feeds"), {"it", "de"}, TODAY, lambda text, look=False: None)
+
 
 class Versions(Case):
     """Two files that have the same network with other times."""
