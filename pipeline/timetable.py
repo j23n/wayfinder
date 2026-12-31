@@ -52,13 +52,13 @@ def build(feeds, area, out, work, run):
             path = os.path.join(ready, f"{i}.zip")
             run(os.environ.get("GTFSCLEAN", "gtfsclean"), feed["path"], "--fix-zip", "--check-null-coords", "--fix", "--delete-orphans", "--min-shapes", "--remove-red-shapes",
                 "--drop-single-stop-trips", "--drop-too-fast-trips", "--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}", "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ends.append({"name": feed["name"], "last": feed.get("last") or last_day(path)} | ({"isMinor": True} if feed.get("isMinor") else {}))
+        ends.append({"name": feed["name"], "last": feed.get("last") or last_day(path)} | {k: feed[k] for k in ("repeated", "isMinor") if feed.get(k)})
         print(f"  {feed['name']}: until {ends[-1]['last']}", flush=True)
         for line, end in reader.Feed(path).early().items() if path.endswith(".zip") and "last" not in feed else []:
             print(f"  WARNING: {line} only until {end}. Look for a newer file before you publish the map.", flush=True)
     today = datetime.date.today()
     # Some files run for years, and nigiri has room for 512 days.
-    days = min((datetime.date.fromisoformat(max(x["last"] for x in ends)) - today).days + 2, 400)
+    days = min((datetime.date.fromisoformat(max(x.get("repeated") or x["last"] for x in ends)) - today).days + 2, 400)
     with open(os.path.join(work, "nigiri.log"), "w") as log:
         run(os.environ.get("NIGIRI_IMPORT", "nigiri-import"), "-r", "-i", ready, "-o", os.path.join(out, "tt.bin"), "--shapes", os.path.join(out, "shapes"),
             "-s", today.isoformat(), "-n", days, "-t", area["timezone"], stdout=log, stderr=log)

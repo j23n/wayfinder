@@ -71,6 +71,8 @@ public final class Timetable: @unchecked Sendable {
         public var name: String
         /// The last day it was published for, such as 2027-06-12.
         public var last: String
+        /// The day until which the map repeats its last weeks, when it ended soon after the map was made.
+        public var repeated: String?
         /// Whether it has so few of the area's trips that it may end without the others.
         public var isMinor: Bool?
     }
@@ -103,11 +105,13 @@ public final class Timetable: @unchecked Sendable {
 
     // MARK: After the last day
 
-    /// The last day that every important timetable was published for.
-    public var last: String? {
+    private var main: [Feed] {
         let main = feeds.filter { $0.isMinor != true }
-        return (main.isEmpty ? feeds : main).map(\.last).min()
+        return main.isEmpty ? feeds : main
     }
+
+    /// The last day that every important timetable was published for.
+    public var last: String? { main.map(\.last).min() }
 
     private static func day(_ name: String, in calendar: Calendar) -> Date? {
         let p = name.split(separator: "-").compactMap { Int($0) }
@@ -116,10 +120,10 @@ public final class Timetable: @unchecked Sendable {
 
     private func days(from a: Date, to b: Date) -> Int { calendar.dateComponents([.day], from: a, to: calendar.startOfDay(for: b)).day ?? 0 }
 
-    /// How many weeks to look back for a day after the first timetable has ended, so that every operator's lines are there.
+    /// How many weeks to look back for a day after the first timetable in the map ends, so that every operator's lines are there.
     /// Never to before the timetable begins, where there is nothing.
     private func weeksPast(_ date: Date) -> Int {
-        guard let last, let end = Self.day(last, in: calendar) else { return 0 }
+        guard let end = main.map({ $0.repeated ?? $0.last }).min().flatMap({ Self.day($0, in: calendar) }) else { return 0 }
         let weeks = max(0, (days(from: end, to: date) + 6) / 7)
         return first.map { max(0, min(weeks, days(from: $0, to: date) / 7)) } ?? weeks
     }

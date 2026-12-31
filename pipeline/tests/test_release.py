@@ -78,7 +78,26 @@ class Transit(Case):
         self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
 
     def test_leaves_out_what_has_ended(self):
-        self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261230"), [])
+        self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
+
+    def test_repeats_the_last_weeks_of_a_file_that_ends(self):
+        self.split("late", [("1", [0.1, 0.2], [8])], last="20261230")
+        info = json.load(open(self.at("out", "west", "late.json")))
+        self.assertEqual((info["last"], info["repeated"], info["trips"]), ("2026-12-30", "2027-03-01", 28))
+        days = self.read("out", "west", "late.zip", "calendar_dates.txt")[1:]
+        self.assertEqual((days[0], days[-1], len(days)), ("daily,20261231,1", "daily,20270301,1", 61))
+        self.assertNotIn("calendar.txt", zipfile.ZipFile(self.at("out", "west", "late.zip")).namelist())
+        self.assertEqual(len(transit.choose(self.at("out", "west"), print)), 1)
+
+    def test_repeats_usual_days_rather_than_holidays(self):
+        first, last = TODAY - transit.PAST * transit.DAY, datetime.date(2027, 1, 5)
+        bits = lambda test: sum(1 << i for i in range((last - first).days + 1) if test(first + i * transit.DAY))
+        holiday = lambda d: d >= datetime.date(2026, 12, 24)
+        on, until, repeated = transit.prolong({"week": bits(lambda d: d.weekday() < 5 and not holiday(d)), "rest": bits(lambda d: d.weekday() > 4 or holiday(d))}, {"week": 90, "rest": 10}, TODAY)
+        runs = lambda s, *day: bool(on[s] >> (datetime.date(*day) - TODAY).days & 1)
+        self.assertEqual(until, last)
+        self.assertEqual([(runs("week", 2027, 1, d), runs("rest", 2027, 1, d)) for d in (4, 5, 6, 8, 9, 10, 11)],
+                         [(False, True)] * 2 + [(True, False)] * 2 + [(False, True)] * 2 + [(True, False)])
 
     def test_leaves_out_doubles(self):
         hours = list(range(24))

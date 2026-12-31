@@ -229,6 +229,10 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
             let time = first.addingTimeInterval(days * day)
             #expect(t.isPast(time) && leaves(t, time), "\(days) days later")
         }
+        // One whose last weeks are repeated has no need to look back
+        let on = try Timetable(folder: pack.folder.appendingPathComponent("timetable"), feeds: [.init(name: "Bus", last: name, repeated: "2027-05-31")],
+                               timezone: try #require(TimeZone(identifier: pack.info.timezone)))
+        #expect(on.isPast(first.addingTimeInterval(day)) && leaves(on, first.addingTimeInterval(day)) && on.last == name)
     }
 
     @Test func rollsOverMidnight() throws {

@@ -7,10 +7,12 @@ In Italy, netex.py adds what is only in the state's own catalog.
 - `refresh` downloads what changed. A file that lost many of its trips is left out, and the last good one stays.
 - `split` makes one GTFS file for each region that a file has stops in. Trips stay whole, so a journey can go beyond a
   map. Lines keep one point where the road bends by 3 m, because operators record far more than anyone can see.
+  A file that ends soon, or did a few days ago, goes on with the trips of its last usual weeks.
 - `choose` takes the files for a region. An operator's trips are often in its own file, in the region's and in the
   country's. A file whose departures are nearly all in the ones before it is left out.
 """
 import collections
+import concurrent.futures
 import csv
 import datetime
 import io
@@ -32,6 +34,9 @@ AHEAD = 400  # Days to keep. nigiri has room for 512
 SOON = 28  # Days to look at, to tell whether a file is alive
 FEWER = 0.6  # Of the trips on the same days in the last file. Less is a problem
 BEND = 0.00003  # Degrees, about 3 m
+PAST = 28  # Days before today where a file's usual weeks may be
+ENDED = 14  # Days since a file's last day. Its operator is probably only late with the next one
+REPEAT = 60  # Days that a file has to last. One that ends before gets its last weeks again until then
 DOUBLE = 0.8  # Of a file's departures that are in others too
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -75,7 +80,9 @@ def refresh(folder, countries, today, say, anyway=()):
         except Exception as e:
             say(f"Italy's catalog can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
             there.update({f[:-5]: (None, json.load(open(os.path.join(folder, f)))["seen"]) for f in os.listdir(folder) if f.startswith("it_nap-") and f.endswith(".json")})
-    for name, (url, version) in sorted(there.items()):
+
+    def one(item):
+        name, (url, version) = item
         path, note = os.path.join(folder, name + ".zip"), os.path.join(folder, name + ".json")
         had = json.load(open(note)) if os.path.exists(note) else None
         if had and had["version"] and not os.path.exists(path):
@@ -87,9 +94,7 @@ def refresh(folder, countries, today, say, anyway=()):
                     shutil.copyfileobj(a, b, 1 << 20)
             except OSError as e:
                 say(f"{name}: the download failed{', so the last good file stays' if kept else ''}. {e}", look=bool(kept))
-                if kept:
-                    good[name] = (path, kept)
-                continue
+                return name, path, kept
             try:
                 if name.startswith("it_nap-"):
                     netex.to_gtfs(new, new + ".zip")
@@ -110,8 +115,13 @@ def refresh(folder, countries, today, say, anyway=()):
             had = {"seen": version, "version": kept}
             with open(note, "w") as f:
                 json.dump(had, f)
-        if had["version"]:
-            good[name] = (path, had["version"])
+        return name, path, had["version"]
+
+    # Several at once, because Italy's server takes its time for each
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        for name, path, version in pool.map(one, sorted(there.items())):
+            if version:
+                good[name] = (path, version)
     return good
 
 
@@ -214,7 +224,9 @@ def split(path, name, regions, out, today):
         return []
 
     # Which trips call where
-    on = t.services(today)
+    trip_head, rows = t.rows("trips.txt")
+    c = trip_head.index("service_id")
+    on, until, repeated = prolong(t.services(today - PAST * DAY), collections.Counter(r[c] for r in rows), today)
     routes = {r["route_id"]: (r.get("agency_id", ""), r.get("route_short_name") or r.get("route_long_name") or "") for r in t.dicts("routes.txt")
               if not 1100 <= int(r.get("route_type") or 3) < 1200}  # Not planes
     trip_head, rows = t.rows("trips.txt")
@@ -273,6 +285,9 @@ def split(path, name, regions, out, today):
             f.close()
 
         # The other tables
+        others = ["agency.txt", "routes.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
+        if not repeated:
+            others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
         a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
         shapes, services, lines = {}, {k: collections.Counter() for k in used}, {k: collections.Counter() for k in used}
@@ -294,7 +309,12 @@ def split(path, name, regions, out, today):
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
         for k in used:
-            for other in ("agency.txt", "routes.txt", "stops.txt", "levels.txt", "pathways.txt", "calendar.txt", "calendar_dates.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"):
+            if repeated:
+                with open(os.path.join(work[k], "calendar_dates.txt"), "w", encoding="utf-8", newline="") as y:
+                    w = csv.writer(y, lineterminator="\n")
+                    w.writerow(["service_id", "date", "exception_type"])
+                    w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
+            for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
                         shutil.copyfileobj(x, y, 1 << 20)
@@ -305,7 +325,8 @@ def split(path, name, regions, out, today):
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
-            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": last_day(services[k], on, today).isoformat(),
+            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min(until, last_day(services[k], on, today)).isoformat(),
+                    "repeated": repeated.isoformat() if repeated else None,
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 6), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
@@ -349,17 +370,44 @@ def write_shapes(t, shapes, work):
         f.close()
 
 
-def last_day(services, on, today):
-    """The last day with at least a third of the trips of a usual day. Many files have a few trips for years."""
+def per_day(services, on):
+    """How many trips there are on each day, with the number of trips of each service."""
     days = [0] * AHEAD
     for s, n in services.items():
-        bits = on[s]
+        bits = on.get(s, 0)
         while bits:
             low = bits & -bits
             days[low.bit_length() - 1] += n
             bits ^= low
-    some = sorted(n for n in days[:SOON] if n) or sorted(n for n in days if n)
-    return today + max(i for i, n in enumerate(days) if n >= some[len(some) // 2] / 3) * DAY
+    return days
+
+
+def last_day(services, on, first):
+    """The last day with at least a third of the trips of a usual day. Many files have a few trips for years."""
+    days = per_day(services, on)
+    some = sorted(n for n in days[:PAST + SOON] if n) or sorted(n for n in days if n)
+    return first + max((i for i, n in enumerate(days) if some and n >= some[len(some) // 2] / 3), default=-1) * DAY
+
+
+def prolong(on, services, today):
+    """The days of each service from today on, the file's last day, and the day until which its last weeks are repeated.
+
+    `on` begins PAST days before today. The last is None for a file that goes on for long enough, or that ended too long ago.
+    """
+    first, end = today - PAST * DAY, PAST + REPEAT
+    last = last_day(services, on, first)
+    if not today - ENDED * DAY <= last < today + REPEAT * DAY:
+        return {s: bits >> PAST for s, bits in on.items()}, last, None
+    # For each day of the week the last one that isn't a holiday
+    days, final, usual = per_day(services, on), (last - first).days, {}
+    for d in range(7):
+        same = [i for i in range(final, max(final - PAST, -1), -1) if i % 7 == d]
+        usual[d] = next((i for i in same if days[i] >= 2 / 3 * max(days[j] for j in same)), None)
+    out = {}
+    for s, bits in on.items():
+        bits &= (1 << final + 1) - 1
+        out[s] = (bits | sum(1 << i for i in range(final + 1, end + 1) if usual[i % 7] is not None and bits >> usual[i % 7] & 1)) >> PAST
+    return out, last, today + REPEAT * DAY
 
 
 def expected(samples, trips, routes, on, spots, names, zone, today):
@@ -393,7 +441,7 @@ def choose(folder, say=print):
     for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if f.endswith(".json"):
             info = json.load(open(os.path.join(folder, f)))
-            if info["last"] <= datetime.date.today().isoformat():
+            if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
                 say(f"{info['feed']} is left out: it ends on {info['last']}")
             elif info["trips"]:
                 found.append((info, np.load(os.path.join(folder, f[:-5] + ".npy"))))
@@ -418,5 +466,5 @@ def choose(folder, say=print):
         name = ", ".join(who[:3]) if len(who) < 4 else f"{who[0]}, {who[1]} and {len(who) - 2} more"
         taken[name] = taken.get(name, 0) + 1
         feeds.append({"name": name if taken[name] == 1 else f"{name} ({taken[name]})", "path": os.path.join(folder, info["feed"] + ".zip"),
-                      "last": info["last"], "isMinor": minor, "expected": info["expected"], "departures": n})
+                      "last": info["last"], "repeated": info["repeated"], "isMinor": minor, "expected": info["expected"], "departures": n})
     return feeds

@@ -244,7 +244,8 @@ def compare_app(new, old, tool, today, expected=()):
     if info["timetables"]:
         morning = questions["times"][0]
         # After the last day of its first file, the app shows the times of earlier weeks
-        ends = [x["last"] for x in info["timetables"] if not x.get("isMinor")] or [x["last"] for x in info["timetables"]]
+        end = lambda feeds: [x.get("repeated") or x["last"] for x in feeds]
+        ends = end(x for x in info["timetables"] if not x.get("isMinor")) or end(info["timetables"])
         zone = ZoneInfo(info["timezone"])
         expected = [e for e in expected if datetime.datetime.fromtimestamp(e[2], zone).date().isoformat() <= min(ends)]
         questions.update(served=stops(new), hours=[morning - 2 * 3600, morning + 4 * 3600, morning + 8 * 3600], expected=[e[:3] for e in expected])
