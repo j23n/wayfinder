@@ -40,6 +40,7 @@ import transit
 from build import HERE, ROOT
 
 OLD = 30  # Days after which a map is built again
+DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
 EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
 CODES = {"Austria": "at", "France": "fr", "Germany": "de", "Italy": "it", "Switzerland": "ch"}  # What Transitous calls them
@@ -97,7 +98,7 @@ class Run:
         done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
         for name in [*new, *gone]:
             for r in every:
-                for end in (".json", ".npy", ".zip"):
+                for end in (".json", ".npy", ".ways.npz", ".zip"):
                     if os.path.exists(self.at("split", r["id"], name + end)):
                         os.remove(self.at("split", r["id"], name + end))
         with concurrent.futures.ProcessPoolExecutor(self.jobs + 1) as pool:
@@ -198,9 +199,15 @@ class Run:
         if not whole:
             for folder in (new, old):
                 self.stub(folder)
+        feeds = self.read(f"maps/{name}.feeds.json", feeds)  # With what the build found
         soon = time.time() + 86400
         expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
-        problems, notes = check.check(new, there, self.tool, self.today, expected)
+        problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
+        dropped = [(f["name"], *f["dropped"]) for f in feeds if f.get("dropped")]
+        lost, every = sum(n for _, n, _ in dropped), sum(n for _, _, n in dropped)
+        if lost > DROPPED * every:
+            problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
+        notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
         for n in notes:
             self.say(f"{r['name']}: {n}")
         for p in problems:

@@ -58,11 +58,12 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 
 - A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
 - A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
-- When only the trams, the metro or the funiculars of a file end, as Rome's metro did at the end of 2026, they repeat theirs. The app says that times are from earlier weeks.
+- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. The app says that times are from earlier weeks.
 - Trips are kept whole, so a journey can go beyond the map.
-- What an operator's file has wrong is left out by gtfsclean, such as trips that are too fast. `check.py` compares the map with some departures from each file, so it shows when much is gone.
+- A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
 - After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.
-- An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 80% of its departures on a Tuesday are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. nigiri joins the other doubles.
+- An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on a Tuesday, a Friday, a Saturday and a Sunday, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
+- Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on a Tuesday, Friday, Saturday and Sunday. The trips come from the file that is good for longer, then from Transitous's. Lines and days that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
 - Planes are left out.
 
@@ -116,6 +117,9 @@ The app frames the area of each map and grays out the world around it. For that,
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
+| Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |
+| Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of a Tuesday, Friday, Saturday or Sunday have none like them within half an hour, or only as another kind |
+| Departures at 50 stops | More than 5% are there twice |
 | OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
 | Trips of a map that is new | More than a quarter have no way |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |

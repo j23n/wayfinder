@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
@@ -281,6 +282,16 @@ class Netex(Case):
         self.assertEqual(netex.between(whole, (45, 9.05), (45, 9.02)), [(45, 9.05), (45, 9.02)])  # The line goes the other way
 
 
+class Unlike(unittest.TestCase):
+    def test_finds_a_metro_that_is_missing_on_one_day(self):
+        zone = ZoneInfo("Europe/Rome")
+        like = [[40.8, 14.2, datetime.datetime(2027, 1, day, 8, i, tzinfo=zone).timestamp(), 2, "naples"] for day in (22, 23) for i in range(20)]
+        found = check.unlike(like, [True] * 20 + [False] * 15 + [True] * 5, zone)
+        self.assertEqual(len(found), 1)
+        self.assertIn("20 departures of metros on a Saturday in any operator's file, 15 have none like them", found[0])
+        self.assertEqual(check.unlike(like, [True] * 38 + [False] * 2, zone), [])
+
+
 class Border(unittest.TestCase):
     def test_lines(self):
         border = MultiPolygon([box(0, 0, 1, 1).difference(box(0.4, 0.4, 0.5, 0.5))])
@@ -351,6 +362,21 @@ class Release(Case):
 
     def web(self):
         return {m["info"]["id"]: m for m in check.list_of("file://" + self.at("web", "maps.json"))}
+
+    def test_holds_back_a_map_that_lost_many_trips(self):
+        lost = {"west": 1, "east": 5}
+        def build(args, **more):
+            path = args[args.index("--feeds") + 1]
+            with open(path) as f:
+                feeds = json.load(f)
+            with open(path, "w") as f:
+                json.dump([dict(f, name="Blue Bus", dropped=[lost[args[2]], 100]) for f in feeds], f)
+            return self.build(args, **more)
+        release.subprocess.run = build
+        self.run_it()
+        self.assertEqual(sorted(self.web()), ["west"])
+        self.run_it(anyway=["east"])
+        self.assertEqual((self.built, sorted(self.web())), ([], ["east", "west"]))
 
     def test_builds_only_what_changed(self):
         self.assertEqual(self.run_it(), ["east", "west"])
