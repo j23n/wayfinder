@@ -145,6 +145,13 @@ def color(text):
     return np.array([int(text[i:i + 2], 16) for i in (1, 3, 5)], "float32")
 
 
+def table():
+    """The only colors a tile may have: each step's own, two of its shadow, and one between each two steps."""
+    c = [color(c) for c in COLORS]
+    shadows = [a * (1 - s) for a in c[:-1] for s in (0.05, 0.11)]
+    return np.array([*c, *shadows, *[(a + b) / 2 for a, b in zip(c, c[1:])]]).round()
+
+
 def picture(z, x, y):
     """A tile's land in steps of height, like sheets of paper on each other. Each casts a small shadow to the southeast."""
     around = np.block([[heights(z, x + i, y + j) for i in (-1, 0, 1)] for j in (-1, 0, 1)])
@@ -158,13 +165,16 @@ def picture(z, x, y):
         shadow = gaussian_filter((smooth > step).astype("float32"), 1)[shifted][..., None]
         out *= 1 - 0.13 * shadow * (1 - on)
         out = out * (1 - on) + color(c) * on
-    return Image.fromarray(np.clip(out + 0.5, 0, 255).astype("uint8"))
+    # The nearest color of the table. A step then has the same color in every tile, and the tiles' edges don't show.
+    colors = table()
+    nearest = ((out[:, :, None] - colors[None, None]) ** 2).sum(3).argmin(2)
+    return Image.fromarray(colors.astype("uint8")[nearest])
 
 
 def tile(at):
     z, x, y = at
     out = io.BytesIO()
-    picture(z, x, y).save(out, "WEBP", quality=80, method=6)
+    picture(z, x, y).save(out, "WEBP", lossless=True, quality=100, method=6)
     return z, x, 2 ** z - 1 - y, out.getvalue()
 
 
