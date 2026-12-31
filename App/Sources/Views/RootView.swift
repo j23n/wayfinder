@@ -143,8 +143,8 @@ struct RootView: View {
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 12)
-                if model.size.isLow { NoticeBar() }
                 if model.isOffMaps { NoMapBar { model.openMaps() }.padding(.horizontal, 12) }
+                if model.size.isLow { NoticeBar() }
             }
             .padding(.leading, left)
             .padding(.bottom, bottom)
