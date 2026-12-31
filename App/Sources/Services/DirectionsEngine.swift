@@ -34,16 +34,16 @@ actor DirectionsEngine {
                   let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
             return times
         }
-        var known: [[Coordinate]: Trip] = [:]
-        let found = Array(journeys.lazy.compactMap { j -> Trip? in
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = []
+        for j in journeys where found.count < 5 {
             var walks: [Int: Trip] = [:]
             for (i, leg) in j.legs.enumerated() {
                 guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
                 walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
                 known[[a, b]] = walks[i]
             }
-            return j.timed(walks: walks.mapValues(\.seconds)).map { Trip($0, to: q.name, walks: walks, zone: zone) }
-        }.prefix(5))
+            if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+        }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
     }
