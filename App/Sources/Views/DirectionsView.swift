@@ -31,8 +31,22 @@ struct DirectionsView: View {
         switch model.ways[model.settings.mode] {
         case .found(let trips): found(trips)
         case .looking, nil: ProgressView().frame(maxWidth: .infinity, minHeight: 46)
+        case .noLocation: noLocation
         case .failed(let problem): Text(text(problem)).font(.subheadline).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
         }
+    }
+
+    /// The way leads from or to where the person is, so it waits for that, or for another place.
+    @ViewBuilder private var noLocation: some View {
+        let i = model.ends.firstIndex(of: .here) ?? 0, isDenied = model.location.isDenied, isOutside = model.location.coordinate != nil
+        HStack(spacing: 10) {
+            if !isDenied, !isOutside { ProgressView() }
+            Text(isDenied ? "Your location is off" : isOutside ? "You’re outside this offline map" : "Finding your location").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
+            Spacer(minLength: 0)
+            if isDenied, let url = URL(string: UIApplication.openSettingsURLString) { Button("Settings") { UIApplication.shared.open(url) }.buttonStyle(BoxButton(isWide: false)) }
+            Button(i == 0 ? "Choose a start" : i == model.ends.count - 1 ? "Choose an end" : "Choose a stop") { model.choose(model.spot(at: i)) }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
+        }
+        .frame(minHeight: 46)
     }
 
     private func text(_ problem: DirectionsProblem) -> String {
@@ -71,6 +85,7 @@ struct DirectionsView: View {
         case .found(let trips): Units.duration(trips.first?.seconds ?? 0)
         case .failed: "None"
         case .looking, nil: "…"
+        case .noLocation: "–"
         }
     }
 
@@ -179,7 +194,7 @@ private struct EndsCard: View {
             .contentMargins(.all, 0, for: .scrollContent)
             .frame(height: height * Double(count))
             .padding(.trailing, count < 3 ? 0 : 8)
-            Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14)
+            Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14).padding(.trailing, count < 3 ? 0 : 8)
             HStack(spacing: 0) {
                 Button { model.choose(.newStop) } label: {
                     HStack(spacing: 12) {
@@ -205,10 +220,10 @@ private struct EndsCard: View {
     }
 
     private func line(_ i: Int, of count: Int) -> some View {
-        let isLast = i == count - 1, end = model.ends[min(i, model.ends.count - 1)], name = model.place(of: end).title
+        let isLast = i == count - 1, end = model.ends[min(i, model.ends.count - 1)], name = model.place(of: end)?.title ?? "Your location"
         let label = i == 0 ? "From" : isLast ? "To" : "Stop \(i)"
         return HStack(spacing: 0) {
-            Button { model.choose(i == 0 ? .from : isLast ? .to : .stop(i)) } label: {
+            Button { model.choose(model.spot(at: i)) } label: {
                 HStack(spacing: 12) {
                     icon(end, number: i > 0 && !isLast ? i : nil, isLast: isLast).frame(width: 24)
                     Text(name).font(.body.weight(.semibold)).lineLimit(1)
@@ -234,8 +249,9 @@ private struct EndsCard: View {
     @ViewBuilder private func icon(_ end: AppModel.End, number: Int?, isLast: Bool) -> some View {
         if let number {
             Text("\(number)").font(.footnote.bold()).foregroundStyle(.white).frame(width: 22, height: 22).background(Theme.accent, in: .circle)
-        } else if end == .here, model.here != nil {
-            Circle().fill(Theme.location).strokeBorder(.white, lineWidth: 3).frame(width: 17, height: 17).background { Circle().fill(Theme.ink.opacity(0.25)).padding(-1) }
+        } else if end == .here {
+            // Gray until the location is known
+            Circle().fill(model.here == nil ? Color(hex: "A9A69C") : Theme.location).strokeBorder(.white, lineWidth: 3).frame(width: 17, height: 17).background { Circle().fill(Theme.ink.opacity(0.25)).padding(-1) }
         } else if isLast {
             Image(systemName: "mappin.and.ellipse").foregroundStyle(Theme.accent)
         } else {
