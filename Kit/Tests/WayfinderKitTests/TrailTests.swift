@@ -163,6 +163,19 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(loop.path(from: here.moved(5000, bearing: 180)) == loop.line.parts[0])
     }
 
+    @Test func theHeightsFollowTheWay() throws {
+        var loop = loop, straight = straight
+        loop.heights = Array(0 ..< 100)
+        straight.heights = [100, 200, 290]
+        #expect(straight.trip(from: nil)?.heights == [100, 200, 290])
+        #expect(straight.trip(from: Coordinate(lat: 44.018, lon: 5))?.heights == [290, 200, 100])
+        // Half of the way around
+        let turned = try #require(loop.trip(from: Coordinate(lat: 44, lon: 5).moved(640, bearing: 180))?.heights)
+        #expect(turned.count == 100 && (48 ... 50).contains(turned[0]) && turned.last == turned[0] - 1)
+        let c = Coordinate(lat: 44, lon: 5)
+        #expect(c.compass(to: c.moved(100, bearing: 350)) == "north" && c.compass(to: c.moved(100, bearing: 130)) == "southeast")
+    }
+
     @Test func fromItsEndATrailLeadsBack() throws {
         let end = Coordinate(lat: 44.0181, lon: 5), trip = try #require(straight.trip(from: end))
         #expect(trip.path.points.first?.lat == 44.018 && trip.steps.last?.text == "Arrive at Low" && trip.climb == 10 && trip.mode == .bike)

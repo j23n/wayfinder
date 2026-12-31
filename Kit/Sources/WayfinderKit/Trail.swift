@@ -175,6 +175,12 @@ extension Trail {
                         steps: [step, Step(sign: .arrive, text: "Arrive at " + end, at: path.length, meters: 0, seconds: 0)])
         trip.climb = (isBack ? descent : climb).map(Double.init)
         trip.isTrail = true
+        trip.heights = heights.map { isBack ? $0.reversed() : $0 }
+        // A loop that starts somewhere else has its heights from there on
+        if isLoop, let start = path.points.first, start != line.start, let heights, let near = line.nearest(to: start) {
+            let i = min(heights.count - 1, Int((near.at / path.length * Double(heights.count)).rounded(.down)))
+            trip.heights = Array(heights[i...] + heights[..<i])
+        }
         return trip
     }
 }
