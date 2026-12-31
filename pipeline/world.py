@@ -12,7 +12,9 @@ import io
 import json
 import math
 import os
+import re
 import sqlite3
+import unicodedata
 import urllib.error
 import urllib.request
 import zipfile
@@ -41,6 +43,12 @@ COLORS = ["#e6ebd8", "#dde4c3", "#ece0b8", "#e2cb9b", "#d0ad82", "#b98f72", "#f3
 SIZE = 256
 
 SEAS = {"ocean", "sea", "gulf", "bay", "strait", "channel"}
+# Where Natural Earth's English name is wrong or means something else
+NAMES = {
+    "APPENNINI": "Apennines", "AHAGGAR MTS.": "Ahaggar Mountains", "CORD. CENTRAL": "Cordillera Central", "Campos Sertão": "Campos Sertão", "CRYSTAL MOUNTAINS": "Crystal Mountains",
+    "NULLARBOR PLAIN": "Nullarbor Plain", "COLUMBIA MTS.": "Columbia Mountains", "SOUTHERN ALPS": "Southern Alps", "PAMIRS": "Pamir Mountains", "Serra da Mantiqueira": "Serra da Mantiqueira",
+    "KOLYMA RANGE": "Kolyma Mountains", "Tannu-Ola Ra.": "Tannu-Ola Mountains",
+}
 REGIONS = {"Range/mtn", "Desert", "Plateau", "Basin", "Plain", "Lowland", "Tundra"}
 
 
@@ -73,8 +81,15 @@ def feature(g, **p):
 
 
 def named(g, p, **more):
-    name = p.get("name_en") or p["name"]
+    name = NAMES.get(p["name"]) or p.get("name_en") or p["name"]
     return feature(g.representative_point(), name=name.title() if name.isupper() else name, rank=p["scalerank"], **more)
+
+
+def town(p):
+    """Its English name, unless that is the name of the region around it, or has a mark in it that isn't a letter."""
+    name = p["name_en"] or p["name"]
+    odd = any(unicodedata.category(c) == "So" for c in name) or re.search(r"[(/]|governorate|province|district|county|municipality", name, re.I)
+    return p["name"] if odd else name
 
 
 def shapes():
@@ -92,7 +107,7 @@ def shapes():
         x, y = p.get("label_x"), p.get("label_y")
         if x is not None and p["labelrank"] <= 6:
             out.append({"type": "Feature", "properties": {"t": "country", "name": p["name_en"], "rank": p["labelrank"]}, "geometry": {"type": "Point", "coordinates": [round(x, 2), round(y, 2)]}})
-    out += [feature(g, t="city", name=p["name"], rank=p["scalerank"]) for g, p in read("10m_cultural/ne_10m_populated_places_simple")]
+    out += [feature(g, t="city", name=town(p), rank=p["scalerank"]) for g, p in read("10m_cultural/ne_10m_populated_places")]
     out += [named(g, p, t="sea-name") for g, p in read("50m_physical/ne_50m_geography_marine_polys") if p["featurecla"] in SEAS and p["scalerank"] <= 5]
     out += [named(g, p, t="region-name") for g, p in read("50m_physical/ne_50m_geography_regions_polys") if p["featurecla"] in REGIONS and p["scalerank"] <= 5]
     path = os.path.join(STYLE, "world.json.gz")
