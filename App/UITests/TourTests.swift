@@ -36,7 +36,7 @@ final class TourTests: XCTestCase {
     /// Shows another map, from the settings.
     @MainActor private func look(at map: String) {
         tap("Settings")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps on this device'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", map)).firstMatch.tap()
         tap("Show on the map")
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
@@ -82,6 +82,8 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Directions"].exists)
         picture("09-town-without-map", after: 3)
+        tap("Look for a map")
+        picture("10-map-to-download", after: 4)
     }
 
     @MainActor func testDirections() {

@@ -12,7 +12,7 @@ struct PlaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 buttons.padding(.bottom, 14)
-                if !hasMap { Text("There’s no offline map here yet, so no directions. You can save this place for later.").font(.subheadline).foregroundStyle(Theme.muted).padding(.bottom, 14) }
+                if !hasMap { MapOffer(place: place).padding(.bottom, 14) }
                 facts
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
@@ -116,6 +116,35 @@ struct PlaceView: View {
         }
         .frame(minHeight: 44)
     }
+}
+
+/// Offers the map that a place without one needs. It only asks for the list of maps when the person wants it.
+private struct MapOffer: View {
+    @Environment(AppModel.self) private var model
+    let place: Place
+
+    var body: some View {
+        let downloads = model.downloads
+        VStack(alignment: .leading, spacing: 10) {
+            Text("You have no offline map of this place, so there are no directions. You can save it for later.").foregroundStyle(Theme.muted)
+            if let map = downloads.map(at: place.coordinate) {
+                Text(map.info.name).font(.headline)
+                DownloadRow(map: map, label: "Download map").buttonStyle(BoxButton())
+                note
+            } else if downloads.maps != nil {
+                Text("There’s no map to download for this place yet.").foregroundStyle(Theme.muted)
+            } else if downloads.isLoading {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 46)
+            } else {
+                if downloads.couldNotLoad { Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.red) }
+                Button(downloads.couldNotLoad ? "Try again" : "Look for a map") { Task { await downloads.load() } }.buttonStyle(BoxButton())
+                note
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private var note: some View { Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted) }
 }
 
 /// What leaves next from a stop.

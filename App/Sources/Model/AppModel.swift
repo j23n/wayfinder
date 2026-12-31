@@ -136,6 +136,8 @@ final class AppModel {
         let old = area
         area = old.flatMap { library.pack($0.id) } ?? library.packs.first
         if let area, area.id != old?.id { look(at: area) }
+        // The map of the place on screen has arrived
+        if case .place(let p) = screen, let pack = library.pack(at: p.coordinate), pack.id != area?.id { open(p) }
         if !query.isEmpty { search() }
     }
 
@@ -264,6 +266,7 @@ final class AppModel {
             size = .middle
             showTrip()
         case .place(let p):
+            if let pack = library.pack(at: p.coordinate) { change(to: pack) }
             size = .middle
             move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
