@@ -15,7 +15,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 
 | File | What it is | Made by |
 | --- | --- | --- |
-| `manifest.json` | The name, the box, the date of the data and the sizes. `format` is 3 | `build.py` |
+| `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 3 | `build.py` |
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
@@ -47,13 +47,30 @@ The app frames the area of each map and grays out the world around it. For that,
 
 ## Publishing
 
-`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.
+`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
 - Every file is packed with gzip and named by its SHA-256. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
 - A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB and suits a few areas. Whole countries need another host.
+
+## Checks before publishing
+
+`publish.py` first compares each map with the published one, and publishes nothing when `check.py` finds a problem. When a change is meant, such as smaller tiles, `--anyway` publishes it. `pipeline/check.py rome` only checks.
+
+| What | A problem is |
+| --- | --- |
+| Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
+| Places | A kind with 10% fewer, or half for a rare kind |
+| Drawn tiles | 2% fewer at a zoom |
+| Squares of roads | Any that is gone, or that lost half its size |
+| 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
+| The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
+| The day the timetable was built | Before that of the published one, which the weekly run may have built since |
+| Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
+
+The limits on size come from 19,558 updates of [CoMaps'](https://www.comaps.app) maps: 60 of them shrank by more than 5% or grew by more than 15%. A part that didn't change isn't checked again. The roads need `pip install pyvalhalla`, and `packcheck` needs Swift. `PACKCHECK` may name one that is built.
 
 ## Reviews
 
@@ -85,13 +102,21 @@ No public index finds these records by their place, so the script asks a relay w
 | Rome | Roma Mobilità: Atac and four smaller operators | February 3, 2027 |
 | | Trenitalia, all of Italy | June 12, 2027 |
 
-Their addresses are in `areas.json`. A build warns when a train, metro or tram line ends more than a week before the rest of its file. Rome's file of December 31, 2026, had no metro after that day.
+Their addresses are in `areas.json`. "Until" is from December 31, 2026. A build warns when a train, metro or tram line ends more than a week before the rest of its file. Rome's file of December 31, 2026, had no metro after that day.
 
 A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+
+`make timetables`, or `pipeline/weekly.py`, keeps the published maps current:
+
+1. It downloads each operator's file, and `feeds.py` compares it with the last good one. A file that can't be read, that ended or hasn't started, that lost a line on rails, or that has 30% fewer trips of a kind on the same days of the next four weeks is left out. The last good file stays.
+2. For an area with a new file it takes the published map and builds only the timetable again. That needs no OpenStreetMap file.
+3. The checks above run, and `publish.py` publishes the map.
+
+`pipeline/weekly.py --install` runs it each Monday at 6 on a Mac, and `--remove` ends that. It uses the clone that it was installed from, with the tools that are on the `PATH` then, so pull there after a change to `areas.json` or the pipeline. A notification comes only when something needs a look, and `.build/weekly/report.txt` says what. After a look, `--anyway "ZOU! buses"` takes that operator's new file, and `--anyway rome` publishes that map. `--dry-run` does everything but publish. It never touches `Maps` or `TestMaps`.
 
 What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome and the Metromare train to Ostia are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 
 - `gtfsclean`: `go install github.com/public-transport/gtfsclean@latest`. `GTFSCLEAN` may name another one.
-- `nigiri-import`, built from the commit in `Kit/Sources/CNigiri/VERSION`, because the app only opens what the same version wrote. Clang 18 can't compile three of its files, Clang 20 can: `cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release --compile-no-warning-as-error`, then `cmake --build build --target nigiri-import`. `NIGIRI_IMPORT` may name it.
+- `nigiri-import`, built from the commit in `Kit/Sources/CNigiri/VERSION`, because the app only opens what the same version wrote. Clang 18 can't compile three of its files, Clang 20 and Xcode's can: `cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DNO_BUILDCACHE=ON --compile-no-warning-as-error`, then `cmake --build build --target nigiri-import`. `NIGIRI_IMPORT` may name it.
