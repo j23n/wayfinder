@@ -62,6 +62,7 @@ struct ChooseView: View {
             }
         }
         .padding(.horizontal, 20)
+        .task(id: model.knownPlaces.map(\.id)) { model.findWalks(to: model.knownPlaces) }
     }
 
     @ViewBuilder private var results: some View {
