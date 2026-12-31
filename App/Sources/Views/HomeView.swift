@@ -68,6 +68,7 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if model.library.packs.isEmpty { FirstMap() } else { categories }
+                if !model.store.saved.all.isEmpty || model.store.saved.lists.count > 1 { SavedLists { isTyping = false } }
                 if !model.settings.recents.searches.isEmpty {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle("Recent")
@@ -77,15 +78,6 @@ struct HomeView: View {
                     ForEach(model.settings.recents.searches.prefix(5), id: \.self) { text in
                         Line()
                         Button { isTyping = false; model.search(for: text) } label: { FoundRow(symbol: "clock", title: text) }
-                    }
-                }
-                if !model.store.saved.all.isEmpty {
-                    SectionTitle("Saved")
-                    ForEach(model.store.saved.all.prefix(30)) { saved in
-                        Line()
-                        Button { isTyping = false; model.open(saved.place) } label: {
-                            FoundRow(symbol: "bookmark.fill", ink: Theme.accent, title: saved.place.title, detail: detail(saved))
-                        }
                     }
                 }
             }
@@ -110,11 +102,6 @@ struct HomeView: View {
             }
         }
         .padding(.top, 6)
-    }
-
-    private func detail(_ saved: SavedPlace) -> String {
-        let isNear = model.area?.info.box.contains(saved.place.coordinate) == true
-        return [model.store.saved.list(of: saved.id)?.name ?? "", (isNear ? model.away(saved.place) : nil) ?? saved.place.city].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     // MARK: Results
@@ -200,7 +187,7 @@ private struct ResultRow: View {
             } else { KindIcon(kind: hit.place.kind, size: 26) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(hit.place.title).font(.body.weight(.semibold)).lineLimit(2)
+                    Text(model.title(of: hit.place)).font(.body.weight(.semibold)).lineLimit(2)
                     Spacer(minLength: 8)
                     if let away = model.away(hit.place) { Text(away).font(.subheadline).foregroundStyle(Theme.ink) }
                 }

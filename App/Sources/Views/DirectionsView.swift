@@ -220,7 +220,7 @@ private struct EndsCard: View {
     }
 
     private func line(_ i: Int, of count: Int) -> some View {
-        let isLast = i == count - 1, end = model.ends[min(i, model.ends.count - 1)], name = model.place(of: end)?.title ?? "Your location"
+        let isLast = i == count - 1, end = model.ends[min(i, model.ends.count - 1)], name = model.place(of: end).map(model.title) ?? "Your location"
         let label = i == 0 ? "From" : isLast ? "To" : "Stop \(i)"
         return HStack(spacing: 0) {
             Button { model.choose(model.spot(at: i)) } label: {

@@ -14,9 +14,9 @@ enum MapImages {
             let kind = Kind.named(String(name.dropFirst(4)))
             return badge(kind.symbol, color(kind.group), size: kind.rank <= 3 ? 20 : 17)
         }
+        if name.hasPrefix("saved-") { return savedPin(PinColor(rawValue: String(name.dropFirst(6))) ?? .magenta) }
         if name.hasPrefix("pin-") { return numberedPin(String(name.dropFirst(4))) }
         switch name {
-        case "saved": return savedPin()
         case "target": return target()
         case "stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
         case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)
@@ -91,8 +91,8 @@ enum MapImages {
         }
     }
 
-    private static func savedPin() -> UIImage {
-        pin(24, UIColor(Theme.accent)) { circle in
+    static func savedPin(_ color: PinColor) -> UIImage {
+        pin(24, UIColor(Theme.pin(color))) { circle in
             guard let glyph = symbol("bookmark.fill", .white, points: 11) else { return }
             glyph.draw(at: CGPoint(x: circle.midX - glyph.size.width / 2, y: circle.midY - glyph.size.height / 2))
         }

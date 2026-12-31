@@ -27,8 +27,8 @@ struct PlaceView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(place.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text([place.name.isEmpty || place.kindID == "point" ? "" : place.kind.label, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
+                Text(model.title(of: place)).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text([model.store.saved.places[place.id]?.isRenamed == true ? place.title : "", place.name.isEmpty || place.kindID == "point" ? "" : place.kind.label, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
                 if let hours = place.openingHours {
                     Text(hours.summary(at: Date(), in: model.zone)).font(.subheadline.weight(.semibold)).foregroundStyle(hours.isOpen(at: Date(), in: model.zone) ? Theme.green : Theme.red)
                 }
@@ -49,11 +49,14 @@ struct PlaceView: View {
     }
 
     private var buttons: some View {
-        let isSaved = model.store.saved.list(of: place.id) != nil
+        let list = model.store.saved.list(of: place.id)
         return HStack(spacing: 8) {
             if hasMap { Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main).frame(minWidth: 132) }
-            Button { model.toggleSaved(place) } label: { Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark") }
-                .buttonStyle(BoxButton(ink: isSaved ? Theme.accent : Theme.ink))
+            Button { model.toggleSaved(place) } label: {
+                Label { Text(list == nil ? "Save" : "Saved") } icon: { Image(systemName: list == nil ? "bookmark" : "bookmark.fill").foregroundStyle(list.map { Theme.pin($0.pin) } ?? Theme.ink) }
+            }
+            .buttonStyle(BoxButton())
+            .accessibilityValue(list?.name ?? "")
             if place.isOnOpenStreetMap, place.kind.group != "place" { Button { model.review(place) } label: { Label("Review", systemImage: "square.and.pencil") }.buttonStyle(BoxButton()) }
         }
     }

@@ -17,6 +17,8 @@ enum Theme {
 
     static let accentHex = "B3126B"
 
+    static func pin(_ color: PinColor) -> Color { Color(hex: color.hex) }
+
     /// What a stretch of a bike route is like.
     static func wayHex(_ way: WayKind) -> String {
         switch way {
