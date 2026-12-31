@@ -6,10 +6,21 @@ import Testing
     private func names(_ tile: MapTile, _ layer: String) -> [String] {
         guard let l = tile.layers.first(where: { $0.name == Array(layer.utf8) }), let key = l.keys.indices.first(where: { l.keys[$0] == Array("name".utf8) }) else { return [] }
         // A text's value has two bytes in front: its kind and its length
-        let keys = l.keys.indices.filter { l.keys[$0] == l.keys[key] }
-        return l.features.compactMap { f in
-            stride(from: 0, to: f.tags.count - 1, by: 2).first { keys.contains(f.tags[$0]) }.map { String(decoding: l.values[f.tags[$0 + 1]].dropFirst(2), as: UTF8.self) }
+        let keys: [Int] = l.keys.indices.filter { l.keys[$0] == l.keys[key] }
+        var out: [String] = []
+        for f in l.features {
+            for i in stride(from: 0, to: f.tags.count - 1, by: 2) where keys.contains(f.tags[i]) {
+                out.append(String(decoding: l.values[f.tags[i + 1]].dropFirst(2), as: UTF8.self))
+                break
+            }
         }
+        return out
+    }
+
+    private func count(_ tile: MapTile) -> Int {
+        var all = 0
+        for layer in tile.layers { all += layer.features.count }
+        return all
     }
 
     @Test func putsTwoMapsIntoOneTile() throws {
@@ -20,9 +31,11 @@ import Testing
         var both = a
         both.add(b)
         let read = try #require(MapTile(both.data))
-        #expect(names(read, "place") == names(a, "place") + names(b, "place"))
-        #expect(Set(read.layers.map(\.name)).count == read.layers.count)
-        #expect(read.layers.map(\.features.count).reduce(0, +) == (a.layers + b.layers).map(\.features.count).reduce(0, +))
+        let places: [String] = names(a, "place") + names(b, "place")
+        #expect(names(read, "place") == places)
+        let layers = Set(read.layers.map(\.name))
+        #expect(layers.count == read.layers.count)
+        #expect(count(read) == count(a) + count(b))
     }
 
     @Test func tellsWhatIsNoTile() { #expect(MapTile(Data([0x1A, 0x7F, 1])) == nil) }
