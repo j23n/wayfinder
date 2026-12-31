@@ -167,7 +167,7 @@ struct HomeView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(shown.isEmpty && model.isSearching ? "Searching" : shown.count == 1 ? "1 place" : "\(shown.count) places").font(.subheadline.bold())
+                    Text(shown.isEmpty && model.isSearching ? "Searching" : Saved.count(places: shown.count, trails: model.trailHits.count)).font(.subheadline.bold())
                     Spacer()
                     if model.hits.contains(where: { !$0.place.hours.isEmpty }) { Chip(label: "Open now", isOn: model.openOnly) { model.openOnly.toggle() } }
                 }

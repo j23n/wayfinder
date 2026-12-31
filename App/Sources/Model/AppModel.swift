@@ -305,12 +305,12 @@ final class AppModel {
 
     /// The trails on the map besides the layers, each in the color of its list or of its kind.
     private var drawnTrails: [(trail: Trail, color: String)] {
-        func inList(_ list: SavedList) -> [(Trail, String)] { store.saved.trails(in: list).map { ($0.trail, list.pin.hex) } }
+        func inList(_ list: SavedList) -> [(trail: Trail, color: String)] { store.saved.trails(in: list).map { (trail: $0.trail, color: list.pin.hex) } }
         switch screen {
-        case .home where !query.isEmpty: return asksForTrails ? trailHits.prefix(10).map { ($0.trail, Theme.trailHex($0.trail.kind)) } : []
+        case .home where !query.isEmpty: return asksForTrails ? trailHits.prefix(10).map { (trail: $0.trail, color: Theme.trailHex($0.trail.kind)) } : []
         case .home, .layers: return store.saved.lists.filter(settings.shownLists.shows).flatMap(inList)
         case .list(let id), .editList(let id?): return store.saved.lists.first { $0.id == id }.map(inList) ?? []
-        default: return screen.trails.map { ($0, store.saved.list(of: $0.id)?.pin.hex ?? Theme.trailHex($0.kind)) }
+        default: return screen.trails.map { (trail: $0, color: store.saved.list(of: $0.id)?.pin.hex ?? Theme.trailHex($0.kind)) }
         }
     }
 
@@ -417,7 +417,7 @@ final class AppModel {
 
     /// A trail's page. A stage's comes on top of the long trail's.
     func open(_ trail: Trail, onTop: Bool = false) {
-        if let pack = trail.line.start.flatMap(library.pack(at:)) { change(to: pack) }
+        if let pack = trail.line.start.flatMap({ library.pack(at: $0) }) { change(to: pack) }
         if case .trail = screen, !onTop { stack[stack.count - 1] = .trail(trail) } else { stack.append(.trail(trail)) }
         if size != .middle { size = .middle }
         show([trail])
@@ -681,7 +681,8 @@ final class AppModel {
         var saved = store.saved
         for id in ids { saved.move(id, to: list) }
         store.saved = saved
-        say("Moved \(Saved.count(places: ids.count { saved.places[$0] != nil }, trails: ids.count { saved.trails[$0] != nil })) to \(list.name)")
+        let trails = ids.count(where: { saved.trails[$0] != nil })
+        say("Moved " + Saved.count(places: ids.count - trails, trails: trails) + " to " + list.name)
     }
 
     // MARK: Files with trails
@@ -700,7 +701,7 @@ final class AppModel {
         editsSaved = nil
         guard let read else { say("There’s no trail in this file"); return }
         goHome()
-        if read.trails.isEmpty { save(read.places, from: name); return }
+        if read.trails.isEmpty { save(read.places); return }
         if read.trails.count == 1, let known = store.saved.trails[read.trails[0].id] {
             open(known.trail)
             say("You already have this trail, in " + (store.saved.list(of: known.id)?.name ?? ""))
@@ -712,9 +713,9 @@ final class AppModel {
     }
 
     /// A file can also have only points, such as huts.
-    private func save(_ points: [Trail.Point], from name: String) {
+    private func save(_ places: [Place]) {
         var saved = store.saved
-        let new = points.map { Place.point($0.coordinate, name: $0.name) }.filter { saved.places[$0.id] == nil }
+        let new = places.filter { saved.places[$0.id] == nil }
         for place in new { saved.save(place) }
         store.saved = saved
         guard let first = new.first else { say("You already have the places in this file"); return }
@@ -1054,7 +1055,7 @@ final class AppModel {
     func startGuiding() {
         guard let trip, screen == .directions else { return }
         passedBefore = 0
-        guide(along: trip, isPreview: !startsHere)
+        lead(along: trip, isPreview: !startsHere)
     }
 
     /// What is along the trail that the person follows, with how many meters it is from the start.
@@ -1068,8 +1069,9 @@ final class AppModel {
         let isNear = isNear(trail)
         guard guide == nil, let trip = trail.trip(from: isNear ? location.coordinate : nil) else { return }
         let line = TrailLine([trip.path.points])
-        alongTrail = trail.line.start.flatMap(library.pack(at:)).map { pack in pack.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).map { ($0.place, $0.at) } } ?? []
-        guide(along: trip, isPreview: !isNear)
+        let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60) ?? []
+        alongTrail = places.map { (place: $0.place, at: $0.at) }
+        lead(along: trip, isPreview: !isNear)
     }
 
     /// The next thing to see or use along the trail.
@@ -1078,7 +1080,7 @@ final class AppModel {
         return (next.place, next.at - at)
     }
 
-    private func guide(along trip: Trip, isPreview: Bool) {
+    private func lead(along trip: Trip, isPreview: Bool) {
         self.isPreview = isPreview
         guide = Guide(trip, units: settings.units)
         stack.append(.navigation)

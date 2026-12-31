@@ -146,7 +146,7 @@ struct TrailView: View {
         let known = order.compactMap { id, label in meters?[id].map { (id: id, label: label, meters: Double($0)) } }.filter { $0.meters >= max(50, trail.length / 100) }
         if !known.isEmpty {
             let rest = trail.length - known.reduce(0) { $0 + $1.meters }
-            let all = known + (hasRest && rest > trail.length / 50 ? [(id: "", label: "Not known", meters: rest)] : [])
+            let unknown = [(id: "", label: "Not known", meters: rest)], all = hasRest && rest > trail.length / 50 ? known + unknown : known
             let sum = all.reduce(0) { $0 + $1.meters }
             SectionTitle(title)
             GeometryReader { g in
@@ -239,12 +239,12 @@ struct TrailView: View {
     }
 
     private func lookAround() async {
-        guard let start = trail.line.start, let pack = model.library.pack(at: start) else { return }
+        guard let start = trail.line.start, let index = model.library.pack(at: start)?.places else { return }
         let line = trail.line
         let found = await Task.detached(priority: .userInitiated) { () -> ([Passed], [Passed]) in
-            let way = pack.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).map { Passed(place: $0.place, at: $0.at, off: $0.off) }
+            let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).map { Passed(place: $0.place, at: $0.at, off: $0.off) }
             let door = TrailLine([[start, start.moved(1, bearing: 0)]])
-            let stops = pack.places.places(ofKinds: ["station", "bus_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
+            let stops = index.places(ofKinds: ["station", "bus_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
             // The closest of each kind
             var kinds: Set<String> = []
             return (way, stops.filter { kinds.insert($0.place.kindID).inserted })
@@ -375,7 +375,8 @@ struct HeightShape: Shape {
         guard heights.count > 1, let low = heights.min(), let high = heights.max() else { return .zero }
         let x = max(0, min(1, part)) * Double(heights.count - 1), i = min(heights.count - 2, Int(x))
         let h = Double(heights[i]) + Double(heights[i + 1] - heights[i]) * (x - Double(i))
-        return CGPoint(x: size.width * max(0, min(1, part)), y: size.height - 4 - (h - Double(low)) / max(least, Double(high - low)) * (size.height - 10))
+        let up = (h - Double(low)) / max(least, Double(high - low))
+        return CGPoint(x: size.width * max(0, min(1, part)), y: size.height - 4 - up * (size.height - 10))
     }
 
     func path(in rect: CGRect) -> SwiftUI.Path {
