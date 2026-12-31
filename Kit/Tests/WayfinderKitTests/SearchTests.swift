@@ -70,10 +70,4 @@ import Testing
         #expect(bologna.covers(z: 14, x: 8708, y: 5925) && !gordes.covers(z: 14, x: 8708, y: 5925))
         #expect(bologna.tile(z: 14, x: 0, y: 0) == nil)
     }
-
-    @Test func printsSomeAnswers() {
-        for (q, p) in [("quiet place to read by the water", bologna), ("romantic dinner", bologna), ("ice cream", bologna), ("swimming", gordes), ("market", gordes), ("cafe terrasse", gordes), ("viewpoint", gordes), ("lavender", gordes), ("via zam", bologna), ("bories", gordes), ("bike repair", gordes)] {
-            print("PRINT", q, "|", ask(q, p).prefix(5).map { "\($0.place.title) [\($0.place.kindID)] \(Int($0.distance))m \($0.why)" }.joined(separator: " ; "))
-        }
-    }
 }

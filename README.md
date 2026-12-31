@@ -1,123 +1,46 @@
-# Wayfinder — Offline-First OSM Maps App for iOS (Starter Bundle)
+# Wayfinder
 
-A starter kit for building the app described in [`docs/TECHNICAL_PLAN.md`](docs/TECHNICAL_PLAN.md):
-OSM maps, offline walk / bike / car / public-transit navigation, bookmarks, semantic search,
-and place reviews (ATProto / Bluesky pattern).
+Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https://www.openstreetmap.org).
 
-## What's in here
+- **Directions on foot, by bike, by car and by public transport,** worked out on the device, with spoken guidance.
+- **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
+- **Saved places** in lists, which stay the same on all your devices once you turn on sync.
+- **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
+- **Fixes for OpenStreetMap,** from a place's page.
 
-```
-wayfinder-starter/
-├── project.yml              XcodeGen spec → generates Wayfinder.xcodeproj
-├── Makefile                 one-command region bundle build
-├── App/Sources/             SwiftUI app source (compiles with stubs marked TODO(integration))
-│   ├── Models/              Place, Bookmark, Review, RegionManifest
-│   ├── Regions/            region store + resumable downloader
-│   ├── Map/                 MapLibre wrapper + local tile server (MBTiles/PMTiles → loopback HTTP)
-│   ├── Search/              hybrid search: FTS5 keyword + embedding vectors + RRF fusion
-│   ├── Routing/             Router protocol + Valhalla on-device integration point
-│   ├── Transit/             offline GTFS routing stub (Mobroute plan documented)
-│   ├── Bookmarks/           GRDB store + KML/GeoJSON export + CloudKit sync stub
-│   └── Reviews/             local cache + offline outbox + ATProto client + lexicon
-├── scripts/
-│   ├── build_region.sh      orchestrates the full region pipeline (run on your Mac/server)
-│   ├── valhalla/            valhalla config + graph tile build
-│   └── search/              build_search_index.py (FTS5 + optional embeddings)
-├── style/wayfinder-light.json   MapLibre style for OpenMapTiles-schema tiles
-├── schemas/                 region manifest JSON schema + draft ATProto review lexicon
-└── docs/                    TECHNICAL_PLAN.md + DATA_PIPELINE.md
+Two maps come with the app: Gordes and the Luberon in France, and Bologna in Italy. Everything but reviews, fixes and sync works without a connection.
+
+## Getting the app
+
+On a Mac with Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+git pull
+xcodegen
+open Wayfinder.xcodeproj
 ```
 
-## Quickstart (app)
+Choose your iPhone and press Run. The first time on a Mac, set your team once with `export J23N_TEAM=<team id>` in `~/.zshenv` ([apple-ci](https://github.com/j23n/apple-ci), "Signing"). On a Mac with Apple silicon, the iPad app runs as it is: choose *My Mac (Designed for iPad)*.
 
-1. Install [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`
-2. Generate the project: `xcodegen generate`
-3. Open `Wayfinder.xcodeproj`, resolve packages (MapLibre, GRDB, valhalla-mobile), run on a device.
+## What it doesn't do yet
 
-The app compiles and runs with stubbed routing/search data. Integration points are marked
-`// TODO(integration)` with pointers to the exact upstream docs. Implemented integrations:
+- Download other maps. Settings, *Maps on this device* takes one from a folder that [`pipeline/build.py`](pipeline/README.md) made.
+- Dark mode.
+- Fix OpenStreetMap, until the app is registered there: put the ID of an [OAuth 2 application](https://www.openstreetmap.org/oauth2/applications) with the redirect `com.j23n.wayfinder:/openstreetmap` and without *Confidential application* into `OSM_CLIENT_ID` in [`App/Config/Project.xcconfig`](App/Config/Project.xcconfig). It isn't a secret.
 
-- **Routing**: `ValhallaRouter` calls the `valhalla-mobile` engine (`route` and `height`
-  actions) against the region's `routing.tar` via `ValhallaConfig(tileExtractTar:)` —
-  the tar is memory-mapped in place, no extraction step.
-- **Tiles**: the local tile server serves both `map.mbtiles` (GRDB) and `map.pmtiles`
-  (via [pmtiles-swift](https://github.com/Xenoglyphiq/pmtiles-swift), single-file regions).
-- **Region install**: packs are unzipped with ZIPFoundation and every layer is
-  SHA-256-verified against the manifest before the region activates.
-- **Semantic search**: queries are embedded on-device with NaturalLanguage
-  (`NLContextualEmbedding`), with a deterministic hash fallback when the model
-  is unavailable. The index builder must use the same embedding space.
+The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of a normal week and says so.
 
-Remaining marked TODOs: ATProto OAuth for reviews (`ATProtoReviewClient`) and the
-NSID coordination with cartes.app (`schemas/review.lexicon.json`).
+## How it is built
 
-## Quickstart (region data)
+| Folder | What is in it |
+| --- | --- |
+| `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
+| `App/Maps` | The maps that come with the app |
+| `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
+| `pipeline` | Makes a map from OpenStreetMap and timetables ([pipeline/README.md](pipeline/README.md)) |
+| `lexicons` | What a review looks like in the AT Protocol |
+| `docs` | The app's website, which signing in for reviews needs, and [how sync works](docs/sync.md) |
 
-Run on your Mac or a build server (needs internet):
+`make test` tests the Kit on a Mac or on Linux. `make test-app` tests the app in the iOS Simulator and takes pictures of it.
 
-```bash
-brew install tilemaker
-# valhalla: build from source or use the valhalla-mobile docker image
-pip install osmium sentence-transformers   # for the search index
-
-make region REGION=berlin        # produces dist/berlin.wayfinderpack
-```
-
-Then drop the `.wayfinderpack` onto the simulator / Files app, or serve it over the network
-for the in-app downloader. Full details: [`docs/DATA_PIPELINE.md`](docs/DATA_PIPELINE.md).
-
-## Publishing regions for in-app download
-
-The Regions tab fetches a `regions.json` catalog (see
-[`docs/regions.example.json`](docs/regions.example.json)) from this repository's
-`main` branch and streams each pack with resume + SHA-256 + size verification:
-
-```bash
-gh release create regions dist/berlin.wayfinderpack
-# then add the release asset URL + sha256 + size to regions.json and commit
-sha256sum dist/berlin.wayfinderpack
-```
-
-To host elsewhere, change `RegionCatalog.defaultIndexURL` in
-`App/Sources/Regions/RegionCatalog.swift`. Any static file host or CDN works.
-
-## Tests
-
-```bash
-xcodebuild -project Wayfinder.xcodeproj -scheme Wayfinder \
-  -destination 'platform=iOS Simulator,name=iPhone 17' test
-```
-
-Covers polyline6 decoding (Google's documented example plus generated vectors),
-pack install end-to-end (zip layouts, checksum verification, manifest persistence,
-cleanup on failure), and search ranking (cosine, reciprocal-rank fusion, embedding
-normalization).
-
-## Feature status in this starter
-
-| Feature | State |
-|---|---|
-| OSM map rendering, offline | Working path: MapLibre + loopback tile server + bundled style (MBTiles and PMTiles) |
-| Region downloads | Catalog (`regions.json`) with streaming download, resume, SHA-256 + size verification, progress UI; manual import from Files/AirDrop |
-| Keyword search | Working against `search.sqlite` (FTS5, trigram, typo-tolerant) |
-| Semantic search | On-device query embeddings (NaturalLanguage) + RRF fusion; index builder needs the same model |
-| Walk/bike/car routing | Wired to valhalla-mobile (`route`, `height`); route preview UI with profile picker, step list, voice cues |
-| Transit routing | Stub; Mobroute-via-gomobile plan documented in-file |
-| Bookmarks | Working store + KML/GeoJSON export; CloudKit sync stubbed |
-| Reviews | Local cache + outbox working (syncs on app activation); ATProto client skeleton + draft lexicon included |
-
-## Reviews: ATProto note
-
-The draft lexicon in `schemas/review.lexicon.json` uses a placeholder NSID (`app.wayfinder.*`).
-Before shipping, **coordinate with cartes.app** (the French open-source OSM map that has run
-ATProto place reviews since October 2025): aligning with their review record type means your
-iOS app displays their existing review corpus on day one, and your users' reviews are readable
-by every other app in the ATmosphere. Their code lives on Codeberg (`cartes/web`).
-
-## Licensing
-
-- Your app code: choose your own (Apache-2.0 suggested).
-- Map data: OpenStreetMap, ODbL 1.0 — attribution "© OpenStreetMap contributors" required.
-- tilemaker is AGPL-3.0 — it only runs in your **build pipeline**, which is fine for a
-  distributed app, but do not vendor its code into the app.
-- Valhalla: LGPL-2.1. MapLibre: BSD-2. GRDB: MIT. Check each dependency's terms before release.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL.

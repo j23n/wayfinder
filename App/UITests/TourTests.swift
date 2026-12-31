@@ -78,5 +78,8 @@ final class TourTests: XCTestCase {
         picture("22-settings")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps on this device'")).firstMatch.tap()
         picture("23-maps", after: 1)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap()
+        picture("24-sync", after: 1)
     }
 }

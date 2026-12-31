@@ -75,7 +75,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         // At most one warning and one instruction for each turn, and never the same twice in a row
         #expect(said.count <= t.steps.count * 2 && said.count >= t.steps.count - 2)
         for (a, b) in zip(said, said.dropFirst()) { #expect(a != b) }
-        for s in said { print("PRINT", name, s) }
     }
 
     @Test func noticesALeftRoute() throws {
@@ -127,7 +126,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
             #expect(!all.isEmpty, "\(name)")
             check(all, after: "2027-01-13 09:00")
             #expect((all.first?.duration ?? 9999) < 3600)
-            for j in all { print("PRINT", name, describe(j)) }
         }
     }
 
@@ -147,9 +145,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let all = try ask(try Packs.gordes.get(), (43.9416, 4.8053), (43.8340, 5.0410), "2027-01-04 08:00")
         #expect(!all.isEmpty)
         check(all, after: "2027-01-04 08:00")
-        for j in all { print("PRINT", "cavaillon", describe(j)) }
-        let gordes = try ask(try Packs.gordes.get(), (43.91133, 5.20031), (43.8340, 5.0410), "2027-01-04 08:00")
-        print("PRINT gordes", gordes.map(describe))
     }
 
     @Test func listsDepartures() throws {
@@ -157,7 +152,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let d = t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2027-01-13 09:00"))
         #expect(d.count == 12)
         #expect(zip(d, d.dropFirst()).allSatisfy { $0.time <= $1.time })
-        print("PRINT departures", d.map { "\($0.line.ref) \($0.headsign) \(Units.clock($0.time, in: rome))" })
     }
 
     @Test func aJourneyIsATrip() throws {
@@ -168,16 +162,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         while at < t.meters + 5, !g.progress.hasArrived { if let s = g.update(t.path.point(at: at), speed: 8) { said.append(s) }; at += 8 }
         #expect(g.progress.hasArrived)
         #expect(said.filter { $0.hasPrefix("Get off at the next stop") }.count == j.rides)
-        print("PRINT trip", t.steps.map { $0.text + " | " + $0.detail }, said)
-    }
-
-    private func describe(_ j: Journey) -> String {
-        "\(Units.clock(j.leave, in: rome))-\(Units.clock(j.arrive, in: rome)) " + j.legs.map { leg in
-            switch leg {
-            case .walk(_, _, let n, let m, _): "walk \(Int(m))m \(n)"
-            case .ride(let l, let h, let s, _): "\(l.mode) \(l.ref)>\(h) \(s.first!.name) \(Units.clock(s.first!.time, in: rome))-\(s.last!.name) \(Units.clock(s.last!.time, in: rome))"
-            }
-        }.joined(separator: " / ")
     }
 }
 
