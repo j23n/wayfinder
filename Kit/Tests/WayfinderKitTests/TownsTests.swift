@@ -19,10 +19,17 @@ import Testing
     }
 
     @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Munich", "München", "Bavaria, Germany"),
-                      ("new york", "New York", "United States"), ("東京", "Tokyo", "Japan"), ("Tokio", "Tokyo", "Japan"), ("San Franc", "San Francisco", "California, United States")])
+                      ("new york", "New York", "United States"), ("東京", "Tokyo", "Japan"), ("Tokio", "Tokyo", "Japan")])
     func findsTownsFarAway(_ text: String, _ name: String, _ area: String) throws {
         let first = try #require(ask(text).first).place
         #expect(first.name == name && first.kind.group == "place" && first.city.hasSuffix(area))
+    }
+
+    @Test func showsALargeTownWhileItsNameIsTyped() {
+        let hits = ask("San Franc")
+        #expect((hits.first?.distance ?? .infinity) < 50_000 && hits.prefix(4).contains { $0.place.name == "San Francisco" && $0.place.city == "California, United States" })
+        // It is also the start of an Italian name for Saint Petersburg
+        #expect(ask("San Pietro").first?.place.name == "San Pietro")
     }
 
     @Test func saysWhichNameItFound() {

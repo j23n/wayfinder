@@ -39,12 +39,13 @@ public final class Towns: Sendable {
 
         let isKnown = found.contains { Words.split($0.place.name).joined(separator: " ") == asked }
         let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.split($0.place.name).joined(separator: " ") == asked } ?? false
-        var first: [Hit] = []
-        if reading.kinds.isEmpty, !isSettlement, let best = towns.first, best.isExact, best.population >= 100_000 || !isKnown {
-            first = [best.hit]
+        var hits = found
+        if reading.kinds.isEmpty, !isSettlement, let best = towns.first, best.population >= 100_000 || best.isExact && !isKnown {
+            // While a name is still being typed, the places nearby come first: "San Pietro" is a church here, and the start of Saint Petersburg's Italian name
+            hits.insert(best.hit, at: best.isExact ? 0 : min(3, hits.count))
             towns.removeFirst()
         }
-        return first + found + towns.prefix(found.count < 10 ? 5 : 2).map(\.hit)
+        return hits + towns.prefix(found.count < 10 ? 5 : 2).map(\.hit)
     }
 
     /// The towns with a name that has all the words, best first. The last word may not be finished.
