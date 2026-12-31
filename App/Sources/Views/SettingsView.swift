@@ -15,7 +15,7 @@ struct SettingsView: View {
         NavigationStack(path: $path) {
             List {
                 Section("Accounts") {
-                    NavigationLink { ReviewerView() } label: { account("Mangrove", "To post reviews with stars and pictures", model.community.reviewer.map { $0.isEmpty ? "No name" : $0 }) }
+                    NavigationLink { ReviewerView() } label: { account("Mangrove", "To post reviews with stars", model.community.reviewer.map { $0.isEmpty ? "No name" : $0 }) }
                     NavigationLink { AccountView() } label: { account("AT Protocol", "To post reviews on cartes.app", model.community.handle.map { "@" + $0 }) }
                     if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix place information", model.community.mapper) } }
                 }

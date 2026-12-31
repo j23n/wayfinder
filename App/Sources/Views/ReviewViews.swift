@@ -575,7 +575,7 @@ struct MapAccountView: View {
                 Section { Button("Sign out") { isAsking = true }.foregroundStyle(Theme.red) }
             } else {
                 Section {
-                    Button("Continue in browser") { Task { problem = await model.community.signInToMap() ?? "" } }
+                    Button("Continue in browser") { Task { problem = await model.community.signInToMap() ?? "" } }.foregroundStyle(Theme.transit)
                     if let url = URL(string: "https://www.openstreetmap.org/user/new") { Link("Create an account", destination: url).foregroundStyle(Theme.transit) }
                 } header: {
                     Text("Sign in to fix opening hours, names and other place information.").font(.subheadline).textCase(nil).foregroundStyle(Theme.muted).padding(.bottom, 8)
