@@ -72,9 +72,10 @@ do {
                 var seen: Set<String> = []
                 for d in timetable.departures(near: Coordinate(lat: s[0], lon: s[1]), within: 40, after: time, limit: 200) {
                     answers.departed += 1
-                    if !seen.insert("\(plain(d.line.name)) \(d.headsign) \(Int(d.time.timeIntervalSince1970) / 60)").inserted {
+                    let line = d.line.ref.isEmpty ? d.line.name : d.line.ref
+                    if !seen.insert("\(plain(line)) \(d.headsign) \(Int(d.time.timeIntervalSince1970) / 60)").inserted {
                         answers.twice += 1
-                        if answers.again.count < 50 { answers.again.append("\(d.line.name) to \(d.headsign) at \(s[0]), \(s[1])") }
+                        if answers.again.count < 50 { answers.again.append("\(line) to \(d.headsign) at \(s[0]), \(s[1])") }
                     }
                 }
             }
