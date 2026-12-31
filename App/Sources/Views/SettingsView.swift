@@ -105,7 +105,7 @@ private struct MapDetail: View {
             if let feeds = pack.timetable?.feeds, !feeds.isEmpty {
                 Section {
                     ForEach(feeds, id: \.name) { LabeledContent($0.name, value: "until " + day($0.last)) }
-                } header: { Text("Timetables") } footer: { Text("After its last day, a timetable shows the times of a normal week.") }
+                } header: { Text("Timetables") } footer: { Text("After a timetable's last day, the app shows the times of its last week.") }
             }
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
@@ -206,9 +206,16 @@ private struct AboutView: View {
                 if let url = URL(string: "https://www.openstreetmap.org/copyright") { Link("© OpenStreetMap contributors", destination: url) }
                 LabeledContent("License", value: "ODbL 1.0")
             }
+            Section("Timetables") {
+                Text("ZOU! and Orizo, Licence Ouverte 2.0")
+                Text("TPER and Marconi Express, CC BY 3.0 IT")
+                Text("Trenitalia, from Italy's National Access Point")
+            }
             Section("Made with") {
                 Text("MapLibre Native, BSD 2-Clause")
                 Text("Valhalla, MIT")
+                Text("nigiri with cista, ctx, date, fmt, geo, unordered_dense and utl, MIT")
+                Text("OpenTelemetry C++, Apache 2.0")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
                 Text("SQLCipher, BSD 3-Clause")
