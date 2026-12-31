@@ -168,8 +168,8 @@ final class AppModel {
     // MARK: The map
 
     private(set) var camera = CameraMove(id: 0, kind: .none, animated: false)
-    /// How much of the map the panel covers at the bottom.
-    var covered: CGFloat = 0
+    /// Where the panel at the bottom starts on the screen.
+    var panelTop: CGFloat = .infinity
 
     func move(_ kind: CameraMove.Kind) { camera = CameraMove(id: camera.id + 1, kind: kind, animated: true) }
 
@@ -183,7 +183,8 @@ final class AppModel {
         case .place(let p), .review(let p), .edit(let p): out = [MapMark(p, icon: "target")]
         case .directions, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
-                out.append(MapMark(place(of: end), icon: i == ends.count - 1 ? "target" : "pin-\(i)", order: i == ends.count - 1 ? 1 : 100 - i))
+                guard let p = place(of: end) else { continue }
+                out.append(MapMark(p, icon: i == ends.count - 1 ? "target" : "pin-\(i)", order: i == ends.count - 1 ? 1 : 100 - i))
             }
             if let trip {
                 if guide == nil, let first = trip.path.points.first { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
@@ -384,6 +385,8 @@ final class AppModel {
         case looking
         case found([Trip])
         case failed(DirectionsProblem)
+        /// It leads from or to where the person is, and that isn't known.
+        case noLocation
     }
 
     private(set) var ways: [TravelMode: Way] = [:]
@@ -394,14 +397,16 @@ final class AppModel {
     private var finding: [TravelMode: Task<Void, Never>] = [:]
     static let mostStops = 8
 
-    var destination: Place { place(of: ends.last ?? .here) }
+    var destination: Place? { ends.last.flatMap(place) }
 
-    /// The person's location, or the middle of the area when they aren't there.
-    func place(of end: End) -> Place {
+    /// Nothing for the person's location while it isn't known, or when it's outside the area.
+    func place(of end: End) -> Place? {
         if case .place(let p) = end { return p }
-        if let here { return .point(here, name: "Your location") }
-        return .point(center, name: area?.info.start.name ?? "")
+        return here.map { .point($0, name: "Your location") }
     }
+
+    /// What the person would change with the end at an index.
+    func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
 
     /// The way on screen.
     var trip: Trip? {
@@ -481,12 +486,13 @@ final class AppModel {
     var pickedPlace: Place? { picked.flatMap { c in library.pack(at: c).map { point(at: c, in: $0, isNamed: true) } } }
 
     func pickOnMap(_ spot: Spot) {
-        let c = switch spot {
-        case .from: place(of: ends[0]).coordinate
-        case .to: destination.coordinate
-        case .stop(let i): place(of: ends[min(i, ends.count - 1)]).coordinate
-        case .newStop: trip.map { $0.path.point(at: $0.path.length / 2) } ?? center
+        let old: Coordinate? = switch spot {
+        case .from: ends.first.flatMap(place)?.coordinate
+        case .to: destination?.coordinate
+        case .stop(let i): place(of: ends[min(i, ends.count - 1)])?.coordinate
+        case .newStop: trip.map { $0.path.point(at: $0.path.length / 2) }
         }
+        let c = old ?? center
         picked = c
         stack.append(.pickOnMap(spot))
         size = .button
@@ -519,7 +525,7 @@ final class AppModel {
 
     /// The last places and the saved ones that this map has and the way doesn't.
     var knownPlaces: [Place] {
-        var seen = Set(ends.map { place(of: $0).id })
+        var seen = Set(ends.compactMap { place(of: $0)?.id })
         return (settings.recents.places + store.saved.all.map(\.place)).filter { area?.info.box.contains($0.coordinate) == true && seen.insert($0.id).inserted }.prefix(20).map { $0 }
     }
 
@@ -547,8 +553,12 @@ final class AppModel {
         departure = 0
         for mode in only.map({ [$0] }) ?? TravelMode.allCases {
             finding[mode]?.cancel()
+            guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
+                ways[mode] = .noLocation
+                location.start()
+                continue
+            }
             ways[mode] = .looking
-            let question = question(from: place(of: ends[0]).coordinate, after: 0, mode: mode)
             finding[mode] = Task {
                 let way = await answer(question, in: area)
                 guard !Task.isCancelled else { return }
@@ -559,10 +569,10 @@ final class AppModel {
     }
 
     /// - Parameter passed: how many stops the person has behind them.
-    private func question(from c: Coordinate, after passed: Int, mode: TravelMode, heading: Double? = nil) -> DirectionsEngine.Question {
-        func name(_ end: End) -> String { if case .here = end, here != nil { "your location" } else { place(of: end).title } }
-        let stops = ends.dropFirst().dropLast().dropFirst(passed).map { DirectionsEngine.Stop(coordinate: place(of: $0).coordinate, name: name($0)) }
-        return DirectionsEngine.Question(from: c, to: destination.coordinate, name: name(ends.last ?? .here), stops: stops, firstStop: passed + 1, mode: mode,
+    private func question(from c: Coordinate, after passed: Int, mode: TravelMode, heading: Double? = nil) -> DirectionsEngine.Question? {
+        let to = ends.dropFirst().dropFirst(passed).compactMap { end in place(of: end).map { DirectionsEngine.Stop(coordinate: $0.coordinate, name: end == .here ? "your location" : $0.title) } }
+        guard to.count == ends.count - 1 - passed, let last = to.last else { return nil }
+        return DirectionsEngine.Question(from: c, to: last.coordinate, name: last.name, stops: to.dropLast(), firstStop: passed + 1, mode: mode,
                                          options: settings.options, miles: settings.miles, heading: heading)
     }
 
@@ -678,6 +688,7 @@ final class AppModel {
                 knowsWhereToLook = true
                 if stack == [.home], query.isEmpty, let pack = library.pack(at: c) { change(to: pack); move(.go(c, zoom: 15)) }
             }
+            if ways.values.contains(.noLocation), here != nil { findWays() }
             return
         }
         speed = max(0, fix.speed)
@@ -692,9 +703,10 @@ final class AppModel {
 
     private func newRoute(from c: Coordinate? = nil, heading: Double? = nil) {
         guard let g = guide, let area, g.trip.mode != .transit || g.progress.stop != nil else { return }
+        let passed = passedBefore + (g.trip.mode == .transit ? 0 : g.passed)
+        guard let question = question(from: c ?? g.progress.place, after: passed, mode: g.trip.mode, heading: heading ?? g.progress.heading) else { return }
         isAskingAgain = true
-        if g.trip.mode != .transit { passedBefore += g.passed }
-        let question = question(from: c ?? g.progress.place, after: passedBefore, mode: g.trip.mode, heading: heading ?? g.progress.heading)
+        passedBefore = passed
         Task {
             let way = await answer(question, in: area)
             isAskingAgain = false
