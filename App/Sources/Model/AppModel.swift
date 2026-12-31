@@ -71,6 +71,8 @@ final class AppModel {
     /// How high the directions are above the fold: everything up to the button that starts them.
     var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
     var showsSettings = false
+    /// Settings opens at the page with the maps.
+    var opensMaps = false
     /// The list menu for the place on screen.
     var choosesList = false
     private(set) var notice: Notice?
@@ -90,7 +92,8 @@ final class AppModel {
         area = library.pack(settings.area) ?? library.packs.first
         library.changed = { [weak self] in self?.mapsChanged() }
         location.onFix = { [weak self] in self?.moved($0) }
-        if let area { camera = CameraMove(id: 0, kind: .go(area.info.start.coordinate, zoom: 14.5), animated: false) }
+        // Without any map, the world
+        camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? .go(Coordinate(lat: 30, lon: 10), zoom: 3), animated: false)
     }
 
     // MARK: Where the person is and looks
@@ -159,12 +162,27 @@ final class AppModel {
         if location.isDenied {
             say("Location is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         } else if let c = location.coordinate {
-            if let pack = library.pack(at: c) { change(to: pack) } else { say("You’re outside the offline maps") }
-            move(.go(c, zoom: 15.5))
+            let pack = library.pack(at: c)
+            if let pack { change(to: pack) } else { say("You’re outside the offline maps") }
+            // Closer, there's nothing to see without a map
+            move(.go(c, zoom: pack == nil ? 8 : 15.5))
         } else { knowsWhereToLook = false }
     }
 
     // MARK: The map
+
+    private var looksAt: (center: Coordinate, zoom: Double)?
+
+    /// Whether the map is so close, at a place without a detailed map, that there's nothing left to see.
+    var isOffMaps: Bool { guide == nil && looksAt.map { $0.zoom >= 8 && library.pack(at: $0.center) == nil } ?? false }
+
+    /// The map came to rest.
+    func mapStopped(at c: Coordinate, zoom: Double) { if guide == nil { looksAt = (c, zoom) } }
+
+    func openMaps() {
+        opensMaps = true
+        showsSettings = true
+    }
 
     private(set) var camera = CameraMove(id: 0, kind: .none, animated: false)
     /// How much of the map the panel covers at the bottom.
