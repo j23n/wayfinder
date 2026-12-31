@@ -100,7 +100,8 @@ def shapes():
     solid = unary_union(land()).simplify(0.015)
     for x in range(-180, 180, 20):
         for y in range(-90, 90, 15):
-            sea = box(x, y, x + 20, y + 15).difference(solid)
+            # Rounded here, because rounding single numbers leaves spikes without a width, which the map draws as thin lines.
+            sea = shapely.set_precision(box(x, y, x + 20, y + 15).difference(solid), 0.01)
             out += [feature(g, t="sea") for g in getattr(sea, "geoms", [sea]) if g.geom_type == "Polygon" and not g.is_empty]
     out += [feature(g.simplify(0.03), t="border") for g, _ in read("50m_cultural/ne_50m_admin_0_boundary_lines_land")]
     out += [feature(g.simplify(0.02), t="lake") for g, _ in read("10m_physical/ne_10m_lakes") if g.area > 0.004]
