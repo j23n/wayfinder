@@ -80,7 +80,7 @@ actor ATProto {
         c?.path = path
         if !items.isEmpty { c?.queryItems = items.map { URLQueryItem(name: $0.0, value: $0.1) } }
         // A "+" in a value would be read as a space
-        c?.percentEncodedQuery = c?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        if let query = c?.percentEncodedQuery { c?.percentEncodedQuery = query.replacingOccurrences(of: "+", with: "%2B") }
         return c?.url
     }
 
