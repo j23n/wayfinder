@@ -74,7 +74,9 @@ The limits on size come from 19,558 updates of [CoMaps'](https://www.comaps.app)
 
 ## Reviews
 
-`pipeline/reviews.py` collects everyone's reviews into one file. They are records of cartes.app's format, `app.cartes.comment`, in their authors' AT Protocol accounts:
+`pipeline/reviews.py` collects everyone's reviews into one file, `reviews.json.gz`. `.github/workflows/reviews.yml` runs it once a day and puts the file into the release called `reviews`. The app gets the whole file, about 2 MB, so nobody learns which place a person looks at. A review that its author deleted is gone the next day.
+
+**From cartes.app** come records of `app.cartes.comment` in their authors' AT Protocol accounts. No public index finds them by their place, so the script asks a relay which accounts have some, and then each account's server.
 
 | Field | What is in it |
 | --- | --- |
@@ -83,9 +85,19 @@ The limits on size come from 19,558 updates of [CoMaps'](https://www.comaps.app)
 | `createdAt` | When it was written |
 | `endpoint` | The author's server |
 | `license` | `ODbL` |
-| `embed` | Photos, which Wayfinder doesn't show yet |
+| `embed` | Pictures, which are in the author's account too |
 
-No public index finds these records by their place, so the script asks a relay which accounts have some, and then each account's server. `.github/workflows/reviews.yml` runs it once a day and puts `reviews.json` into the release called `reviews`. The app gets the whole file, so nobody learns which place a person looks at. A review that its author deleted is gone the next day.
+**From Mangrove** come the reviews of places in [the file that it publishes every night](https://api.mangrove.reviews/dump), in the [Mangrove review standard](https://open-reviews.net/standard/). The script takes each one with its last correction. It leaves out those that say a program wrote them, and those whose license doesn't allow this.
+
+| Field | What is in it |
+| --- | --- |
+| `sub` | The place: its position, its name and how many meters the position can be off |
+| `rating` | From 0 to 100, which is 1 to 5 stars |
+| `opinion` | The review, up to 1000 characters |
+| `images` | Pictures, nearly all on Mangrove's server |
+| `metadata` | The author's name, and often the place's ID on OpenStreetMap |
+
+`Reviews.swift` finds a place's reviews: those with its ID, and those with its name close by.
 
 ## Timetables
 

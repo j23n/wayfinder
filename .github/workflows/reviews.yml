@@ -26,10 +26,10 @@ jobs:
       - name: Collect
         run: |
           mkdir old new
-          gh release download reviews --pattern reviews.json --dir old || true
-          env -u GH_TOKEN python3 pipeline/reviews.py new/reviews.json $([ -f old/reviews.json ] && echo --old old/reviews.json)
+          gh release download reviews --pattern reviews.json.gz --dir old || true
+          env -u GH_TOKEN python3 pipeline/reviews.py new/reviews.json.gz $([ -f old/reviews.json.gz ] && echo --old old/reviews.json.gz)
       - name: Publish
         run: |
           gh release view reviews >/dev/null 2>&1 || gh release create reviews --latest=false --title "Reviews" \
-            --notes "Everyone's reviews of places, which Wayfinder downloads. Their authors wrote them in their own AT Protocol accounts, in the format of cartes.app, under the ODbL. A review that its author deletes is gone from here within a day."
-          cmp -s old/reviews.json new/reviews.json || gh release upload reviews new/reviews.json --clobber
+            --notes "Everyone's reviews of places, which Wayfinder downloads. Those under “reviews” are from their authors' AT Protocol accounts, in the format of cartes.app, under the ODbL. Those under “mangrove” are from https://mangrove.reviews, by their authors, under CC BY 4.0 unless one says otherwise. A review that its author deletes is gone from here within a day."
+          cmp -s old/reviews.json.gz new/reviews.json.gz || gh release upload reviews new/reviews.json.gz --clobber

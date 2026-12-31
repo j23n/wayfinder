@@ -1,6 +1,7 @@
 import AuthenticationServices
 import CryptoKit
 import UIKit
+import WayfinderKit
 
 /// The system's window for signing in on a website, and the parts of OAuth that both accounts need.
 @MainActor
@@ -49,8 +50,4 @@ enum OAuth {
         allowed.insert(charactersIn: "-._~")
         return Data(fields.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&").utf8)
     }
-}
-
-extension Data {
-    var base64URL: String { base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
 }

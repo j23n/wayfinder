@@ -7,7 +7,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
-- **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky. They are in the format of [cartes.app](https://cartes.app), so both apps have the same ones.
+- **Reviews** that belong to their authors, with stars and pictures from [Mangrove](https://mangrove.reviews) and texts from [cartes.app](https://cartes.app). You can post to both: a Mangrove account is only a key that the app makes, and cartes.app's reviews go into your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
 - **Fixes for OpenStreetMap,** from a place's page.
 
 The app starts with a map of the world and asks you to download the maps you need, such as Bologna, Rome, or Gordes and the Luberon. Settings, *Maps* has them and their updates. Everything but that, reviews, fixes and sync works without a connection.

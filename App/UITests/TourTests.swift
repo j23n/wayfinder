@@ -28,7 +28,8 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor private func tap(_ label: String) {
-        let e = app.buttons[label].firstMatch
+        // By its label only: the keyboard's own key also has the identifier "Done"
+        let e = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
         XCTAssertTrue(e.waitForExistence(timeout: 10), "no button \(label)")
         e.tap()
     }
