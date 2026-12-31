@@ -54,11 +54,26 @@ def listed(get, today):
     return out
 
 
+def dates_of(first, last, bits, title):
+    """Each bit is a day from the first on. But Bologna's files have a week from Monday to Sunday, and the dates only in the
+    title: "Calendario dal 2027-01-07 al 2027-06-05"."""
+    if not first:
+        return set()
+    day, start = datetime.timedelta(days=1), datetime.date.fromisoformat(first)
+    end = datetime.date.fromisoformat(last) if last else start
+    if len(bits) != 7 or (end - start).days < 7:
+        return {start + i * day for i, bit in enumerate(bits) if bit == "1"}
+    found = re.search(r"dal (\d{4}-\d\d-\d\d) al (\d{4}-\d\d-\d\d)", title)
+    if found:
+        start, end = (datetime.date.fromisoformat(x) for x in found.groups())
+    return {start + i * day for i in range((end - start).days + 1) if bits[(start + i * day).weekday()] == "1"}
+
+
 def to_gtfs(source, target):
     """Reads the parts that a timetable needs: a journey has times at the points of a pattern, and each point is a stop."""
     text = lambda e, name: next((x.text.strip() for x in e if x.tag.rpartition("}")[2] == name and x.text), "")
     ref = lambda e, name: next((x.get("ref") for x in e.iter() if x.tag.rpartition("}")[2] == name), "")
-    operators, lines, stops, patterns, points, links, periods, types, calendars, trips = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
+    operators, lines, stops, patterns, points, links, periods, types, titles, calendars, trips = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
     with open(source, "rb") as f:
         packed = f.read(2) == b"\x1f\x8b"
     with (gzip.open if packed else open)(source, "rb") as f, tempfile.TemporaryFile("w+", encoding="utf-8") as later, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -92,7 +107,10 @@ def to_gtfs(source, target):
                         order.append((int(p.get("order") or 0), ref(p, "ScheduledStopPointRef"), ref(p, "OnwardServiceLinkRef")))
                 patterns[id_] = (ref(e, "LineRef"), sorted(order))
             elif tag == "UicOperatingPeriod":
-                periods[id_] = (text(e, "FromDate")[:10], text(e, "ValidDayBits"))
+                periods[id_] = (text(e, "FromDate")[:10], text(e, "ToDate")[:10], text(e, "ValidDayBits"))
+            elif tag == "DayType":
+                titles[id_] = text(e, "Name")
+                continue  # A calendar around it still needs it
             elif tag == "DayTypeAssignment":
                 types.setdefault(ref(e, "DayTypeRef"), []).append(ref(e, "OperatingPeriodRef") or ref(e, "UicOperatingPeriodRef"))
             elif tag == "ServiceCalendar":
@@ -144,11 +162,8 @@ def to_gtfs(source, target):
             on = set()
             # In Marche a journey names its calendar where its days should be
             days = [x for d in days for x in ([d] if d in types else calendars.get(d.rpartition(":")[2], []))]
-            for period in {p for d in days for p in types.get(d, [])}:
-                first, bits = periods.get(period, ("", ""))
-                if first:
-                    start = datetime.date.fromisoformat(first)
-                    on |= {start + datetime.timedelta(days=i) for i, bit in enumerate(bits) if bit == "1"}
+            for day, period in {(d, p) for d in days for p in types.get(d, [])}:
+                on |= dates_of(*periods.get(period, ("", "", "")), titles.get(day, ""))
             dates += [[service, f"{d:%Y%m%d}", 1] for d in sorted(on)]
         table("calendar_dates", ["service_id", "date", "exception_type"], dates)
         with io.TextIOWrapper(z.open("shapes.txt", "w", force_zip64=True), "utf-8", newline="") as out:

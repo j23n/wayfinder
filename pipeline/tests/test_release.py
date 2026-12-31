@@ -309,6 +309,14 @@ class Netex(Case):
         self.assertEqual(netex.between(whole, (45, 9.05), (45, 9.02)), [(45, 9.05), (45, 9.02)])  # The line goes the other way
 
 
+class Weeks(unittest.TestCase):
+    def test_reads_a_week_as_a_week(self):
+        week = lambda found: [f"{d:%m-%d}" for d in sorted(found)]
+        self.assertEqual(week(netex.dates_of("2026-12-31", "2027-01-03", "1011", "")), ["12-31", "01-02", "01-03"])
+        self.assertEqual(week(netex.dates_of("2026-12-29", "2027-04-03", "0000011", "Calendario dal 2027-01-07 al 2027-01-17")), ["01-09", "01-10", "01-16", "01-17"])
+        self.assertEqual(week(netex.dates_of("2026-12-29", "2027-01-05", "1000000", "")), ["01-04"])
+
+
 class Unlike(unittest.TestCase):
     def test_finds_a_metro_that_is_missing_on_one_day(self):
         zone = ZoneInfo("Europe/Rome")
