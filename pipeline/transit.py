@@ -110,8 +110,7 @@ def refresh(folder, countries, today, say, anyway=()):
                         os.replace(new, path)
                         kept = version
                 except Exception as e:
-                    if kept or not name.startswith("it_nap-"):  # The catalog has scooters and parking too
-                        say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
+                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
             for x in (new, new + ".zip"):
                 if os.path.exists(x):
                     os.remove(x)
