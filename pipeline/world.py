@@ -3,7 +3,7 @@
 
     pipeline/world.py                 both files
     pipeline/world.py --only shapes   world.json.gz: coasts, borders, rivers, lakes and names, from Natural Earth
-    pipeline/world.py --only heights  heights.mbtiles: pictures of the land in steps of height, from Terrain Tiles
+    pipeline/world.py --only heights  heights.mbtiles: the land in steps of height, from Terrain Tiles
 """
 import argparse
 import collections
@@ -15,14 +15,16 @@ import os
 import re
 import sqlite3
 import unicodedata
-import urllib.error
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import Pool
 
+import contourpy
+import mapbox_vector_tile
 import numpy as np
 import shapefile
+import shapely
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 from shapely import STRtree
@@ -35,12 +37,12 @@ WORK = os.path.join(ROOT, ".build/world")
 NATURAL_EARTH = "https://naturalearth.s3.amazonaws.com/"
 TERRAIN = "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/"
 
-# The app never zooms out further than 3, where it takes the tiles of zoom 5 for a sharp picture. Tilted, it may take coarser ones.
-ZOOMS = range(4, 7)
-# The heights in meters where the next color starts.
+# The app never zooms out further than 3. Tilted, it may take coarser tiles.
+ZOOMS = range(2, 7)
+# The heights in meters where the next step starts. The style has their colors.
 STEPS = [200, 500, 1000, 2000, 3000, 4500]
-COLORS = ["#e6ebd8", "#dde4c3", "#ece0b8", "#e2cb9b", "#d0ad82", "#b98f72", "#f3ece4"]
-SIZE = 256
+# A tile's width in points of height, and how much more it reads and keeps on each side
+SIZE, READ, KEEP = 512, 48, 24
 
 SEAS = {"ocean", "sea", "gulf", "bay", "strait", "channel"}
 # Where Natural Earth's English name is wrong or means something else
@@ -130,7 +132,7 @@ def heights(z, x, y):
             try:
                 data = urllib.request.urlopen(f"{TERRAIN}{z}/{x}/{y}.png", timeout=30).read()
                 break
-            except urllib.error.URLError:
+            except OSError:
                 if attempt == 3:
                     raise
         part = f"{file}.{os.getpid()}-{x}-{y}"
@@ -141,41 +143,38 @@ def heights(z, x, y):
     return np.maximum(a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768, 0)
 
 
-def color(text):
-    return np.array([int(text[i:i + 2], 16) for i in (1, 3, 5)], "float32")
-
-
-def table():
-    """The only colors a tile may have: each step's own, two of its shadow, and one between each two steps."""
-    c = [color(c) for c in COLORS]
-    shadows = [a * (1 - s) for a in c[:-1] for s in (0.05, 0.11)]
-    return np.array([*c, *shadows, *[(a + b) / 2 for a, b in zip(c, c[1:])]]).round()
-
-
-def picture(z, x, y):
-    """A tile's land in steps of height, like sheets of paper on each other. Each casts a small shadow to the southeast."""
-    around = np.block([[heights(z, x + i, y + j) for i in (-1, 0, 1)] for j in (-1, 0, 1)])
-    smooth = gaussian_filter(around, 1.6)
-    slope = np.hypot(*np.gradient(smooth)) + 1e-3
-    inside = (slice(SIZE, 2 * SIZE),) * 2
-    shifted = (slice(SIZE - 3, 2 * SIZE - 3),) * 2
-    out = np.broadcast_to(color(COLORS[0]), (SIZE, SIZE, 3)).copy()
-    for step, c in zip(STEPS, COLORS[1:]):
-        on = np.clip((smooth - step) / slope + 0.5, 0, 1)[inside][..., None]
-        shadow = gaussian_filter((smooth > step).astype("float32"), 1)[shifted][..., None]
-        out *= 1 - 0.13 * shadow * (1 - on)
-        out = out * (1 - on) + color(c) * on
-    # The nearest color of the table. A step then has the same color in every tile, and the tiles' edges don't show.
-    colors = table()
-    nearest = ((out[:, :, None] - colors[None, None]) ** 2).sum(3).argmin(2)
-    return Image.fromarray(colors.astype("uint8")[nearest])
+def rings(points, starts):
+    """An outline and its holes, without those too small to see. How small depends on the shape alone, so tiles agree about it."""
+    all = [points[a:b] for a, b in zip(starts, starts[1:])]
+    big = [r for r in all if abs(np.dot(r[:-1, 0], r[1:, 1]) - np.dot(r[1:, 0], r[:-1, 1])) / 2 >= 10]
+    return big if len(big) and big[0] is all[0] else []
 
 
 def tile(at):
+    """A tile's land above each step, one shape on the other. Two neighbors draw the same line where they meet, because both read further than their edge."""
     z, x, y = at
-    out = io.BytesIO()
-    picture(z, x, y).save(out, "WEBP", lossless=True, quality=100, method=6)
-    return z, x, 2 ** z - 1 - y, out.getvalue()
+    # The next zoom has 512 points of height for a tile, one for each point on the screen.
+    around = np.block([[heights(z + 1, 2 * x + i, 2 * y + j) for i in range(-1, 3)] for j in range(-1, 3)])
+    # The app also enlarges the tiles of the last zoom, so they get the smoothest lines.
+    smooth = gaussian_filter(around, 1.8 if z == ZOOMS[-1] else 1.2)[256 - READ:256 + SIZE + READ, 256 - READ:256 + SIZE + READ]
+    place = np.arange(len(smooth)) - READ + 0.5
+    lines = contourpy.contour_generator(place, place, smooth, fill_type="OuterOffset")
+    edge = box(-KEEP, -KEEP, SIZE + KEEP, SIZE + KEEP)
+    features = []
+    for i, step in enumerate(STEPS):
+        found = [r for r in map(rings, *lines.filled(step, np.inf)) if r]
+        if not found:
+            continue
+        # Takes out points that matter little to the points next to them, so it does the same in both of two neighbors.
+        simple = shapely.coverage_simplify(np.array([shapely.Polygon(r[0], r[1:]) for r in found]), 0.85)
+        parts = shapely.get_parts(shapely.intersection(shapely.make_valid(simple), edge))
+        parts = [g for g in parts if g.geom_type == "Polygon" and g.area > 1]
+        if parts:
+            features.append({"geometry": shapely.MultiPolygon(parts), "properties": {"step": i + 1}})
+    if not features:
+        return None
+    data = mapbox_vector_tile.encode([{"name": "heights", "features": features}], default_options={"quantize_bounds": (0, 0, SIZE, SIZE), "extents": 2048, "y_coord_down": True})
+    return z, x, 2 ** z - 1 - y, gzip.compress(data, 9, mtime=0)
 
 
 def with_land():
@@ -195,23 +194,25 @@ def steps():
     path = os.path.join(STYLE, "heights.mbtiles")
     wanted = list(with_land())
     # Reading is slow and drawing is not, so read first, many at once.
-    near = {(z, (x + i) % 2 ** z, min(max(y + j, 0), 2 ** z - 1)) for z, x, y in wanted for i in (-1, 0, 1) for j in (-1, 0, 1)}
+    near = {(z + 1, (2 * x + i) % 2 ** (z + 1), min(max(2 * y + j, 0), 2 ** (z + 1) - 1)) for z, x, y in wanted for i in range(-1, 3) for j in range(-1, 3)}
     with ThreadPoolExecutor(32) as pool:
         for _ in pool.map(lambda t: heights(*t) is None, near):
             pass
     if os.path.exists(path):
         os.remove(path)
     db = sqlite3.connect(path)
+    # Small pages waste less behind each tile.
+    db.execute("PRAGMA page_size = 512")
     db.execute("CREATE TABLE metadata (name text, value text, UNIQUE (name))")
     db.execute("CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob)")
     db.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
-    db.executemany("INSERT INTO metadata VALUES (?, ?)", [("name", "Heights"), ("format", "webp"), ("minzoom", str(ZOOMS[0])), ("maxzoom", str(ZOOMS[-1]))])
+    db.executemany("INSERT INTO metadata VALUES (?, ?)", [("name", "Heights"), ("format", "pbf"), ("minzoom", str(ZOOMS[0])), ("maxzoom", str(ZOOMS[-1]))])
     with Pool() as pool:
-        db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", pool.imap(tile, wanted, 16))
+        db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", filter(None, pool.imap(tile, wanted, 16)))
     db.commit()
     db.execute("VACUUM")
+    print(db.execute("SELECT count(*) FROM tiles").fetchone()[0], "tiles", os.path.getsize(path))
     db.close()
-    print(len(wanted), "tiles", os.path.getsize(path))
 
 
 if __name__ == "__main__":

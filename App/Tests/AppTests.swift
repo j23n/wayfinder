@@ -49,7 +49,7 @@ import WayfinderKit
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PackProtocol.self]
         let session = URLSession(configuration: configuration)
-        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "heights/5/16/11.webp"] {
+        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "heights/5/16/11.mvt"] {
             let url = try #require(URL(string: "http://wayfinder.map/" + path))
             let (data, response) = try await session.data(from: url)
             #expect((response as? HTTPURLResponse)?.statusCode == 200 && data.count > 1000, "\(path)")
