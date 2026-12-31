@@ -39,7 +39,16 @@ extension AppModel {
         defaults.removePersistentDomain(forName: "tour")
         defaults.set(false, forKey: "voice")
         defaults.set(false, forKey: "miles")
-        let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"].flatMap(URL.init) ?? folder.appending(path: "maps.json")
+        let environment = ProcessInfo.processInfo.environment
+        let maps = environment["WAYFINDER_MAPS"].flatMap(URL.init) ?? folder.appending(path: "maps.json")
+        // The maps that the tests bring, unless they want to see a new person's start
+        if let source = environment["WAYFINDER_PACKS"].map({ URL(filePath: $0) }) {
+            let place = folder.appending(path: "Maps")
+            try? FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            for id in (try? FileManager.default.contentsOfDirectory(atPath: source.path)) ?? [] {
+                try? FileManager.default.createSymbolicLink(at: place.appending(path: id), withDestinationURL: source.appending(path: id))
+            }
+        }
         return AppModel(support: folder, defaults: defaults, maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
     }
 }

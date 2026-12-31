@@ -10,7 +10,7 @@ struct HomeView: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 field
-                if model.size != .bar, model.query.isEmpty { Button("Cancel") { close() }.foregroundStyle(Theme.transit).frame(minHeight: 44).padding(.horizontal, 6) }
+                if !isResting, model.query.isEmpty { Button("Cancel") { close() }.foregroundStyle(Theme.transit).frame(minHeight: 44).padding(.horizontal, 6) }
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
@@ -20,6 +20,9 @@ struct HomeView: View {
         .onChange(of: isTyping) { if isTyping { model.size = .large } }
         .onChange(of: model.size) { if model.size == .bar { isTyping = false } }
     }
+
+    /// Whether nobody is searching. Without a map, the panel is open then and says how to get one.
+    private var isResting: Bool { model.size == .bar || (model.library.packs.isEmpty && model.size == .middle) }
 
     private func close() {
         model.query = ""
@@ -42,7 +45,7 @@ struct HomeView: View {
             if !model.query.isEmpty {
                 Button { model.query = "" } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted).frame(width: 40, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Clear search")
-            } else if model.size == .bar {
+            } else if isResting {
                 Button { model.showsSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 40, height: 44).contentShape(.rect) }
                     .overlay(alignment: .topTrailing) { if needsAnswer { Circle().fill(Theme.red).frame(width: 8, height: 8).padding(8).accessibilityHidden(true) } }
                     .accessibilityLabel("Settings")
@@ -64,20 +67,7 @@ struct HomeView: View {
     private var ideas: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if model.library.packs.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted).padding(.vertical, 12) }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
-                    ForEach(Category.all) { c in
-                        Button { isTyping = false; model.search(for: c.label) } label: {
-                            VStack(spacing: 5) {
-                                Text(c.emoji).font(.system(size: 28)).frame(width: 58, height: 58).background(Theme.soft, in: .rect(cornerRadius: 18)).accessibilityHidden(true)
-                                Text(c.label).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .contentShape(.rect)
-                        }
-                    }
-                }
-                .padding(.top, 6)
+                if model.library.packs.isEmpty { FirstMap() } else { categories }
                 if !model.settings.recents.searches.isEmpty {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle("Recent")
@@ -104,6 +94,22 @@ struct HomeView: View {
             .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.immediately)
+    }
+
+    private var categories: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 14) {
+            ForEach(Category.all) { c in
+                Button { isTyping = false; model.search(for: c.label) } label: {
+                    VStack(spacing: 5) {
+                        Text(c.emoji).font(.system(size: 28)).frame(width: 58, height: 58).background(Theme.soft, in: .rect(cornerRadius: 18)).accessibilityHidden(true)
+                        Text(c.label).font(.footnote.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(.rect)
+                }
+            }
+        }
+        .padding(.top, 6)
     }
 
     private func detail(_ saved: SavedPlace) -> String {
@@ -136,6 +142,27 @@ struct HomeView: View {
             .padding(.bottom, 30)
         }
         .scrollDismissesKeyboard(.immediately)
+    }
+}
+
+/// Leads to the first map, and shows it arrive.
+private struct FirstMap: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let onTheWay = model.downloads.onTheWay
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Download a map").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("Streets, search and directions come with the map of an area. After that, they work without a connection.").foregroundStyle(Theme.muted)
+            ForEach(onTheWay) { map in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(map.info.name).font(.headline)
+                    DownloadRow(map: map, label: "Download")
+                }
+            }
+            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(BoxButton.main) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
+        }
+        .padding(.top, 6)
     }
 }
 

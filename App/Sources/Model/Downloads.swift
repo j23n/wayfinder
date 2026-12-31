@@ -112,6 +112,9 @@ final class Downloads {
     /// The map to download that covers a point.
     func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.box.contains(c) } }
 
+    /// The maps that are being downloaded for the first time.
+    var onTheWay: [Catalog.Map] { others.filter { states[$0.id] != nil } }
+
     /// What is newer than a map on this device.
     func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
 

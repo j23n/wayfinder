@@ -107,6 +107,7 @@ private struct MapsView: View {
         .foregroundStyle(Theme.ink)
         .navigationTitle("Offline maps")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { model.showsSettings = false } } }
         .task { await downloads.load() }
         .refreshable { await downloads.load() }
         .fileImporter(isPresented: $isAdding, allowedContentTypes: [.folder]) { result in

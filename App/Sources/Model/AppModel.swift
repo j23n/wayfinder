@@ -68,6 +68,8 @@ final class AppModel {
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
     var size = Size.bar
+    /// The search bar, or what a new person sees: how to get a map.
+    private var restingSize: Size { library.packs.isEmpty ? .middle : .bar }
     /// How high the directions are above the fold: everything up to the button that starts them.
     var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
     var showsSettings = false
@@ -90,6 +92,7 @@ final class AppModel {
         self.location = location
         voice.isOn = settings.isVoiceOn
         area = library.pack(settings.area) ?? library.packs.first
+        size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
@@ -137,11 +140,13 @@ final class AppModel {
 
     /// A map was added, replaced or deleted.
     private func mapsChanged() {
-        let old = area
-        area = old.flatMap { library.pack($0.id) } ?? library.packs.first
-        if let area, area.id != old?.id { look(at: area) }
-        // The map of the place on screen has arrived
-        if case .place(let p) = screen, let pack = library.pack(at: p.coordinate), pack.id != area?.id { open(p) }
+        let same = area.flatMap { library.pack($0.id) }
+        area = same
+        if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
+            // The map of the place on screen has arrived
+            if pack.id != same?.id { open(p) }
+        } else if same == nil, let first = library.packs.first { look(at: first) }
+        if same == nil, screen == .home, query.isEmpty { size = restingSize }
         if !query.isEmpty { search() }
     }
 
@@ -279,7 +284,7 @@ final class AppModel {
         let was = stack.removeLast()
         switch screen {
         case .home:
-            size = query.isEmpty ? .bar : .middle
+            size = query.isEmpty ? restingSize : .middle
             if was != .layers {
                 if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
             }
@@ -299,7 +304,7 @@ final class AppModel {
         if guide != nil { stopGuiding() }
         query = ""
         stack = [.home]
-        size = .bar
+        size = restingSize
     }
 
     // MARK: A line at the bottom of the panel

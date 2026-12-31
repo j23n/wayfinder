@@ -6,9 +6,15 @@ final class TourTests: XCTestCase {
 
     @MainActor override func setUp() async throws {
         continueAfterFailure = false
+        start(hasMaps: true)
+    }
+
+    /// Starts the app with the maps that come with the tests, or the way a new person sees it.
+    @MainActor private func start(hasMaps: Bool) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
+        if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -43,6 +49,19 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor private func button(startingWith label: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch }
+
+    @MainActor func testFirstLaunch() {
+        start(hasMaps: false)
+        picture("00-first-launch", after: 3)
+        search("Florence")
+        picture("00-first-search", after: 2)
+        tap("Clear search")
+        tap("Choose a map")
+        XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
+        picture("00-choose-a-map", after: 2)
+        tap("Done")
+        XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
+    }
 
     @MainActor func testSearchSaveAndPlace() {
         look(at: "Bologna")
