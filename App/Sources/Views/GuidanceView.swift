@@ -59,7 +59,7 @@ struct GuidanceView: View {
     @ViewBuilder private func atStop(_ number: Int, _ guide: Guide) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(guide.next?.text ?? "").font(.title3.bold()).lineLimit(1)
+                Text(guide.next?.text ?? "").font(.title3.bold()).lineLimit(2)
                 Text("\(model.settings.units.distance(guide.progress.left)) to go after this stop").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
@@ -72,9 +72,9 @@ struct GuidanceView: View {
     private var arrived: some View {
         let place = model.destination
         return HStack {
-            Text(place.title).font(.title3.bold()).lineLimit(2)
+            Text(place?.title ?? "").font(.title3.bold()).lineLimit(2)
             Spacer()
-            if place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
+            if let place, place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
             Button("Done") { model.goHome() }.buttonStyle(BoxButton(fill: Theme.ink, ink: .white, isWide: false))
         }
     }

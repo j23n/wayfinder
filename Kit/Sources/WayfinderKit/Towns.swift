@@ -34,7 +34,14 @@ public final class Towns: Sendable {
         let isInside = found.isEmpty && !reading.kinds.isEmpty
         if isInside, let i = words.lastIndex(where: { ["in", "near", "around"].contains($0) }) { words = Array(words[(i + 1)...]) }
         let asked = words.joined(separator: " ")
-        var towns = search(words, from: origin).filter { t in !maps.contains { $0.contains(t.hit.place.coordinate) } }
+        let all = search(words, from: origin), isMapped = { (t: Found) in maps.contains { $0.contains(t.hit.place.coordinate) } }
+        var towns = all.filter { !isMapped($0) }
+        // A map may have its town under another name only: "Rome" is Roma, not Rome in New York
+        if reading.kinds.isEmpty, let own = all.first, own.isExact, isMapped(own) {
+            var hit = found.first { $0.id == own.hit.id } ?? own.hit
+            hit.why = own.hit.why
+            return [hit] + found.filter { $0.id != hit.id } + towns.prefix(found.count < 10 ? 5 : 2).map(\.hit)
+        }
         // "Flor" may become a florist or Florence. Without anything else, the towns help more than nothing.
         if !reading.kinds.isEmpty, reading.rest.isEmpty || !found.isEmpty { towns = towns.filter(\.isExact) }
         guard !found.isEmpty else { return towns.prefix(10).map(\.hit) }

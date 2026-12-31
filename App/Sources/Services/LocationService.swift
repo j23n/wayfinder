@@ -19,10 +19,14 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored let relay = LocationRelay()
     @ObservationIgnored var onFix: ((CLLocation) -> Void)?
 
-    override init() {
-        status = manager.authorizationStatus
+    /// Whether it uses the device's position. Tests say where they are with `received`.
+    private let isLive: Bool
+
+    init(isLive: Bool = true) {
+        self.isLive = isLive
+        status = isLive ? manager.authorizationStatus : .notDetermined
         super.init()
-        manager.delegate = self
+        if isLive { manager.delegate = self }
         manager.desiredAccuracy = kCLLocationAccuracyBest
         relay.status = status
         relay.owner = self
@@ -32,6 +36,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     var isDenied: Bool { status == .denied || status == .restricted }
 
     func start() {
+        guard isLive else { return }
         if status == .notDetermined { manager.requestWhenInUseAuthorization() }
         manager.startUpdatingLocation()
         manager.startUpdatingHeading()
@@ -64,10 +69,12 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let last = locations.last, last.horizontalAccuracy >= 0 else { return }
-        MainActor.assumeIsolated {
-            real = last
-            if !isPreview { accept(last) }
-        }
+        MainActor.assumeIsolated { received(last) }
+    }
+
+    func received(_ location: CLLocation) {
+        real = location
+        if !isPreview { accept(location) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {

@@ -49,7 +49,7 @@ extension AppModel {
                 try? FileManager.default.createSymbolicLink(at: place.appending(path: id), withDestinationURL: source.appending(path: id))
             }
         }
-        return AppModel(support: folder, defaults: defaults, maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        return AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
     }
 }
 #endif

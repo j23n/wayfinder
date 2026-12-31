@@ -49,6 +49,18 @@ import Testing
         #expect(hits.filter { $0.place.name == "Bologna" && $0.place.kindID == "place:city" }.count == 1)
     }
 
+    @Test func findsTheMapsOwnTownByItsOtherNames() throws {
+        // A map of an area around Rome, of which the search finds only a hotel
+        let origin = Coordinate(lat: 41.89, lon: 12.48)
+        let box = Box(west: 12.3, south: 41.7, east: 12.7, north: 42.1)
+        let hotel = Hit(place: Place(id: "n1", name: "Hyatt Regency Rome Central", kind: "hotel", coordinate: origin), distance: 0, why: "")
+        for found in [[hotel], []] {
+            let hits = towns.add(to: found, asked: "Rome", reading: PlaceIndex.read("Rome"), from: origin, outside: [box])
+            #expect(hits.first?.place.name == "Roma" && hits.first?.why == "Also called Rome")
+            #expect(hits.contains { $0.place.name == "Rome" } && Set(hits.map(\.id)).count == hits.count)
+        }
+    }
+
     @Test func aKindIsNoTown() {
         for text in ["bar", "café", "pharmacy"] { #expect(ask(text).prefix(20).allSatisfy { !$0.place.kindID.hasPrefix("place:") }, "\(text)") }
     }
