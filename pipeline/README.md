@@ -55,6 +55,21 @@ The app frames the area of each map and grays out the world around it. For that,
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB and suits a few areas. Whole countries need another host.
 
+## Reviews
+
+`pipeline/reviews.py` collects everyone's reviews into one file. They are records of cartes.app's format, `app.cartes.comment`, in their authors' AT Protocol accounts:
+
+| Field | What is in it |
+| --- | --- |
+| `osmCode` | The place on OpenStreetMap: `n`, `w` or `r`, and its number |
+| `text` | The review. There is no rating |
+| `createdAt` | When it was written |
+| `endpoint` | The author's server |
+| `license` | `ODbL` |
+| `embed` | Photos, which Wayfinder doesn't show yet |
+
+No public index finds these records by their place, so the script asks a relay which accounts have some, and then each account's server. `.github/workflows/reviews.yml` runs it once a day and puts `reviews.json` into the release called `reviews`. The app gets the whole file, so nobody learns which place a person looks at. A review that its author deleted is gone the next day.
+
 ## Timetables
 
 [nigiri](https://github.com/motis-project/nigiri), the engine of MOTIS and Transitous, reads the operators' files and searches in them on the phone. It reads GTFS and NeTEx. Before that, [gtfsclean](https://github.com/public-transport/gtfsclean) mends the GTFS files and keeps the trips that call in the area. It keeps them whole, so a journey can go beyond the map.
