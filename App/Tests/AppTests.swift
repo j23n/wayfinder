@@ -65,6 +65,24 @@ import WayfinderKit
         }
     }
 
+    @Test func findsTownsWithoutAMap() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.query = "Florence"
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        let florence = try #require(m.hits.first).place
+        #expect(florence.name == "Firenze" && florence.address == "Tuscany, Italy" && !m.hasMap(at: florence.coordinate))
+        m.openResult(florence)
+        #expect(m.screen == .place(florence) && m.area?.id == "bologna")
+        m.toggleSaved(florence)
+        #expect(m.store.saved.list(of: florence.id) != nil)
+        // The map in the app has its own Gordes
+        m.goHome()
+        m.query = "Gordes"
+        try await wait { !m.isSearching && m.hits.first?.place.name == "Gordes" }
+        #expect(m.hits.first.map { m.hasMap(at: $0.place.coordinate) } == true)
+    }
+
     @Test func leadsToTheEnd() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))

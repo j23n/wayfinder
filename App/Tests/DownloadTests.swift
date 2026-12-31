@@ -14,11 +14,12 @@ import WayfinderKit
     }
 
     /// Offers Bologna's map under another name or date. The files aren't packed, which unpacking lets through.
-    private func offer(_ id: String, date: String, damaged: String? = nil) throws {
+    private func offer(_ id: String, date: String, box: [Double]? = nil, damaged: String? = nil) throws {
         let source = try #require(Bundle.main.resourceURL).appending(path: "Maps/bologna"), web = folder.appending(path: "Web")
         try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
         var info = try Pack(folder: source).info
         (info.id, info.name, info.date) = (id, id.capitalized, date)
+        if let box { info.bbox = box }
         var files: [Catalog.File] = []
         for path in try FileManager.default.subpathsOfDirectory(atPath: source.path) {
             var isFolder: ObjCBool = false
@@ -71,6 +72,22 @@ import WayfinderKit
 
         try m.library.delete(try #require(m.library.pack("elsewhere")))
         #expect(m.library.packs.count == 2 && m.area?.isBuiltIn == true && m.downloads.others.count == 1)
+    }
+
+    @Test func offersTheMapOfATownWithoutOne() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        let m = try model(), town = Place.point(Coordinate(lat: 43.7698, lon: 11.2556), name: "Firenze"), far = Coordinate(lat: 48.86, lon: 2.35)
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.open(town)
+        #expect(m.downloads.map(at: town.coordinate) == nil && m.area?.id == "bologna")
+        await m.downloads.load()
+        #expect(m.downloads.map(at: far) == nil)
+        m.downloads.start(try #require(m.downloads.map(at: town.coordinate)))
+        try await wait(for: m, "florence")
+        // The place is still open, and now has directions
+        #expect(m.screen == .place(town) && m.hasMap(at: town.coordinate) && m.area?.id == "florence")
+        #expect(m.downloads.map(at: town.coordinate) == nil)
     }
 
     @Test func aDamagedMapChangesNothing() async throws {
