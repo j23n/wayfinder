@@ -106,6 +106,74 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     }
 }
 
+@Suite struct StopTests {
+    /// The same walk there and back, with stops on the way.
+    private func round() throws -> Trip {
+        let out = try trip("walk", .walk)
+        var back = Trip(mode: .walk, path: Path(out.path.points.reversed()), seconds: out.seconds, steps: [
+            Step(sign: .start, text: "Walk back", at: 0, meters: out.meters, seconds: out.seconds), Step(sign: .arrive, text: "Arrive at Home", at: out.meters, meters: 0, seconds: 0)])
+        back.climb = 10
+        return try #require(Trip([out, back, out], stops: ["Giardini Margherita", "Home"]))
+    }
+
+    @Test func joinsLegs() throws {
+        let one = try trip("walk", .walk), t = try round()
+        #expect(abs(t.meters - one.meters * 3) < 1 && abs(t.seconds - one.seconds * 3) < 1)
+        #expect(t.stops.map(\.number) == [1, 2] && t.stops.map(\.step.text) == ["Giardini Margherita", "Home"])
+        #expect(abs((t.stops.last?.after ?? 0) - one.seconds * 2) < 1)
+        #expect(t.steps.filter { $0.sign == .arrive }.count == 1 && Set(t.steps.map(\.id)).count == t.steps.count)
+        for (a, b) in zip(t.steps, t.steps.dropFirst()) { #expect(abs(a.at + a.meters - b.at) < 0.5) }
+        #expect(Trip([one, one], stops: []) == nil && Trip([one], stops: []) == one)
+        #expect(Trip([one, one], stops: ["A"], from: 3)?.stops.first?.number == 3)
+    }
+
+    @Test func joinsWhatTheWayIsLike() throws {
+        let one = try trip("bike", .bike), t = try #require(Trip([one, one], stops: ["A"]))
+        #expect(t.ways.count == one.ways.count * 2 && abs((t.ways.last?.to ?? 0) - t.meters) < 1)
+        #expect(abs((t.climb ?? 0) - (one.climb ?? 0) * 2) < 0.1)
+    }
+
+    /// The way back is on the same streets, so the stop is all that keeps the guide on the way there.
+    @Test func waitsAtEachStop() throws {
+        let t = try round()
+        var g = Guide(t), said: [String] = [], at = 0.0, stops: [Int] = []
+        while at < t.meters + 5, !g.progress.hasArrived {
+            let p = t.path.point(at: min(at, t.meters)).moved(3, bearing: 90)
+            if let s = g.update(p, speed: 1.4) { said.append(s) }
+            #expect(!g.progress.isOff && abs(g.progress.at - at) < 30, "\(at)")
+            if let stop = g.progress.stop {
+                stops.append(stop)
+                #expect(g.next?.sign == .stop(stop) && g.passed == stop - 1)
+                // Standing there says nothing more and leads nowhere
+                for _ in 0 ..< 5 { #expect(g.update(p) == nil && g.progress.stop == stop) }
+                #expect(!g.goOn().isEmpty && g.progress.stop == nil && g.passed == stop)
+                at = t.stops[stop - 1].step.at
+            }
+            at += 1.4
+        }
+        #expect(stops == [1, 2] && g.progress.hasArrived)
+        #expect(said.contains("You are at Giardini Margherita") && said.contains("You are at Home") && said.last == "You have arrived")
+        #expect(said.contains { $0.hasSuffix("you will arrive at Giardini Margherita") })
+    }
+
+    @Test func goesOnWhenThePersonDoes() throws {
+        let one = try trip("car", .car), t = try #require(Trip([one, Trip(mode: .car, path: Path(one.path.points.reversed()), seconds: 100, steps: [
+            Step(sign: .start, text: "Drive back", at: 0, meters: one.meters, seconds: 100), Step(sign: .arrive, text: "Arrive at Home", at: one.meters, meters: 0, seconds: 0)])], stops: ["A"]))
+        var g = Guide(t), at = 0.0
+        while at < t.meters, !g.progress.hasArrived { _ = g.update(t.path.point(at: at), speed: 12); at += 12 }
+        #expect(g.passed == 1 && g.progress.hasArrived || t.meters - g.progress.at < 40)
+    }
+
+    @Test func skipsToAStop() throws {
+        var g = Guide(try round()), stops = 0
+        for _ in 0 ..< 80 where !g.progress.hasArrived {
+            g.skip()
+            if g.progress.stop != nil { stops += 1 }
+        }
+        #expect(stops == 2 && g.progress.hasArrived)
+    }
+}
+
 @Suite struct TimetableTests {
     let rome = TimeZone(identifier: "Europe/Rome")!
 

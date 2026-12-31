@@ -15,6 +15,8 @@ public struct Guide: Sendable {
         public var place = Coordinate(lat: 0, lon: 0)
         public var isOff = false
         public var hasArrived = false
+        /// The chosen stop where the person is, by its number. The guide waits there.
+        public var stop: Int?
         public var limit: Int?
         /// Bike: the stretch the person is on, how far it goes on, and the one after it.
         public var way: WayKind?
@@ -29,13 +31,23 @@ public struct Guide: Sendable {
     private var said: Set<Int> = []
     private var offFixes = 0
     private let units: Units
+    /// The steps that are stops, and how many of them the person has left behind. Until then the way after the next one
+    /// doesn't count, or a street that the route takes twice would skip the stop.
+    private let stops: [Int]
+    public private(set) var passed = 0
 
     public init(_ trip: Trip, units: Units = Units()) {
         self.trip = trip
         self.units = units
+        stops = trip.steps.indices.filter { if case .stop = trip.steps[$0].sign { true } else { false } }
         progress = Progress()
         progress = measure(at: 0)
     }
+
+    private var gate: Int? { stops.indices.contains(passed) ? stops[passed] : nil }
+    /// Where the way to the next stop starts and ends, or to the end.
+    private var from: Double { passed > 0 ? trip.steps[stops[passed - 1]].at + trip.steps[stops[passed - 1]].meters : 0 }
+    private var to: Double { gate.map { trip.steps[$0].at } ?? trip.path.length }
 
     /// Off the route for a few positions in a row: time for a new one.
     public var needsNewRoute: Bool { offFixes >= 4 && trip.mode != .transit }
@@ -49,10 +61,16 @@ public struct Guide: Sendable {
         guard !progress.hasArrived else { return nil }
         // A route can cross itself, so look near the last position first
         let window = max(150, speed * 12)
-        var hit = trip.path.nearest(to: c, from: progress.at - 60, to: progress.at + window)
         // The device is within its accuracy two times out of three, and within twice that nearly always
         let allowed = max(trip.mode == .car ? 45 : 30, min(accuracy, 50) * 2)
-        if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c), any.off < allowed { hit = any }
+        if progress.stop != nil {
+            // Whoever leaves the stop along the route goes on without saying so
+            let leave = to + 60
+            guard let on = trip.path.nearest(to: c, from: to, to: leave + window), on.off <= allowed, on.at > leave else { return nil }
+            _ = goOn()
+        }
+        var hit = trip.path.nearest(to: c, from: max(from, progress.at - 60), to: min(to, progress.at + window))
+        if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c, from: from, to: to), any.off < allowed { hit = any }
         guard let hit else { return nil }
         if hit.off > allowed {
             offFixes += 1
@@ -63,13 +81,33 @@ public struct Guide: Sendable {
         // Standing still jitters backwards
         let at = hit.at < progress.at && progress.at - hit.at < 25 ? progress.at : hit.at
         progress = measure(at: at)
-        if trip.path.length - at < (trip.mode == .car ? 25 : 15) { progress.hasArrived = true }
+        if to - at < (trip.mode == .car ? 25 : 15) { reach() }
         return speech(speed: speed)
+    }
+
+    private mutating func reach() {
+        if let gate, case .stop(let n) = trip.steps[gate].sign { progress.stop = n } else { progress.hasArrived = true }
+    }
+
+    /// Leaves the stop, and gives what to say.
+    public mutating func goOn() -> String {
+        guard gate != nil else { return "" }
+        passed += 1
+        progress = measure(at: from)
+        said.insert(progress.step * 2)
+        said.insert(progress.step * 2 + 1)
+        return current.map { $0.now.isEmpty ? $0.text : $0.now } ?? ""
     }
 
     /// Goes on to the next step, for when the person took another way there.
     public mutating func skip() {
+        guard progress.stop == nil else { _ = goOn(); return }
         guard let next else { progress.hasArrived = true; return }
+        if case .stop = next.sign {
+            progress = measure(at: to)
+            reach()
+            return
+        }
         progress = measure(at: min(trip.path.length, next.at + 0.5))
         said.insert(progress.step * 2)
         said.insert(progress.step * 2 + 1)
@@ -81,7 +119,8 @@ public struct Guide: Sendable {
         p.at = at
         p.left = max(0, trip.path.length - at)
         let steps = trip.steps
-        p.step = steps.lastIndex { $0.at <= at + 0.01 && $0.sign != .arrive } ?? 0
+        // At a stop, the step is still the one that leads there
+        p.step = steps[..<(gate ?? steps.count)].lastIndex { $0.at <= at + 0.01 && $0.sign != .arrive } ?? 0
         if steps.indices.contains(p.step) {
             let s = steps[p.step]
             p.toNext = max(0, s.at + s.meters - at)
@@ -108,6 +147,7 @@ public struct Guide: Sendable {
 
     private mutating func speech(speed: Double) -> String? {
         if progress.hasArrived { return "You have arrived" }
+        if progress.stop != nil { return "You are at " + (next?.text ?? "the stop") }
         guard let next else { return nil }
         let n = progress.step + 1
         if let current, !current.stops.isEmpty {
@@ -124,6 +164,7 @@ public struct Guide: Sendable {
             guard said.insert(n * 2 + 1).inserted else { return nil }
             said.insert(n * 2)
             if case .ride = next.sign { return next.text }
+            if case .stop = next.sign { return nil }
             return next.sign == .arrive ? nil : next.now.isEmpty ? next.text : next.now
         }
         // Not when the turn was only just before

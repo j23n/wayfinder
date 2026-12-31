@@ -4,7 +4,6 @@ import WayfinderKit
 /// The panel on the way: how long it still takes, and when pulled up, the steps and the options.
 struct GuidanceView: View {
     @Environment(AppModel.self) private var model
-    let place: Place
     /// Whether the panel only has room for the time and the options.
     @State private var isLow = true
 
@@ -12,7 +11,7 @@ struct GuidanceView: View {
         if let guide = model.guide {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if guide.progress.hasArrived { arrived } else {
+                    if guide.progress.hasArrived { arrived } else if let stop = guide.progress.stop { atStop(stop, guide) } else {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(Units.duration(left(guide))).font(.title2.bold())
@@ -56,8 +55,23 @@ struct GuidanceView: View {
         .accessibilityHidden(true)
     }
 
+    /// Waits until the person goes on, by the button or by leaving along the route.
+    @ViewBuilder private func atStop(_ number: Int, _ guide: Guide) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(guide.next?.text ?? "").font(.title3.bold()).lineLimit(1)
+                Text("\(model.settings.units.distance(guide.progress.left)) to go after this stop").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+            Button("End") { model.endGuiding() }.buttonStyle(BoxButton(isWide: false))
+            Button("Go on") { model.goOn() }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
+        }
+        StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
+    }
+
     private var arrived: some View {
-        HStack {
+        let place = model.destination
+        return HStack {
             Text(place.title).font(.title3.bold()).lineLimit(2)
             Spacer()
             if place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
@@ -83,7 +97,7 @@ struct Banner: View {
                 Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            if !p.hasArrived, !p.isOff { more }
+            if !p.hasArrived, !p.isOff, p.stop == nil { more }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
@@ -104,6 +118,7 @@ struct Banner: View {
     private var title: String {
         let p = guide.progress
         if p.hasArrived { return "You have arrived" }
+        if let stop = p.stop { return "You’re at stop \(stop)" }
         if p.isOff { return guide.trip.mode == .transit ? "Off the route" : "New route" }
         if isRiding, let n = p.stopsLeft { return n == 1 ? "1 stop" : "\(n) stops" }
         return model.settings.units.distance(p.toNext)
@@ -114,6 +129,7 @@ struct Banner: View {
         if p.hasArrived { return guide.trip.steps.last.map { String($0.text.dropFirst("Arrive at ".count)) } ?? "" }
         if p.isOff { return guide.trip.mode == .transit ? "Go back to the line on the map" : "Looking for another way" }
         if isRiding { return "Get off at " + (guide.current?.stops.last?.name ?? "") }
+        if case .stop(let n) = guide.next?.sign { return (p.stop == nil ? "Stop \(n): " : "") + (guide.next?.text ?? "") }
         if let line = guide.next?.line, let first = guide.next?.stops.first { return "Take the \(line.ref.isEmpty ? line.name : line.ref) at \(Units.clock(first.time, in: model.zone)) from \(first.name)" }
         return guide.next?.text ?? ""
     }

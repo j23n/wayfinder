@@ -15,6 +15,48 @@ import Testing
         return p.places.search(q, from: p.info.start.coordinate, now: date(now), zone: TimeZone(identifier: p.info.timezone)!)
     }
 
+    /// What the app offers when the person taps the search field.
+    @Test(arguments: [("Groceries", "supermarket"), ("Cafés", "cafe"), ("Restaurants", "restaurant"), ("Bakeries", "bakery"), ("Bars", "bar"),
+                      ("Pharmacies", "pharmacy"), ("Toilets", "toilets"), ("Cash", "atm")])
+    func knowsTheCategories(_ word: String, _ kind: String) throws {
+        let read = bologna.places.read(word)
+        #expect(read.kinds.first == kind && read.rest.isEmpty)
+        #expect(!bologna.places.search(word, from: bologna.info.start.coordinate).isEmpty)
+    }
+
+    /// A café there is called "Bar", kilometers away.
+    @Test func aKindIsNotAFarName() throws {
+        let hits = bologna.places.search("bar", from: bologna.info.start.coordinate)
+        #expect(hits.first?.place.kindID == "bar" && (hits.first?.distance ?? 9999) < 500)
+    }
+
+    @Test func findsAStopByItsName() throws {
+        let a = bologna.info.start.coordinate, path = Path([a.moved(300, bearing: 300), a.moved(2500, bearing: 120)])
+        #expect(bologna.places.search("Basilica di San Domenico", along: path).first?.place.name == "Basilica di San Domenico")
+    }
+
+    @Test func findsStopsAlongTheWay() throws {
+        let a = bologna.info.start.coordinate, path = Path([a, a.moved(4000, bearing: 100)])
+        let hits = bologna.places.search("Cafés", along: path)
+        #expect(hits.count == 40 && zip(hits, hits.dropFirst()).allSatisfy { $0.distance <= $1.distance })
+        #expect((hits.last?.distance ?? 999) < 300)
+        // Not only around the start
+        #expect(hits.contains { $0.place.coordinate.distance(to: a) > 2000 })
+        #expect(bologna.places.search("Giardini Margherita", along: path).first?.place.name.contains("Margherita") == true)
+    }
+
+    @Test func remembersTheLastSearches() throws {
+        var r = Recents()
+        for i in 0 ..< 12 { r.add(search: "Search \(i)") }
+        r.add(search: " search 5 ")
+        r.add(search: "  ")
+        #expect(r.searches.count == 10 && r.searches.prefix(2) == ["search 5", "Search 11"])
+        r.add(place: .point(Coordinate(lat: 1, lon: 1)))
+        r.add(place: .point(Coordinate(lat: 1, lon: 1), name: "Home"))
+        #expect(r.places.map(\.name) == ["Home"])
+        #expect(try JSONDecoder().decode(Recents.self, from: JSONEncoder().encode(r)) == r)
+    }
+
     @Test func readsKindsInSeveralLanguages() {
         for (q, kind) in [("café", "cafe"), ("Cafes", "cafe"), ("coff", "cafe"), ("somewhere to fix my bike", "bike_repair"), ("farmacia", "pharmacy"), ("boulangerie", "bakery"), ("bookshops", "bookshop"), ("fermata", "bus_stop"), ("swimming pool", "swimming")] {
             #expect(bologna.places.read(q).kinds.first == kind, "\(q)")

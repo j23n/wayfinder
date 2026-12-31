@@ -8,19 +8,46 @@ import WayfinderKit
 @MainActor @Observable
 final class AppModel {
     enum Screen: Hashable {
-        case home, layers
-        case place(Place), directions(Place), navigation(Place), review(Place), edit(Place)
+        case home, layers, directions, navigation
+        case place(Place), review(Place), edit(Place)
+        /// Looking for a place for the directions, in a list or on the map.
+        case choose(Spot), pickOnMap(Spot)
 
         var place: Place? {
             switch self {
-            case .home, .layers: nil
-            case .place(let p), .directions(let p), .navigation(let p), .review(let p), .edit(let p): p
+            case .place(let p), .review(let p), .edit(let p): p
+            default: nil
+            }
+        }
+
+        /// The sizes that the panel can have.
+        var sizes: [Size] {
+            switch self {
+            case .home: [.bar, .middle, .large]
+            case .pickOnMap: [.button]
+            case .choose: [.middle, .large]
+            default: [.small, .middle, .large]
             }
         }
     }
 
-    /// How much of an iPhone's screen the panel takes.
-    enum Size: CaseIterable { case small, low, middle, large }
+    /// Where the directions lead from, through or to.
+    enum End: Hashable {
+        case here
+        case place(Place)
+    }
+
+    /// What the person is about to choose for the directions.
+    enum Spot: Hashable {
+        case from, to, newStop
+        /// Its place among the ends.
+        case stop(Int)
+
+        var isStop: Bool { self != .from && self != .to }
+    }
+
+    /// How much of an iPhone's screen the panel takes. The bar only has the search field.
+    enum Size: CaseIterable { case bar, small, button, middle, large }
 
     struct Notice: Equatable {
         var text: String
@@ -40,7 +67,9 @@ final class AppModel {
 
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
-    var size = Size.low
+    var size = Size.bar
+    /// How high the directions are above the fold: everything up to the button that starts them.
+    var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
     var showsSettings = false
     /// The list menu for the place on screen.
     var choosesList = false
@@ -107,6 +136,7 @@ final class AppModel {
     /// The person moved the map.
     func mapMoved(to c: Coordinate) {
         follows = false
+        if case .pickOnMap = screen { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
     }
 
@@ -142,8 +172,10 @@ final class AppModel {
         case .home, .layers:
             if settings.showsSaved { out = store.saved.all.map { MapMark($0.place, icon: "saved", name: $0.place.title) } }
         case .place(let p), .review(let p), .edit(let p): out = [MapMark(p, icon: "target")]
-        case .directions(let p), .navigation(let p):
-            out = [MapMark(p, icon: "target")]
+        case .directions, .navigation, .choose, .pickOnMap:
+            for (i, end) in ends.enumerated().reversed() where i > 0 {
+                out.append(MapMark(place(of: end), icon: i == ends.count - 1 ? "target" : "pin-\(i)", order: i == ends.count - 1 ? 1 : 100 - i))
+            }
             if let trip {
                 if guide == nil, let first = trip.path.points.first { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
                 for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.name, isPin: false)) } }
@@ -153,9 +185,9 @@ final class AppModel {
     }
 
     var lines: [MapLine] {
-        guard let trip, screen.place != nil else { return [] }
+        guard let trip else { return [] }
         switch screen {
-        case .directions, .navigation: return MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
+        case .directions, .navigation, .choose, .pickOnMap: return MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
         default: return []
         }
     }
@@ -177,10 +209,16 @@ final class AppModel {
 
     func dropPin(at c: Coordinate) {
         guard guide == nil, let pack = library.pack(at: c) else { return }
+        if case .pickOnMap = screen { return }
         change(to: pack)
-        var p = Place.point(c)
-        if let street = pack.places.near(c) { p.street = street.name; p.city = street.city }
-        open(p)
+        open(point(at: c, in: pack))
+    }
+
+    private func point(at c: Coordinate, in pack: Pack, isNamed: Bool = false) -> Place {
+        let street = pack.places.near(c)
+        var p = Place.point(c, name: isNamed ? street?.name ?? "" : "")
+        if let street { p.street = isNamed ? "" : street.name; p.city = street.city }
+        return p
     }
 
     // MARK: Going from screen to screen
@@ -214,11 +252,15 @@ final class AppModel {
         let was = stack.removeLast()
         switch screen {
         case .home:
-            size = query.isEmpty ? .low : .middle
+            size = query.isEmpty ? .bar : .middle
             if was != .layers { query.isEmpty ? move(.go(was.place?.coordinate ?? center, zoom: nil)) : showResults() }
+        case .directions:
+            size = .middle
+            showTrip()
         case .place(let p):
             size = .middle
             move(.go(p.coordinate, zoom: nil))
+        case .choose: size = .large
         default: size = .middle
         }
     }
@@ -227,7 +269,7 @@ final class AppModel {
         if guide != nil { stopGuiding() }
         query = ""
         stack = [.home]
-        size = .low
+        size = .bar
     }
 
     // MARK: A line at the bottom of the panel
@@ -261,16 +303,28 @@ final class AppModel {
         openOnly ? hits.filter { $0.place.openingHours?.isOpen(at: Date(), in: zone) == true } : hits
     }
 
+    /// Opens a result, and remembers the search that found it.
+    func openResult(_ place: Place) {
+        if !Category.all.contains(where: { $0.label == query }) { settings.recents.add(search: query) }
+        open(place)
+    }
+
     private func search() {
         searching?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let area else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = center, places = area.places, zone = zone
+        let origin = center, places = area.places, zone = zone, others = library.packs.filter { $0.id != area.id }.map(\.places)
         searching = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let found = await Task.detached(priority: .userInitiated) { places.search(text, from: origin, zone: zone, guess: Guesser.kinds) }.value
+            let found = await Task.detached(priority: .userInitiated) {
+                let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+                // Another map can have the town of that name, or the only place that fits
+                let away = others.map { $0.search(text, from: origin, zone: zone) }
+                let towns = away.flatMap { $0 }.filter { $0.place.kind.group == "place" && $0.place.name.compare(text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+                return found.isEmpty ? away.first { !$0.isEmpty } ?? [] : towns + found
+            }.value
             guard !Task.isCancelled else { return }
             hits = found
             isSearching = false
@@ -281,6 +335,7 @@ final class AppModel {
     private func showResults() {
         guard screen == .home, !shown.isEmpty else { return }
         // The first few: one far away shouldn't zoom the map out
+        if let one = shown.first, one.distance > 50000 { move(.go(one.place.coordinate, zoom: 13)); return }
         let first = shown.prefix(8), near = first.filter { $0.distance < max(1500, (first.first?.distance ?? 0) * 3) }
         move(.show((near.isEmpty ? Array(first) : Array(near)).map(\.place.coordinate), maxZoom: 16))
     }
@@ -320,13 +375,17 @@ final class AppModel {
     private(set) var ways: [TravelMode: Way] = [:]
     /// Which of the departures.
     var departure = 0 { didSet { if departure != oldValue { showTrip() } } }
-    /// Where directions start. Nil for the person's location.
-    private(set) var origin: Place?
+    /// Where the way starts, the stops, and where it ends. Without an end, the person is about to choose it.
+    private(set) var ends: [End] = [.here]
     private var finding: [TravelMode: Task<Void, Never>] = [:]
+    static let mostStops = 8
 
-    var start: Place {
-        if let origin { return origin }
-        if let here { return .point(here, name: "your location") }
+    var destination: Place { place(of: ends.last ?? .here) }
+
+    /// The person's location, or the middle of the area when they aren't there.
+    func place(of end: End) -> Place {
+        if case .place(let p) = end { return p }
+        if let here { return .point(here, name: "Your location") }
         return .point(center, name: area?.info.start.name ?? "")
     }
 
@@ -338,14 +397,122 @@ final class AppModel {
     }
 
     func directions(to place: Place) {
-        stack.append(.directions(place))
+        settings.recents.add(place: place)
+        ends = [.here, .place(place)]
+        stack.append(.directions)
         size = .middle
         findWays()
     }
 
-    func startFrom(_ place: Place?) {
-        origin = place
-        if case .directions = screen { findWays() } else if let place { say("Directions start at " + place.title, button: "Undo") { [weak self] in self?.origin = nil } }
+    func directions(from place: Place) {
+        settings.recents.add(place: place)
+        ends = [.place(place)]
+        choose(.to)
+    }
+
+    // MARK: The ends and the stops of the way
+
+    func choose(_ spot: Spot) {
+        spotQuery = ""
+        stack.append(.choose(spot))
+        size = .large
+    }
+
+    func set(_ spot: Spot, to end: End) {
+        if case .place(let p) = end { settings.recents.add(place: p) }
+        var all = ends
+        switch spot {
+        case .to where all.count == 1: all.append(end)
+        case .newStop: all.insert(end, at: max(1, all.count - 1))
+        case .from, .to, .stop:
+            let i = if case .stop(let n) = spot { n } else { spot == .from ? 0 : all.count - 1 }
+            guard all.indices.contains(i) else { return }
+            // From here to here is nowhere, so the other end moves
+            if all.count == 2, all[1 - i] == end { all[1 - i] = all[i] }
+            all[i] = end
+        }
+        while case .choose = screen { stack.removeLast() }
+        while case .pickOnMap = screen { stack.removeLast() }
+        while case .choose = screen { stack.removeLast() }
+        if screen != .directions { stack.append(.directions) }
+        size = .middle
+        change(to: all)
+    }
+
+    func removeEnd(at i: Int) {
+        guard ends.count > 2, ends.indices.contains(i) else { return }
+        var all = ends
+        all.remove(at: i)
+        change(to: all)
+    }
+
+    func moveEnd(from i: Int, to j: Int) {
+        guard i != j, ends.indices.contains(i), ends.indices.contains(j) else { return }
+        var all = ends
+        all.insert(all.remove(at: i), at: j)
+        change(to: all)
+    }
+
+    func swapEnds() { change(to: ends.reversed()) }
+
+    private func change(to all: [End]) {
+        guard all != ends || ways.isEmpty else { return }
+        ends = all
+        findWays()
+    }
+
+    /// The point in the middle of the map, while the person moves the map to choose one.
+    private(set) var picked: Coordinate?
+
+    var pickedPlace: Place? { picked.flatMap { c in library.pack(at: c).map { point(at: c, in: $0, isNamed: true) } } }
+
+    func pickOnMap(_ spot: Spot) {
+        let c = switch spot {
+        case .from: place(of: ends[0]).coordinate
+        case .to: destination.coordinate
+        case .stop(let i): place(of: ends[min(i, ends.count - 1)]).coordinate
+        case .newStop: trip.map { $0.path.point(at: $0.path.length / 2) } ?? center
+        }
+        picked = c
+        stack.append(.pickOnMap(spot))
+        size = .button
+        move(.go(c, zoom: 16))
+    }
+
+    /// The search for an end or a stop.
+    var spotQuery = "" { didSet { if spotQuery != oldValue { searchSpot() } } }
+    private(set) var spotHits: [Hit] = []
+    private(set) var isSearchingSpot = false
+    private var searchingSpot: Task<Void, Never>?
+
+    private func searchSpot() {
+        searchingSpot?.cancel()
+        let text = spotQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case .choose(let spot) = screen, !text.isEmpty, let places = area?.places else { spotHits = []; isSearchingSpot = false; return }
+        isSearchingSpot = true
+        let origin = center, zone = zone, path = spot.isStop ? trip?.path : nil
+        searchingSpot = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let found = await Task.detached(priority: .userInitiated) {
+                path.map { places.search(text, along: $0, zone: zone, guess: Guesser.kinds) } ?? places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+            }.value
+            guard !Task.isCancelled else { return }
+            spotHits = found
+            isSearchingSpot = false
+        }
+    }
+
+    /// The last places and the saved ones that this map has and the way doesn't.
+    var knownPlaces: [Place] {
+        var seen = Set(ends.map { place(of: $0).id })
+        return (settings.recents.places + store.saved.all.map(\.place)).filter { area?.info.box.contains($0.coordinate) == true && seen.insert($0.id).inserted }.prefix(20).map { $0 }
+    }
+
+    /// "Café, 90 m from your route" for a stop, and how far it is for an end.
+    func offRoute(_ place: Place) -> String {
+        guard case .choose(let spot) = screen, spot.isStop, let path = trip?.path, let off = path.nearest(to: place.coordinate)?.off else { return away(place) }
+        return off < 30 ? "on your route" : settings.units.distance(off) + " from your route"
     }
 
     func choose(_ mode: TravelMode) {
@@ -362,12 +529,12 @@ final class AppModel {
     }
 
     private func findWays(only: TravelMode? = nil) {
-        guard let place = screen.place, let area else { return }
+        guard ends.count > 1, let area else { return }
         departure = 0
         for mode in only.map({ [$0] }) ?? TravelMode.allCases {
             finding[mode]?.cancel()
             ways[mode] = .looking
-            let question = DirectionsEngine.Question(from: start.coordinate, to: place.coordinate, name: place.title, mode: mode, options: settings.options, miles: settings.miles)
+            let question = question(from: place(of: ends[0]).coordinate, after: 0, mode: mode)
             finding[mode] = Task {
                 let way = await answer(question, in: area)
                 guard !Task.isCancelled else { return }
@@ -377,12 +544,20 @@ final class AppModel {
         }
     }
 
+    /// - Parameter passed: how many stops the person has behind them.
+    private func question(from c: Coordinate, after passed: Int, mode: TravelMode, heading: Double? = nil) -> DirectionsEngine.Question {
+        func name(_ end: End) -> String { if case .here = end, here != nil { "your location" } else { place(of: end).title } }
+        let stops = ends.dropFirst().dropLast().dropFirst(passed).map { DirectionsEngine.Stop(coordinate: place(of: $0).coordinate, name: name($0)) }
+        return DirectionsEngine.Question(from: c, to: destination.coordinate, name: name(ends.last ?? .here), stops: stops, firstStop: passed + 1, mode: mode,
+                                         options: settings.options, miles: settings.miles, heading: heading)
+    }
+
     private func answer(_ question: DirectionsEngine.Question, in area: Pack) async -> Way {
         do { return .found(try await engine.trips(question, in: area)) } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
     }
 
     private func showTrip() {
-        guard case .directions = screen, let trip else { return }
+        guard screen == .directions, let trip else { return }
         move(.show(trip.path.points, maxZoom: 17))
     }
 
@@ -399,6 +574,8 @@ final class AppModel {
     private var preview: Task<Void, Never>?
     private var lastAt = 0.0
     private var isAskingAgain = false
+    /// The stops that were behind the person when the way on screen was found.
+    private var passedBefore = 0
 
     /// Whether the way on screen starts where the person is.
     var startsHere: Bool {
@@ -407,10 +584,11 @@ final class AppModel {
     }
 
     func startGuiding() {
-        guard let trip, let place = screen.place else { return }
+        guard let trip, screen == .directions else { return }
+        passedBefore = 0
         isPreview = !startsHere
         guide = Guide(trip, units: settings.units)
-        stack.append(.navigation(place))
+        stack.append(.navigation)
         size = .small
         follows = true
         isOverview = false
@@ -449,6 +627,25 @@ final class AppModel {
         ride(after: 0.4)
     }
 
+    /// Leaves a stop.
+    func goOn() {
+        guard var g = guide, let stop = g.progress.stop else { return }
+        size = .small
+        isOverview = false
+        follows = true
+        // The timetable goes on while the person is at a stop
+        if g.trip.mode == .transit, !isPreview, let c = here ?? g.next.map({ _ in g.progress.place }) {
+            passedBefore = stop
+            newRoute(from: c)
+            return
+        }
+        voice.say(g.goOn())
+        guide = g
+        lastAt = g.progress.at
+        if isPreview { runPreview() }
+        ride(after: 0.6)
+    }
+
     func toggleOverview() {
         isOverview.toggle()
         follows = !isOverview
@@ -474,20 +671,24 @@ final class AppModel {
         let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed)
         guide = g
         if let text { voice.say(text) }
-        if g.progress.hasArrived { size = .small }
+        if g.progress.hasArrived || g.progress.stop != nil { size = .small }
         if g.needsNewRoute, !isAskingAgain { newRoute(from: c, heading: fix.course >= 0 ? fix.course : nil) }
         ride(after: 1)
     }
 
     private func newRoute(from c: Coordinate? = nil, heading: Double? = nil) {
-        guard let g = guide, let place = screen.place, let area, g.trip.mode != .transit else { return }
+        guard let g = guide, let area, g.trip.mode != .transit || g.progress.stop != nil else { return }
         isAskingAgain = true
-        let question = DirectionsEngine.Question(from: c ?? g.progress.place, to: place.coordinate, name: place.title, mode: g.trip.mode, options: settings.options,
-                                                 miles: settings.miles, heading: heading ?? g.progress.heading)
+        if g.trip.mode != .transit { passedBefore += g.passed }
+        let question = question(from: c ?? g.progress.place, after: passedBefore, mode: g.trip.mode, heading: heading ?? g.progress.heading)
         Task {
             let way = await answer(question, in: area)
             isAskingAgain = false
-            guard guide != nil, case .found(let all) = way, let trip = all.first else { return }
+            guard guide != nil else { return }
+            guard case .found(let all) = way, let trip = all.first else {
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here in the next few hours.") }
+                return
+            }
             guide = Guide(trip, units: settings.units)
             lastAt = 0
             if isPreview { runPreview() }
@@ -525,7 +726,7 @@ final class AppModel {
             var at = self?.guide?.progress.at ?? 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived else { return }
+                guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
                 let limit = Double(g.progress.limit ?? 50) / 3.6
                 let speed = trip.mode == .car ? min(limit * 0.94, g.progress.toNext < 60 ? 6 : g.progress.toNext < 140 ? 10 : 40) : pace
                 at = min(trip.path.length, at + speed * hurry * (g.current?.line != nil ? 6 : 1))

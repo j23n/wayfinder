@@ -11,10 +11,18 @@ actor DirectionsEngine {
     private var engines: [String: (folder: URL, engine: Valhalla)] = [:]
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "directions")
 
+    struct Stop: Hashable, Sendable {
+        var coordinate: Coordinate
+        var name: String
+    }
+
     struct Question: Hashable, Sendable {
         var from: Coordinate
         var to: Coordinate
         var name: String
+        var stops: [Stop] = []
+        /// The number of the first of the stops.
+        var firstStop = 1
         var mode: TravelMode
         var options = RouteOptions()
         var miles = false
@@ -25,7 +33,8 @@ actor DirectionsEngine {
 
     /// One way for walking, bikes and cars; a few departures for public transport.
     func trips(_ q: Question, in pack: Pack) throws -> [Trip] {
-        guard pack.info.box.contains(q.from), pack.info.box.contains(q.to) else { throw DirectionsProblem.outside }
+        guard ([q.from, q.to] + q.stops.map(\.coordinate)).allSatisfy(pack.info.box.contains) else { throw DirectionsProblem.outside }
+        guard q.stops.isEmpty else { return try throughStops(q, in: pack) }
         guard q.mode == .transit else { return [try street(q, in: pack)] }
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: pack.info.timezone) ?? .current
@@ -47,6 +56,52 @@ actor DirectionsEngine {
         }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
+    }
+
+    /// Finds the way to each stop, and joins them.
+    private func throughStops(_ q: Question, in pack: Pack) throws -> [Trip] {
+        let to = q.stops + [Stop(coordinate: q.to, name: q.name)]
+        let legs = to.indices.map { i in
+            var leg = q
+            (leg.from, leg.to, leg.name, leg.stops) = (i == 0 ? q.from : to[i - 1].coordinate, to[i].coordinate, to[i].name, [])
+            if i > 0 { leg.heading = nil }
+            return leg
+        }
+        let names = q.stops.map(\.name)
+        guard q.mode == .transit else {
+            guard let trip = Trip(try legs.map { try street($0, in: pack) }, stops: names, from: q.firstStop) else { throw DirectionsProblem.noWay }
+            return [trip]
+        }
+        // Each departure goes on with the first one after it arrives
+        var chains: [[Trip]] = [[]]
+        for leg in legs {
+            var next: [[Trip]] = []
+            for chain in chains {
+                try Task.checkCancellation()
+                var leg = leg
+                leg.leaving = chain.last?.arrive ?? q.leaving
+                guard let options = try? rideOrWalk(leg, in: pack) else { continue }
+                next += (chains.count == 1 ? options : Array(options.prefix(1))).map { chain + [$0] }
+            }
+            chains = next
+        }
+        let all = chains.compactMap { Trip($0, stops: names, from: q.firstStop) }, trips = all.filter { !$0.rides.isEmpty }
+        guard !trips.isEmpty else { throw all.isEmpty ? DirectionsProblem.noWay : .walkingIsFaster }
+        return trips
+    }
+
+    /// The next journeys, the one that arrives first in front. Between two stops, walking is often faster.
+    private func rideOrWalk(_ q: Question, in pack: Pack) throws -> [Trip] {
+        let rides = (try? trips(q, in: pack)) ?? [], first = rides.compactMap(\.arrive).min()
+        if q.from.distance(to: q.to) < 3000, let walk = try? street(Question(from: q.from, to: q.to, name: q.name, mode: .walk, options: q.options), in: pack) {
+            let arrive = q.leaving.addingTimeInterval(walk.seconds)
+            if arrive <= first ?? .distantFuture {
+                let leg = Journey.Leg.walk(from: q.from, to: q.to, toName: q.name, meters: walk.meters, seconds: walk.seconds)
+                return [Trip(Journey(leave: q.leaving, arrive: arrive, legs: [leg]), to: q.name, walks: [0: walk], zone: TimeZone(identifier: pack.info.timezone) ?? .current)]
+            }
+        }
+        guard !rides.isEmpty else { throw DirectionsProblem.noWay }
+        return rides.sorted { $0.arrive ?? .distantFuture < $1.arrive ?? .distantFuture }
     }
 
     private func street(_ q: Question, in pack: Pack) throws -> Trip {

@@ -98,6 +98,17 @@ struct Chip: View {
     }
 }
 
+/// What people often look for.
+struct Category: Identifiable {
+    let emoji: String
+    /// The app also searches for it.
+    let label: String
+    var id: String { label }
+
+    static let all = [Category(emoji: "🛒", label: "Groceries"), Category(emoji: "☕️", label: "Cafés"), Category(emoji: "🍽️", label: "Restaurants"), Category(emoji: "🥐", label: "Bakeries"),
+                      Category(emoji: "🍺", label: "Bars"), Category(emoji: "💊", label: "Pharmacies"), Category(emoji: "🚻", label: "Toilets"), Category(emoji: "🏧", label: "Cash")]
+}
+
 struct Line: View {
     var body: some View { Rectangle().fill(Theme.line).frame(height: 1) }
 }
@@ -157,6 +168,7 @@ extension Sign {
         case .arrive: "flag.fill"
         case .roundabout: "arrow.trianglehead.counterclockwise"
         case .ride(let mode): Self.symbol(of: mode)
+        case .stop(let n): "\(n).circle.fill"
         }
     }
 
