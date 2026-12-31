@@ -1,4 +1,5 @@
 import SwiftUI
+import WayfinderKit
 
 /// Wayfinder's colors.
 enum Theme {
@@ -13,6 +14,24 @@ enum Theme {
     static let red = Color(red: 0xa3 / 255, green: 0x34 / 255, blue: 0x1f / 255)
     static let green = Color(red: 0x1f / 255, green: 0x7a / 255, blue: 0x4d / 255)
     static let road = Color(red: 0xb4 / 255, green: 0x53 / 255, blue: 0x09 / 255)
+
+    static let accentHex = "B3126B"
+
+    /// What a stretch of a bike route is like.
+    static func wayHex(_ way: WayKind) -> String {
+        switch way {
+        case .path: "1F7A4D"
+        case .quiet: "2B55A3"
+        case .road: "B45309"
+        }
+    }
+
+    /// A line's own color, unless it's too light to see.
+    static func lineHex(_ line: Journey.Line) -> String {
+        guard let v = UInt32(line.color, radix: 16), line.color.count == 6 else { return "2B55A3" }
+        let light = 0.3 * Double(v >> 16 & 255) + 0.59 * Double(v >> 8 & 255) + 0.11 * Double(v & 255)
+        return light > 190 ? "2B55A3" : line.color
+    }
 
     /// A kind's group on the map and in lists. The same as in Resources/Style/style.json.
     static func group(_ name: String) -> Color {
