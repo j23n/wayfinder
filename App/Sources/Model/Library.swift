@@ -24,7 +24,7 @@ final class Library {
 
     var bytes: Int { packs.reduce(0) { $0 + $1.info.bytes } }
 
-    func pack(at c: Coordinate) -> Pack? { packs.first { $0.info.box.contains(c) } }
+    func pack(at c: Coordinate) -> Pack? { packs.first { $0.info.contains(c) } }
 
     func pack(_ id: String) -> Pack? { packs.first { $0.id == id } }
 

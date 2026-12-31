@@ -14,6 +14,12 @@ struct Questions: Decodable {
     /// Points to list the departures at.
     var stops: [[Double]]
     var searches: [String]
+    /// Places to look for any departure at: latitude, longitude and how many meters around.
+    var served: [[Double]]?
+    /// Unix times to look at them from.
+    var hours: [Double]?
+    /// Departures from the operators' files: latitude, longitude and Unix time.
+    var expected: [[Double]]?
 }
 
 struct Answers: Encodable {
@@ -23,6 +29,10 @@ struct Answers: Encodable {
     var departures: [[String: Int]] = []
     /// Whether each search found something.
     var searches: [Bool] = []
+    /// Whether anything leaves from each of the places.
+    var served: [Bool] = []
+    /// Whether the timetable has each of the departures.
+    var expected: [Bool] = []
 }
 
 do {
@@ -43,6 +53,14 @@ do {
                 for d in timetable.departures(near: Coordinate(lat: s[0], lon: s[1]), within: 200, after: time, limit: 200) { count[d.line.mode, default: 0] += 1 }
             }
             answers.departures.append(count)
+        }
+        answers.served = (questions.served ?? []).map { s in
+            let at = Coordinate(lat: s[0], lon: s[1])
+            return (questions.hours ?? []).contains { !timetable.departures(near: at, within: s[2], after: Date(timeIntervalSince1970: $0), limit: 1).isEmpty }
+        }
+        answers.expected = (questions.expected ?? []).map { e in
+            let time = Date(timeIntervalSince1970: e[2] - 61)
+            return timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: 60, after: time, limit: 5000).contains { abs($0.time.timeIntervalSince1970 - e[2]) < 60 }
         }
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }

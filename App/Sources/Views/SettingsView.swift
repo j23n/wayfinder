@@ -312,6 +312,7 @@ private struct AboutView: View {
                 Text("TPER and Marconi Express, CC BY 3.0 IT")
                 Text("Roma Mobilità, CC BY-SA")
                 Text("Trenitalia, from Italy's National Access Point")
+                if let url = URL(string: "https://transitous.org/sources/") { Link("Every region's operators and their licenses, at Transitous", destination: url) }
             }
             Section("Made with") {
                 Text("MapLibre Native, BSD 2-Clause")

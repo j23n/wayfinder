@@ -99,15 +99,16 @@ struct MapView: UIViewRepresentable {
         }
 
         /// Where there are detailed maps. The style frames them, and grays out the world around them.
-        private func draw(_ boxes: [Box], in style: MLNStyle) {
-            let shapes = boxes.map { b in
-                var corners = [(b.south, b.west), (b.south, b.east), (b.north, b.east), (b.north, b.west), (b.south, b.west)].map { CLLocationCoordinate2D(latitude: $0.0, longitude: $0.1) }
-                return MLNPolygonFeature(coordinates: &corners, count: UInt(corners.count))
+        private func draw(_ maps: [PackInfo], in style: MLNStyle) {
+            let polygons = maps.flatMap(\.polygons)
+            let shapes = polygons.map { lines in
+                let holes = lines.dropFirst().map { MLNPolygon(coordinates: $0.map(\.location), count: UInt($0.count)) }
+                return MLNPolygonFeature(coordinates: lines[0].map(\.location), count: UInt(lines[0].count), interiorPolygons: holes)
             }
             (style.source(withIdentifier: "maps") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
             // A detailed map has its own names of towns
-            guard !boxes.isEmpty else { return }
-            let rings = boxes.map { [[[$0.west, $0.south], [$0.east, $0.south], [$0.east, $0.north], [$0.west, $0.north], [$0.west, $0.south]]] }
+            guard !polygons.isEmpty else { return }
+            let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
             let isTown: [Any] = ["==", ["get", "t"], "city"]
             (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
         }
@@ -147,7 +148,7 @@ struct MapView: UIViewRepresentable {
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
             shownOverlays = nil
-            draw(model.library.packs.map(\.info.box), in: style)
+            draw(model.library.packs.map(\.info), in: style)
             draw(marks, in: style)
             draw(lines, in: style)
             draw(overlays, in: style)

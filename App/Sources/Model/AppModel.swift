@@ -113,7 +113,7 @@ final class AppModel {
 
     var zone: TimeZone { area.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current }
     /// The person's own position, if it's in the area.
-    var here: Coordinate? { location.coordinate.flatMap { c in area?.info.box.contains(c) == true ? c : nil } }
+    var here: Coordinate? { location.coordinate.flatMap { c in area?.info.contains(c) == true ? c : nil } }
     /// Where the person moved the map to, in the area.
     private var looked: Coordinate?
     /// What search puts first is near here: the person, or what they look at when that's another area. Without an
@@ -165,7 +165,7 @@ final class AppModel {
         follows = false
         if case .pickOnMap = screen { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
-        if area?.info.box.contains(c) == true { looked = c }
+        if area?.info.contains(c) == true { looked = c }
     }
 
     func goToMyLocation() {
@@ -384,7 +384,7 @@ final class AppModel {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info.box), waits = isTyping
+        let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info), waits = isTyping
         searching = Task {
             let found = await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
@@ -654,7 +654,7 @@ final class AppModel {
     /// The last places and the saved ones that this map has and the way doesn't.
     var knownPlaces: [Place] {
         var seen = Set(ends.compactMap { place(of: $0)?.id })
-        return (settings.recents.places + store.saved.all.map(\.place)).filter { area?.info.box.contains($0.coordinate) == true && seen.insert($0.id).inserted }.prefix(20).map { $0 }
+        return (settings.recents.places + store.saved.all.map(\.place)).filter { area?.info.contains($0.coordinate) == true && seen.insert($0.id).inserted }.prefix(20).map { $0 }
     }
 
     /// "Café, 90 m from your route" for a stop, and how far it is for an end.

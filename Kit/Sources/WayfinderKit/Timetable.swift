@@ -71,6 +71,8 @@ public final class Timetable: @unchecked Sendable {
         public var name: String
         /// The last day it was published for, such as 2027-06-12.
         public var last: String
+        /// Whether it has so few of the area's trips that it may end without the others.
+        public var isMinor: Bool?
     }
 
     /// How long walks take, from the first place to each of the others or, when `back`, from each of them to it.
@@ -98,9 +100,15 @@ public final class Timetable: @unchecked Sendable {
 
     // MARK: After the last day
 
+    /// The last day that every important timetable was published for.
+    public var last: String? {
+        let main = feeds.filter { $0.isMinor != true }
+        return (main.isEmpty ? feeds : main).map(\.last).min()
+    }
+
     /// How many weeks to look back for a day after the first timetable has ended, so that every operator's lines are there.
     private func weeksPast(_ date: Date) -> Int {
-        guard let last = feeds.map(\.last).min() else { return 0 }
+        guard let last else { return 0 }
         let p = last.split(separator: "-").compactMap { Int($0) }
         guard p.count == 3, let end = calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return 0 }
         let days = calendar.dateComponents([.day], from: end, to: calendar.startOfDay(for: date)).day ?? 0

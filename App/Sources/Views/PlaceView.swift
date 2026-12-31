@@ -186,7 +186,7 @@ struct OldTimetable: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if let feeds = model.area?.timetable?.feeds, let last = feeds.map(\.last).min(), let day = try? Date(last, strategy: .iso8601.year().month().day()) {
+        if let last = model.area?.timetable?.last, let day = try? Date(last, strategy: .iso8601.year().month().day()) {
             Text("The timetable ended in \(day.formatted(.dateTime.month(.wide).year())). These are the times of its last week.").font(.footnote).foregroundStyle(Theme.muted)
         }
     }

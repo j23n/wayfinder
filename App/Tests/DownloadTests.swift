@@ -23,16 +23,30 @@ import WayfinderKit
         (info.id, info.name, info.date) = (id, id.capitalized, date)
         if let box { info.bbox = box }
         var files: [Catalog.File] = []
-        for path in try FileManager.default.subpathsOfDirectory(atPath: source.path) {
-            var isFolder: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: source.appending(path: path).path, isDirectory: &isFolder), !isFolder.boolValue else { continue }
-            var data = path == "manifest.json" ? try JSONEncoder().encode(info) : try Data(contentsOf: source.appending(path: path))
+        for path in try FileManager.default.contentsOfDirectory(atPath: source.path) {
+            let isFolder = path == "timetable"
+            var data = path == "manifest.json" ? try JSONEncoder().encode(info) : isFolder ? try tar(source.appending(path: path)) : try Data(contentsOf: source.appending(path: path))
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), url = web.appending(path: hash)
             if path == damaged { data = data.dropLast(1) }
             try data.write(to: url)
-            files.append(Catalog.File(path: path, url: url, download: data.count, sha256: hash))
+            files.append(Catalog.File(path: path, url: url, download: data.count, sha256: hash, isFolder: isFolder ? true : nil))
         }
         try JSONEncoder().encode(Catalog(maps: [Catalog.Map(info: info, files: files)])).write(to: list)
+    }
+
+    /// A tar file with everything in a folder, as pipeline/publish.py makes it.
+    private func tar(_ folder: URL) throws -> Data {
+        var out = Data()
+        for path in try FileManager.default.subpathsOfDirectory(atPath: folder.path) {
+            guard let data = try? Data(contentsOf: folder.appending(path: path)) else { continue }
+            var head = [UInt8](repeating: 0, count: 512)
+            func put(_ text: String, at place: Int) { head.replaceSubrange(place ..< place + text.utf8.count, with: Array(text.utf8)) }
+            put(path, at: 0)
+            put(String(format: "%011o", data.count), at: 124)
+            put("0", at: 156)
+            out += head + data + [UInt8](repeating: 0, count: (512 - data.count % 512) % 512)
+        }
+        return out + [UInt8](repeating: 0, count: 1024)
     }
 
     private func wait(for m: AppModel, _ id: String) async throws {

@@ -7,16 +7,18 @@ public struct Catalog: Codable, Hashable, Sendable {
 
     /// One file of a map. It's compressed with gzip on the way.
     public struct File: Codable, Hashable, Sendable {
-        /// Its place in the map's folder, such as timetable/tt.bin.
+        /// Its place in the map's folder, such as places.sqlite.
         public var path: String
         public var url: URL
         /// How much there is to download, in bytes.
         public var download: Int
         /// The SHA-256 of what's downloaded, in hex. Files with the same one are the same.
         public var sha256: String
+        /// Whether it's a tar file with a whole folder, because a host has room for so many files only.
+        public var isFolder: Bool?
 
-        public init(path: String, url: URL, download: Int, sha256: String) {
-            (self.path, self.url, self.download, self.sha256) = (path, url, download, sha256)
+        public init(path: String, url: URL, download: Int, sha256: String, isFolder: Bool? = nil) {
+            (self.path, self.url, self.download, self.sha256, self.isFolder) = (path, url, download, sha256, isFolder)
         }
     }
 
@@ -37,10 +39,8 @@ public struct Catalog: Codable, Hashable, Sendable {
 
         /// Names become folders and files, so they can't lead anywhere else.
         var isSafe: Bool {
-            let isPlain = { (text: Substring) in !text.isEmpty && !text.hasPrefix(".") && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) } }
-            return isPlain(info.id[...]) && info.bbox.count == 4 && files.contains { $0.path == "manifest.json" } && files.allSatisfy { file in
-                file.path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy(isPlain) && file.sha256.count == 64 && isPlain(file.sha256[...])
-            }
+            isPlain(info.id[...]) && info.bbox.count == 4 && files.contains { $0.path == "manifest.json" }
+                && files.allSatisfy { isPlainPath($0.path) && $0.sha256.count == 64 && isPlain($0.sha256[...]) }
         }
     }
 
@@ -67,22 +67,77 @@ extension PackInfo {
     public func isNewer(than other: PackInfo) -> Bool { (format, date) > (other.format, other.date) }
 }
 
-/// Unpacks a gzip file into another file, a piece at a time.
-public func unpack(_ source: URL, to target: URL) throws {
-    guard let file = gzopen(source.path, "rb") else { throw Pack.Problem.damaged(source.lastPathComponent) }
-    defer { gzclose(file) }
-    guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
-    let out = try FileHandle(forWritingTo: target)
-    defer { try? out.close() }
-    var piece = [UInt8](repeating: 0, count: 1 << 20)
-    while true {
-        let count = gzread(file, &piece, UInt32(piece.count))
-        guard count >= 0 else { throw Pack.Problem.damaged(source.lastPathComponent) }
-        if count == 0 { break }
-        try out.write(contentsOf: piece[0 ..< Int(count)])
+private func isPlain(_ text: Substring) -> Bool {
+    !text.isEmpty && !text.hasPrefix(".") && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) }
+}
+
+private func isPlainPath(_ text: String) -> Bool { text.split(separator: "/", omittingEmptySubsequences: false).allSatisfy(isPlain) }
+
+/// A gzip file that is read a piece at a time.
+private final class Packed {
+    private let file: gzFile
+    private let name: String
+    private var piece = [UInt8](repeating: 0, count: 1 << 20)
+
+    init(_ url: URL) throws {
+        name = url.lastPathComponent
+        guard let file = gzopen(url.path, "rb") else { throw Pack.Problem.damaged(name) }
+        self.file = file
     }
-    // A file that ends too early only says so here
-    var status: Int32 = 0
-    _ = gzerror(file, &status)
-    guard status == Z_OK || status == Z_STREAM_END else { throw Pack.Problem.damaged(source.lastPathComponent) }
+
+    deinit { gzclose(file) }
+
+    /// The next bytes, fewer than asked for only at the end.
+    func read(_ most: Int) throws -> ArraySlice<UInt8> {
+        let count = Int(gzread(file, &piece, UInt32(min(most, piece.count))))
+        guard count >= 0 else { throw Pack.Problem.damaged(name) }
+        if count < most, count < piece.count {
+            // A file that ends too early only says so here
+            var status: Int32 = 0
+            _ = gzerror(file, &status)
+            guard status == Z_OK || status == Z_STREAM_END else { throw Pack.Problem.damaged(name) }
+        }
+        return piece[0 ..< count]
+    }
+
+    /// Writes the next bytes into a new file, all when there is no count.
+    func write(_ count: Int = .max, to target: URL) throws {
+        guard FileManager.default.createFile(atPath: target.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
+        let out = try FileHandle(forWritingTo: target)
+        defer { try? out.close() }
+        var left = count
+        while left > 0 {
+            let piece = try read(left)
+            if piece.isEmpty {
+                if count == .max { return }
+                throw Pack.Problem.damaged(name)
+            }
+            try out.write(contentsOf: piece)
+            left -= piece.count
+        }
+    }
+}
+
+/// Unpacks a gzip file into another file.
+public func unpack(_ source: URL, to target: URL) throws { try Packed(source).write(to: target) }
+
+/// Unpacks a tar file, packed with gzip, into a new folder. It has only files with short, plain names, as publish.py writes them.
+public func unpackFolder(_ source: URL, to folder: URL) throws {
+    let packed = try Packed(source), damaged = Pack.Problem.damaged(source.lastPathComponent)
+    while true {
+        let head = Array(try packed.read(512))
+        guard head.count == 512 else { throw damaged }
+        // Empty blocks end it. A file that ends too early says so behind them
+        if head[0] == 0 {
+            while try !packed.read(1 << 20).isEmpty {}
+            return
+        }
+        let text = { (range: Range<Int>) in String(decoding: head[range].prefix { $0 != 0 && $0 != 32 }, as: UTF8.self) }
+        let path = text(0 ..< 100)
+        guard isPlainPath(path), let size = Int(text(124 ..< 136), radix: 8), size >= 0, head[156] == UInt8(ascii: "0") else { throw damaged }
+        let target = folder.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try packed.write(size, to: target)
+        _ = try packed.read((512 - size % 512) % 512)
+    }
 }
