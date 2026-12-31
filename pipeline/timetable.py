@@ -32,6 +32,24 @@ def last_day(path):
     return datetime.datetime.strptime(max(found), "%Y%m%d").date().isoformat()
 
 
+def early_ends(path, last):
+    """The lines on rails whose trips end more than a week before the file does. An operator may not have published them yet."""
+    z = zipfile.ZipFile(path)
+    rows = lambda name: csv.DictReader(io.TextIOWrapper(z.open(name), "utf-8-sig")) if name in z.namelist() else []
+    day = lambda text: datetime.datetime.strptime(text, "%Y%m%d").date()
+    ends = {r["service_id"]: day(r["end_date"]) for r in rows("calendar.txt")}
+    for r in rows("calendar_dates.txt"):
+        if r["exception_type"] == "1":
+            ends[r["service_id"]] = max(day(r["date"]), ends.get(r["service_id"], datetime.date.min))
+    lines, found = {r["route_id"]: r["route_short_name"] or r["route_long_name"] for r in rows("routes.txt") if r["route_type"] in ("0", "1", "2")}, {}
+    for t in rows("trips.txt"):
+        if t["route_id"] in lines and t["service_id"] in ends:
+            line = lines[t["route_id"]]
+            found[line] = max(ends[t["service_id"]], found.get(line, datetime.date.min))
+    limit = datetime.date.fromisoformat(last) - datetime.timedelta(days=7)
+    return {line: end.isoformat() for line, end in sorted(found.items()) if end < limit}
+
+
 def build(feeds, area, out, work, run):
     w, s, e, n = area["bbox"]
     ready = os.path.join(work, "timetables")
@@ -52,6 +70,8 @@ def build(feeds, area, out, work, run):
                 "--drop-single-stop-trips", "--drop-too-fast-trips", "--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}", "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ends.append({"name": feed["name"], "last": last_day(path)})
         print(f"  {feed['name']}: until {ends[-1]['last']}", flush=True)
+        for line, end in early_ends(path, ends[-1]["last"]).items() if path.endswith(".zip") else []:
+            print(f"  WARNING: {line} only until {end}. Look for a newer file before you publish the map.", flush=True)
     today = datetime.date.today()
     days = (datetime.date.fromisoformat(max(x["last"] for x in ends)) - today).days + 2
     with open(os.path.join(work, "nigiri.log"), "w") as log:

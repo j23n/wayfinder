@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds one area's offline map, everything the app needs for it, into App/Maps/<area> or Maps/<area>.
+"""Builds one area's offline map, everything the app needs for it, into TestMaps/<area> or Maps/<area>.
 
     pipeline/build.py gordes                      downloads the OpenStreetMap extract first
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
@@ -196,10 +196,10 @@ def main():
     p.add_argument("--date", help="the day the OpenStreetMap file is from, when it doesn't say")
     p.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
-    p.add_argument("--out", help="the folder for the map's folder: App/Maps for a map that comes with the app, else Maps")
+    p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     a = p.parse_args()
-    inside = os.path.join(ROOT, "App/Maps")
-    a.out = a.out or (inside if os.path.isdir(os.path.join(inside, a.area)) else os.path.join(ROOT, "Maps"))
+    tests = os.path.join(ROOT, "TestMaps")
+    a.out = a.out or (tests if os.path.isdir(os.path.join(tests, a.area)) else os.path.join(ROOT, "Maps"))
     area = next(x for x in json.load(open(os.path.join(HERE, "areas.json"))) if x["id"] == a.area)
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)

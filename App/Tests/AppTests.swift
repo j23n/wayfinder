@@ -5,10 +5,12 @@ import UIKit
 import WayfinderKit
 @testable import Wayfinder
 
-@MainActor @Suite struct AppTests {
-    private func model() throws -> AppModel {
-        let name = "test-" + UUID().uuidString
-        return AppModel(support: .temporaryDirectory.appending(path: name), defaults: try #require(UserDefaults(suiteName: name)), location: LocationService(isLive: false))
+// One after the other, because the drawn map's tiles come from the maps of the last model
+@MainActor @Suite(.serialized) struct AppTests {
+    private func model(hasMaps: Bool = true) throws -> AppModel {
+        let name = "test-" + UUID().uuidString, support = URL.temporaryDirectory.appending(path: name)
+        if hasMaps { try TestMaps.put(in: support) }
+        return AppModel(support: support, defaults: try #require(UserDefaults(suiteName: name)), location: LocationService(isLive: false))
     }
 
     private func wait(_ seconds: Double = 20, until done: () -> Bool) async throws {
@@ -19,10 +21,27 @@ import WayfinderKit
         }
     }
 
-    @Test func comesWithTwoMaps() throws {
+    @Test func startsWithoutAMap() async throws {
+        let m = try model(hasMaps: false)
+        #expect(m.library.packs.isEmpty && m.area == nil && m.size == .middle)
+        // The world's towns are there, but no directions
+        m.query = "Florence"
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        let florence = try #require(m.hits.first).place
+        #expect(florence.name == "Firenze" && !m.hasMap(at: florence.coordinate))
+        m.openResult(florence)
+        #expect(m.screen == .place(florence))
+        m.goHome()
+        #expect(m.size == .middle)
+    }
+
+    @Test func opensMaps() throws {
         let m = try model()
-        #expect(Set(m.library.packs.map(\.id)) == ["gordes", "bologna"])
-        #expect(m.library.problems.isEmpty && m.library.packs.allSatisfy { $0.isBuiltIn && $0.timetable != nil })
+        #expect(Set(m.library.packs.map(\.id)) == ["gordes", "bologna"] && m.size == .bar)
+        #expect(m.library.problems.isEmpty && m.library.packs.allSatisfy { $0.timetable != nil })
+        for pack in m.library.packs { try m.library.delete(pack) }
+        #expect(m.area == nil && m.size == .middle)
+        #expect(FileManager.default.fileExists(atPath: TestMaps.folder.appending(path: "gordes/manifest.json").path))
     }
 
     @Test func theMapFindsItsFiles() async throws {
@@ -77,7 +96,7 @@ import WayfinderKit
         #expect(m.screen == .place(florence) && m.area?.id == "bologna")
         m.toggleSaved(florence)
         #expect(m.store.saved.list(of: florence.id) != nil)
-        // The map in the app has its own Gordes
+        // One of the maps has its own Gordes
         m.goHome()
         m.query = "Gordes"
         try await wait { !m.isSearching && m.hits.first?.place.name == "Gordes" }

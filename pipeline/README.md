@@ -9,7 +9,7 @@ pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
 ```
 
-It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that comes with the app goes into `App/Maps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
+It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
 
 ## What is in a map
 
@@ -47,7 +47,7 @@ The app frames the area of each map and grays out the world around it. For that,
 
 ## Publishing
 
-`make publish` puts every map in `App/Maps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.
+`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
 - Every file is packed with gzip and named by its SHA-256. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
@@ -70,9 +70,11 @@ The app frames the area of each map and grays out the world around it. For that,
 | Rome | Roma Mobilità: Atac and four smaller operators | February 3, 2027 |
 | | Trenitalia, all of Italy | June 12, 2027 |
 
-Their addresses are in `areas.json`. A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+Their addresses are in `areas.json`. A build warns when a train, metro or tram line ends more than a week before the rest of its file. Rome's file of December 31, 2026, had no metro after that day.
 
-What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome are missing too. Buses that only come when called are left out too, when their file has no real times.
+A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+
+What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome and the Metromare train to Ostia are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 

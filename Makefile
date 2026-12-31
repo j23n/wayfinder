@@ -17,8 +17,8 @@ help:
 	@echo "make test          the package's tests (macOS and Linux)"
 	@echo "make build         the app for the iOS Simulator, unsigned"
 	@echo "make test-app      the app's tests in the iOS Simulator, and pictures of it in screenshots/"
-	@echo "make maps          builds the maps in App/Maps again from OpenStreetMap (pipeline/README.md)"
-	@echo "make publish       puts the maps in App/Maps and Maps where the app downloads them (pipeline/README.md)"
+	@echo "make maps          builds the maps in TestMaps again from OpenStreetMap (pipeline/README.md)"
+	@echo "make publish       puts the maps in TestMaps and Maps where the app downloads them (pipeline/README.md)"
 	@echo "make ci-linux | ci-macos   what CI runs"
 
 bootstrap: tools project

@@ -112,6 +112,9 @@ final class Downloads {
     /// The map to download that covers a point.
     func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.box.contains(c) } }
 
+    /// The maps that are being downloaded for the first time.
+    var onTheWay: [Catalog.Map] { others.filter { states[$0.id] != nil } }
+
     /// What is newer than a map on this device.
     func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
 
@@ -178,7 +181,7 @@ final class Downloads {
 
     /// The downloaded files of a map on this device, by their SHA-256.
     private func known(_ id: String) -> [String: URL] {
-        guard let pack = library.pack(id), !pack.isBuiltIn else { return [:] }
+        guard let pack = library.pack(id) else { return [:] }
         return Self.sources(in: pack.folder)
     }
 

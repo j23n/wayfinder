@@ -39,8 +39,6 @@ public final class Pack: Sendable, Identifiable {
 
     public let info: PackInfo
     public let folder: URL
-    /// Came inside the app, so it can't be deleted.
-    public let isBuiltIn: Bool
     public let places: PlaceIndex
     public let timetable: Timetable?
     private let tiles: Database
@@ -48,7 +46,7 @@ public final class Pack: Sendable, Identifiable {
     public var id: String { info.id }
     public var directionsFile: URL { folder.appendingPathComponent("routing.tar") }
 
-    public init(folder: URL, isBuiltIn: Bool = false) throws {
+    public init(folder: URL) throws {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
               let head = try? JSONDecoder().decode([String: Lenient].self, from: data), let format = head["format"]?.int else { throw Problem.notAMap }
         guard format <= Self.format else { throw Problem.needsNewerApp }
@@ -59,7 +57,6 @@ public final class Pack: Sendable, Identifiable {
         }
         self.info = info
         self.folder = folder
-        self.isBuiltIn = isBuiltIn
         do {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)

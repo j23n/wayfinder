@@ -57,10 +57,6 @@ targets:
       - path: App/Resources/Glyphs
         type: folder
         buildPhase: resources
-      # The maps that come with the app, as they are (pipeline/README.md).
-      - path: App/Maps
-        type: folder
-        buildPhase: resources
     dependencies:
       # Before WayfinderKit, which uses the system's SQLite: SyncKit needs SQLCipher's.
       - package: SyncKit
@@ -110,7 +106,11 @@ targets:
   WayfinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [App/Tests]
+    sources:
+      - path: App/Tests
+      - path: TestMaps
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Wayfinder
     settings:
@@ -121,7 +121,11 @@ targets:
   WayfinderUITests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [App/UITests]
+    sources:
+      - path: App/UITests
+      - path: TestMaps
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Wayfinder
     settings:

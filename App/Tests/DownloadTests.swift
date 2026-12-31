@@ -9,13 +9,15 @@ import WayfinderKit
     private let folder = URL.temporaryDirectory.appending(path: "downloads-" + UUID().uuidString)
     private var list: URL { folder.appending(path: "maps.json") }
 
-    private func model() throws -> AppModel {
-        AppModel(support: folder.appending(path: "Support"), defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), maps: list)
+    private func model(hasMaps: Bool = true) throws -> AppModel {
+        let support = folder.appending(path: "Support")
+        if hasMaps { try TestMaps.put(in: support) }
+        return AppModel(support: support, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), maps: list)
     }
 
     /// Offers Bologna's map under another name or date. The files aren't packed, which unpacking lets through.
     private func offer(_ id: String, date: String, box: [Double]? = nil, damaged: String? = nil) throws {
-        let source = try #require(Bundle.main.resourceURL).appending(path: "Maps/bologna"), web = folder.appending(path: "Web")
+        let source = TestMaps.folder.appending(path: "bologna"), web = folder.appending(path: "Web")
         try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
         var info = try Pack(folder: source).info
         (info.id, info.name, info.date) = (id, id.capitalized, date)
@@ -55,7 +57,7 @@ import WayfinderKit
         try await wait(for: m, "elsewhere")
         #expect(m.downloads.states.isEmpty && m.downloads.others.isEmpty)
         let old = try #require(m.library.pack("elsewhere"))
-        #expect(!old.isBuiltIn && old.timetable != nil && m.downloads.update(of: old) == nil)
+        #expect(old.timetable != nil && m.downloads.update(of: old) == nil)
 
         // It is still there the next time, and an update only takes what's new
         m = try model()
@@ -71,7 +73,19 @@ import WayfinderKit
         #expect(!FileManager.default.fileExists(atPath: old.folder.path))
 
         try m.library.delete(try #require(m.library.pack("elsewhere")))
-        #expect(m.library.packs.count == 2 && m.area?.isBuiltIn == true && m.downloads.others.count == 1)
+        #expect(m.library.packs.count == 2 && m.area != nil && m.downloads.others.count == 1)
+    }
+
+    @Test func theFirstMapShows() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("elsewhere", date: "2026-12-21")
+        let m = try model(hasMaps: false)
+        await m.downloads.load()
+        #expect(m.downloads.onTheWay.isEmpty)
+        m.downloads.start(try #require(m.downloads.others.first))
+        #expect(m.downloads.onTheWay.map(\.id) == ["elsewhere"] && m.size == .middle)
+        try await wait(for: m, "elsewhere")
+        #expect(m.area?.id == "elsewhere" && m.size == .bar && m.downloads.onTheWay.isEmpty)
     }
 
     @Test func offersTheMapOfATownWithoutOne() async throws {
@@ -95,16 +109,16 @@ import WayfinderKit
         try offer("bologna", date: "2027-01-21", damaged: "places.sqlite")
         let m = try model()
         await m.downloads.load()
-        let builtIn = try #require(m.library.pack("bologna"))
-        m.downloads.start(try #require(m.downloads.update(of: builtIn)))
+        let old = try #require(m.library.pack("bologna"))
+        m.downloads.start(try #require(m.downloads.update(of: old)))
         try await wait(for: m, "bologna")
-        #expect(m.downloads.states["bologna"] == .failed(.damaged) && m.library.pack("bologna")?.isBuiltIn == true)
+        #expect(m.downloads.states["bologna"] == .failed(.damaged) && m.library.pack("bologna")?.info.date == old.info.date)
 
         // The next try only needs the damaged file
         try offer("bologna", date: "2027-01-21")
         m.downloads.start(try #require(m.downloads.maps?.first))
         try await wait(for: m, "bologna")
-        #expect(m.downloads.states.isEmpty && m.library.pack("bologna")?.isBuiltIn == false)
+        #expect(m.downloads.states.isEmpty && m.library.pack("bologna")?.info.date == "2027-01-21")
     }
 
     @Test func aStoppedDownloadLeavesNothing() async throws {
