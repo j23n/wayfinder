@@ -51,8 +51,8 @@ private struct Line {
         guard let first = all.first, all.contains(where: { $0.distance(to: first) > 10 }) else { return nil }
         var trail = Trail(id: "g" + TrailLine.hash(all), name: name.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, line: TrailLine(joined.map { Self.simple($0.map(\.at)) }))
         if let heights = heights(joined) {
-            let measured = Climb.measure(heights)
-            (trail.heights, trail.climb, trail.descent) = (Climb.few(measured.even), measured.up, measured.down)
+            let measured = TrailHeights.measure(heights)
+            (trail.heights, trail.ascent, trail.descent) = (TrailHeights.few(measured.even), measured.up, measured.down)
         }
         return trail
     }
@@ -75,7 +75,7 @@ private struct Line {
         }
         // Some apps write 0 for every point when they know none
         guard known.count > 1, known.count * 2 >= count, known.contains(where: { $0.height != 0 }) else { return nil }
-        let steps = max(1, Int((at / Climb.step(at)).rounded()))
+        let steps = max(1, Int((at / TrailHeights.step(at)).rounded()))
         var i = 0
         return (0 ... steps).map { n in
             let m = at * Double(n) / Double(steps)

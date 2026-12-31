@@ -233,7 +233,7 @@ public struct Saved: Codable, Hashable, Sendable {
             if s.isRenamed { p["original_name"] = s.trail.title }
             p[s.trail.isFromFile ? "trail_id" : "osm"] = s.id
             if let heights = s.trail.heights { p["heights"] = heights }
-            if let climb = s.trail.climb, let descent = s.trail.descent { (p["climb"], p["descent"]) = (climb, descent) }
+            if let ascent = s.trail.ascent, let descent = s.trail.descent { (p["ascent"], p["descent"]) = (ascent, descent) }
             return ["type": "Feature", "properties": p, "geometry": ["type": "MultiLineString", "coordinates": s.trail.line.parts.map { $0.points.map { [$0.lon, $0.lat] } }]]
         }
         return try JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features + lines], options: [.prettyPrinted, .sortedKeys])
@@ -296,7 +296,7 @@ extension Saved {
             // A trail from a file has the hash of the file's line, which has more points
             let own = (p["trail_id"] as? String).flatMap { $0.count == 17 && $0.hasPrefix("g") && $0.dropFirst().allSatisfy(\.isHexDigit) ? $0 : nil }
             var trail = Trail(id: osm ?? own ?? "g" + TrailLine.hash(line.parts.flatMap(\.points)), name: original ?? name, kind: (p["trail"] as? String).flatMap(Trail.Kind.init) ?? .hiking, line: line)
-            (trail.heights, trail.climb, trail.descent) = (p["heights"] as? [Int], p["climb"] as? Int, p["descent"] as? Int)
+            (trail.heights, trail.ascent, trail.descent) = (p["heights"] as? [Int], p["ascent"] as? Int, p["descent"] as? Int)
             return (trail, p["list"] as? String ?? "", original == nil ? "" : name)
         }
     }

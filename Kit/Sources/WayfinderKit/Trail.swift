@@ -14,9 +14,9 @@ public struct Trail: Codable, Hashable, Sendable, Identifiable {
         public var id: String
         public var name: String
         public var meters: Int
-        public var climb: Int?
+        public var ascent: Int?
 
-        public init(id: String, name: String, meters: Int, climb: Int? = nil) { (self.id, self.name, self.meters, self.climb) = (id, name, meters, climb) }
+        public init(id: String, name: String, meters: Int, ascent: Int? = nil) { (self.id, self.name, self.meters, self.ascent) = (id, name, meters, ascent) }
     }
 
     /// A point that a GPX file names, such as a hut.
@@ -37,7 +37,7 @@ public struct Trail: Codable, Hashable, Sendable, Identifiable {
     /// Meters above the sea, at even distances from its start to its end.
     public var heights: [Int]?
     /// Meters up and down, all together.
-    public var climb: Int?
+    public var ascent: Int?
     public var descent: Int?
     /// From 1, across countries, to 4, local.
     public var rank: Int?
@@ -129,7 +129,7 @@ extension Trail {
     /// About how long it takes, without breaks. On foot by the rule of DIN 33466, which signs in the Alps use: 4 km, 300 m
     /// up and 500 m down take an hour each, and the shorter of the two times counts half.
     public var seconds: Double {
-        let km = length / 1000, up = Double(climb ?? 0), down = Double(descent ?? 0)
+        let km = length / 1000, up = Double(ascent ?? 0), down = Double(descent ?? 0)
         switch kind {
         case .hiking:
             let flat = km / 4, steep = up / 300 + down / 500
@@ -173,7 +173,7 @@ extension Trail {
         let end = isLoop ? "the start" : (isBack ? from : to) ?? "the end of the trail"
         var trip = Trip(mode: kind.isBike ? .bike : .walk, path: path, seconds: seconds,
                         steps: [step, Step(sign: .arrive, text: "Arrive at " + end, at: path.length, meters: 0, seconds: 0)])
-        trip.climb = (isBack ? descent : climb).map(Double.init)
+        trip.ascent = (isBack ? descent : ascent).map(Double.init)
         trip.isTrail = true
         trip.heights = heights.map { isBack ? $0.reversed() : $0 }
         // A loop that starts somewhere else has its heights from there on
@@ -186,7 +186,7 @@ extension Trail {
 }
 
 /// The heights along a trail. pipeline/trails.py measures in the same way.
-public enum Climb {
+public enum TrailHeights {
     /// How far apart the measured heights are, in meters.
     static func step(_ length: Double) -> Double { max(5, min(50, length / 40)) }
 

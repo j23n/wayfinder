@@ -93,10 +93,10 @@ struct TrailView: View {
     private var stats: some View {
         HStack(alignment: .top, spacing: 8) {
             stat(units.distance(trail.length), "Length")
-            if let up = trail.climb { stat("\(up) m", "Up") }
-            if let down = trail.descent { stat("\(down) m", "Down") }
+            if let ascent = trail.ascent { stat(units.height(Double(ascent)), "Ascent") }
+            if let descent = trail.descent { stat(units.height(Double(descent)), "Descent") }
             // Nobody walks a trail of a week in one go
-            if trail.seconds < 24 * 3600, trail.stages == nil { stat(Units.duration(trail.seconds), trail.kind.isBike ? "By bike" : "On foot") }
+            if trail.seconds < 24 * 3600, trail.stages == nil { stat(Units.duration(trail.seconds), "Duration") }
         }
         .padding(.top, 16)
         .padding(.bottom, 14)
@@ -123,7 +123,7 @@ struct TrailView: View {
                         Text("\(i + 1)").font(.footnote.bold()).foregroundStyle(.white).frame(width: 26, height: 26).background(color, in: .circle)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(stage.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                            Text([units.distance(Double(stage.meters)), stage.climb.map { "\($0) m up" }].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted)
+                            Text([units.distance(Double(stage.meters)), stage.ascent.map { units.height(Double($0)) + " ascent" }].compactMap { $0 }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted).accessibilityHidden(true)
@@ -212,7 +212,7 @@ struct TrailView: View {
                     KindIcon(kind: p.place.kind)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(p.place.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        let detail = [p.place.name.isEmpty ? "" : p.place.kind.label, p.place.tags["ele"].flatMap(Double.init).map { "\(Int($0.rounded())) m" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
+                        let detail = [p.place.name.isEmpty ? "" : p.place.kind.label, p.place.tags["ele"].flatMap(Double.init).map(units.height) ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
                         if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1) }
                     }
                     Spacer(minLength: 8)
@@ -339,9 +339,9 @@ struct HeightProfile: View {
     var height: CGFloat = 84
 
     var body: some View {
-        let low = heights.min() ?? 0, high = heights.max() ?? 0
+        let low = heights.min() ?? 0, high = heights.max() ?? 0, units = model.settings.units
         VStack(spacing: 4) {
-            HStack { Text("Highest \(high) m"); Spacer(); Text("Lowest \(low) m") }
+            HStack { Text("Highest " + units.height(Double(high))); Spacer(); Text("Lowest " + units.height(Double(low))) }
             GeometryReader { g in
                 let shape = HeightShape(heights: heights, least: 80)
                 shape.fill(color.opacity(0.14))
@@ -356,7 +356,7 @@ struct HeightProfile: View {
         .font(.footnote)
         .foregroundStyle(Theme.muted)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Height along the trail, from \(low) to \(high) meters")
+        .accessibilityLabel("Height along the trail, from \(units.height(Double(low))) to \(units.height(Double(high)))")
     }
 
     private func dot(_ p: CGPoint, _ edge: Color, _ size: CGFloat) -> some View {
@@ -435,12 +435,12 @@ struct TrailIcon: View {
 }
 
 extension Trail {
-    /// "Hiking trail 509, 7.1 km, 285 m up, 2 h 30"
+    /// "Hiking trail 509, 7.1 km, 285 m ascent, 2 h 30"
     func summary(_ units: Units, kind showsKind: Bool = false) -> String {
         var parts: [String] = []
         if showsKind { parts.append(isFromFile ? "Your trail" : name.isEmpty ? label : [label, ref ?? ""].filter { !$0.isEmpty }.joined(separator: " ")) }
         parts.append(units.distance(length) + (isLoop ? " loop" : ""))
-        if let climb { parts.append("\(climb) m up") }
+        if let ascent { parts.append(units.height(Double(ascent)) + " ascent") }
         if let stages { parts.append("\(stages.count) stages") } else if seconds < 24 * 3600 { parts.append(Units.duration(seconds)) }
         return parts.joined(separator: ", ")
     }

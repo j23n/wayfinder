@@ -1,6 +1,6 @@
 """Writes trails.sqlite: the marked hiking trails and bike routes of one area, each with its line and what it's like.
 
-OpenStreetMap has a trail as a relation of ways. Few say how long they are or how much they climb, and some are wrong,
+OpenStreetMap has a trail as a relation of ways. Few say how long they are or how much they go up and down, and some are wrong,
 so both are measured here: from the line, and from the heights that the directions use.
 
 Each row has the trail as JSON, as the app's Trail.swift reads and saves it. A field keeps its meaning forever.
@@ -22,7 +22,6 @@ SAC = {"strolling": 1, "hiking": 1, "mountain_hiking": 2, "demanding_mountain_hi
        "demanding_alpine_hiking": 5, "difficult_alpine_hiking": 6}
 MAIN = {"", "main", "forward", "route", "outward"}  # Not the ways back, around or to it
 PAVED = {"paved", "asphalt", "concrete", "paving_stones", "sett", "cobblestone", "concrete:plates", "concrete:lanes", "metal", "wood", "bricks", "unhewn_cobblestone", "chipseal"}
-FAR = 300_000  # A trail that is longer gets no heights: that would take those of half a continent
 COLORS = {"black", "blue", "brown", "gray", "green", "orange", "purple", "red", "white", "yellow"}
 
 
@@ -119,7 +118,7 @@ class Heights:
     """Heights from files of one degree each. `fetch` gives the file of a degree of latitude and longitude, or None."""
 
     def __init__(self, fetch):
-        @functools.lru_cache(24)
+        @functools.lru_cache(8)
         def tile(lat, lon):
             path = fetch(lat, lon)
             if not path:
@@ -156,7 +155,7 @@ class Heights:
                     at.append(at[-1] + (meters(points[-1], p) if k else 0))
                 points.append(p)
         whole = at[-1]
-        if not 0 < whole <= FAR:
+        if whole <= 0:
             return None
         steps = max(1, round(whole / max(5, min(50, whole / 40))))
         where = np.linspace(0, whole, steps + 1)
@@ -298,7 +297,7 @@ class Trails:
         if found is not None:
             even, up, down = climb(found)
             few = even if len(even) <= 120 else even[np.linspace(0, len(even) - 1, 120).round().astype(int)]
-            out |= {"heights": [round(float(h)) for h in few], "climb": up, "descent": down}
+            out |= {"heights": [round(float(h)) for h in few], "ascent": up, "descent": down}
         out |= {"rank": RANKS.get(tags.get("network", "").split(":")[0], 4), "from": start, "to": end, "marks": marks(tags), "runBy": text(tags, "operator", most=200),
                 "website": text(tags, "website", "contact:website", "url", most=500), "about": text(tags, "description:en", "description"), "isCut": is_cut or None}
         dates = [d for d in (tags.get(k, "") for k in ("check_date", "survey:date", "survey_date")) if re.fullmatch(r"\d{4}-\d\d(-\d\d)?", d)]
@@ -350,8 +349,8 @@ def build(osm, area, out_path, fetch):
             continue
         for s in t.get("stages", []):
             stage = made.get(int(s["id"][1:]))
-            if stage and "climb" in stage:
-                s["climb"] = stage["climb"]
+            if stage and "ascent" in stage:
+                s["ascent"] = stage["ascent"]
         points = [p for part in trails.line(id)[0] for p in part]
         xs, ys = [p[0] for p in points], [p[1] for p in points]
         n = db.execute("INSERT INTO trail(id,name,kind,rank,west,south,east,north,data) VALUES(?,?,?,?,?,?,?,?,?)",

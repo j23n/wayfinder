@@ -23,7 +23,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(gpx.trails.count == 1 && trail.name == "Up the hill" && trail.kind == .hiking && trail.isFromFile)
         #expect(abs(trail.length - 2224) < 5)
         // Evening out takes a little off both ends
-        #expect((370 ... 400).contains(trail.climb ?? 0) && trail.descent == 0)
+        #expect((370 ... 400).contains(trail.ascent ?? 0) && trail.descent == 0)
         #expect(trail.points == [Trail.Point(name: "Hut & spring", coordinate: Coordinate(lat: 44.01, lon: 5))])
         // A straight line needs only its ends
         #expect(trail.line.parts.map(\.points.count) == [2])
@@ -42,7 +42,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(gpx.trails.map(\.name) == ["Holiday", "Holiday 2"])
         #expect(gpx.trails.map(\.line.parts.count) == [2, 1])
         #expect(gpx.trails.map(\.kind) == [.hiking, .mountainBiking])
-        #expect(gpx.trails[0].heights == nil && gpx.trails[0].climb == nil)
+        #expect(gpx.trails[0].heights == nil && gpx.trails[0].ascent == nil)
     }
 
     @Test func aFileWithOnlyPlaces() throws {
@@ -79,7 +79,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         let trail = try GPX(file("<wpt lat=\"44.01\" lon=\"5\"><name>Hut</name></wpt><trk><name>A &lt; B</name><type>cycling</type>" + track(0 ... 20) { Double($0) * 20 } + track(50 ... 60) { Double($0) * 5 } + "</trk>")).trails[0]
         let again = try GPX(trail.gpx()).trails[0]
         #expect(again.name == "A < B" && again.kind == .biking && again.line == trail.line && again.points == trail.points)
-        #expect(abs((again.climb ?? 0) - (trail.climb ?? 0)) < 30)
+        #expect(abs((again.ascent ?? 0) - (trail.ascent ?? 0)) < 30)
     }
 }
 
@@ -90,7 +90,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
     @Test func readsTheMapsTrails() throws {
         let trail = try #require(try search().trail("r3328048"))
         #expect(trail.name == "Circuito delle Faete di Rocca di Papa" && trail.ref == "509" && trail.kind == .hiking)
-        #expect(trail.climb == 285 && trail.descent == 293 && trail.heights?.count == 120)
+        #expect(trail.ascent == 285 && trail.descent == 293 && trail.heights?.count == 120)
         #expect(abs(trail.length - 7074) < 60)
         // It says that it's a loop, but it isn't
         #expect(!trail.isLoop && trail.canFollow && trail.marks == "White stripe on red")
@@ -145,7 +145,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
     }()
     private let straight: Trail = {
         var t = Trail(id: "r2", name: "Line", kind: .biking, line: TrailLine([[Coordinate(lat: 44, lon: 5), Coordinate(lat: 44.018, lon: 5)]]))
-        (t.from, t.to, t.climb, t.descent) = ("Low", "High", 200, 10)
+        (t.from, t.to, t.ascent, t.descent) = ("Low", "High", 200, 10)
         return t
     }()
 
@@ -178,10 +178,16 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
 
     @Test func fromItsEndATrailLeadsBack() throws {
         let end = Coordinate(lat: 44.0181, lon: 5), trip = try #require(straight.trip(from: end))
-        #expect(trip.path.points.first?.lat == 44.018 && trip.steps.last?.text == "Arrive at Low" && trip.climb == 10 && trip.mode == .bike)
+        #expect(trip.path.points.first?.lat == 44.018 && trip.steps.last?.text == "Arrive at Low" && trip.ascent == 10 && trip.mode == .bike)
         #expect(straight.trip(from: nil)?.steps.last?.text == "Arrive at High")
         // In the middle, it goes on the usual way
         #expect(straight.trip(from: Coordinate(lat: 44.012, lon: 5))?.path.points.first?.lat == 44)
+    }
+
+    @Test func bikeRoutesHaveHeightsToo() throws {
+        let bikes = try search().trails(near: nemi, TrailFilter(isBike: true)).map(\.trail)
+        #expect(!bikes.isEmpty && bikes.allSatisfy { ($0.heights?.count ?? 0) > 1 && $0.ascent != nil && $0.descent != nil })
+        #expect(Units().height(285.4) == "285 m" && Units(miles: true).height(285) == "935 ft")
     }
 
     @Test func offATrailTheGuideLeadsBack() throws {
@@ -244,7 +250,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         var other = Saved()
         #expect(try other.add(from: s.geoJSON()) == 2)
         #expect(Set(other.trails.keys) == Set(s.trails.keys) && other.title(of: straight) == "My ride")
-        #expect(other.trails["r2"]?.trail.kind == .biking && other.trails["r2"]?.trail.climb == 200 && other.trails["r2"]?.trail.line == straight.line)
+        #expect(other.trails["r2"]?.trail.kind == .biking && other.trails["r2"]?.trail.ascent == 200 && other.trails["r2"]?.trail.line == straight.line)
         #expect(try other.add(from: s.geoJSON()) == 0)
         // From another app
         let line = #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"title":"Walk"},"geometry":{"type":"LineString","coordinates":[[5,44,120],[5.01,44,130]]}}]}"#
