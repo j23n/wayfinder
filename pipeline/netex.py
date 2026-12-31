@@ -186,6 +186,13 @@ def write_times(write, trip, row, points, stops):
 
     # Some files list the 10th stop before the 2nd, and a few others number them wrongly. The right order is quicker
     row = min(row, sorted(row, key=lambda x: points.get(x[0], nowhere)[3]), key=takes)
+    if takes(row) >= 1440:
+        # The clock goes back. If the stops have the wrong order, that of their times is a shorter way. If not, a time is wrong
+        def way(row):
+            at = [stops[s][1:] for s in (points.get(x[0], nowhere)[0] for x in row) if s in stops]
+            return sum(math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0]))) for a, b in zip(at, at[1:]))
+
+        row = min(row, sorted(row, key=lambda x: x[1] or x[2]), key=way)
     for i, (point, arrive, leave) in enumerate(row):
         stop, on, off, _ = points.get(point, nowhere)
         if stop not in stops or not (arrive or leave):

@@ -180,12 +180,17 @@ class Netex(Case):
     def test_puts_stops_in_order(self):
         def written(clocks, order):
             rows = []
-            netex.write_times(type("", (), {"writerows": rows.extend}), "t", [(str(i), "", c) for i, c in clocks], {str(i): (f"s{i}", True, True, order(i)) for i, _ in clocks}, [f"s{i}" for i in range(20)])
+            netex.write_times(type("", (), {"writerows": rows.extend}), "t", [(str(i), "", c) for i, c in clocks], {str(i): (f"s{i}", True, True, order(i)) for i, _ in clocks}, {f"s{i}": ("", 45, i / 10) for i in range(20)})
             return [(r[3], r[1][:5]) for r in rows]
         # Italo lists its stops as 1, 10, 11, 2
         self.assertEqual(written([(1, "20:00:00"), (10, "04:00:00"), (11, "05:00:00"), (2, "21:00:00")], lambda i: i), [("s1", "20:00"), ("s2", "21:00"), ("s10", "28:00"), ("s11", "29:00")])
         # Another operator numbers them wrongly
         self.assertEqual(written([(1, "08:00:00"), (2, "09:00:00"), (3, "10:00:00")], lambda i: -i), [("s1", "08:00"), ("s2", "09:00"), ("s3", "10:00")])
+
+        # A third has its stops anywhere, with the right times
+        self.assertEqual(written([(1, "08:00:00"), (4, "11:00:00"), (2, "09:00:00"), (3, "10:00:00")], lambda i: 0), [("s1", "08:00"), ("s2", "09:00"), ("s3", "10:00"), ("s4", "11:00")])
+        # And here only one time is wrong
+        self.assertEqual(written([(1, "08:00:00"), (2, "09:00:00"), (3, "07:00:00"), (4, "11:00:00")], lambda i: i), [("s1", "08:00"), ("s2", "09:00"), ("s3", "09:00"), ("s4", "11:00")])
 
     def test_takes_the_part_of_a_line_between_two_stops(self):
         whole = [(45, 9 + i / 100) for i in range(11)]
