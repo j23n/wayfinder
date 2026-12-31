@@ -1,0 +1,110 @@
+import SwiftUI
+import UIKit
+import WayfinderKit
+
+/// The small pictures on the map. They are drawn when the map first asks for one, from the symbol that the same
+/// kind of place has everywhere else in the app.
+enum MapImages {
+    static func color(_ group: String) -> UIColor {
+        UIColor(Theme.group(group))
+    }
+
+    @MainActor static func image(named name: String) -> UIImage? {
+        if name.hasPrefix("poi-") {
+            let kind = Kind.named(String(name.dropFirst(4)))
+            return badge(kind.symbol, color(kind.group), size: kind.rank <= 3 ? 20 : 17)
+        }
+        if name.hasPrefix("pin-") { return numberedPin(String(name.dropFirst(4))) }
+        switch name {
+        case "saved": return badge("bookmark.fill", UIColor(Theme.accent), size: 24)
+        case "target": return target()
+        case "stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
+        case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)
+        case "oneway": return symbol("arrow.right", UIColor(Theme.muted), points: 10)
+        case "shield-motorway": return shield(UIColor(red: 0.17, green: 0.36, blue: 0.67, alpha: 1), nil)
+        case "shield-road": return shield(UIColor(red: 0.99, green: 0.93, blue: 0.70, alpha: 1), UIColor(red: 0.80, green: 0.68, blue: 0.36, alpha: 1))
+        default: return nil
+        }
+    }
+
+    private static func draw(_ size: CGSize, _ body: (CGContext, CGRect) -> Void) -> UIImage {
+        UIGraphicsImageRenderer(size: size).image { body($0.cgContext, CGRect(origin: .zero, size: size)) }
+    }
+
+    private static func symbol(_ name: String, _ color: UIColor, points: CGFloat) -> UIImage? {
+        let glyph = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: points, weight: .semibold))?.withTintColor(color, renderingMode: .alwaysOriginal)
+        guard let glyph else { return nil }
+        return draw(glyph.size) { _, r in glyph.draw(in: r) }
+    }
+
+    private static func badge(_ name: String, _ color: UIColor, size: CGFloat) -> UIImage {
+        draw(CGSize(width: size + 2, height: size + 2)) { c, r in
+            let circle = r.insetBy(dx: 1, dy: 1)
+            c.setFillColor(color.cgColor)
+            c.fillEllipse(in: circle)
+            c.setStrokeColor(UIColor.white.cgColor)
+            c.setLineWidth(1.5)
+            c.strokeEllipse(in: circle)
+            let glyph = symbol(name, .white, points: size * 0.46) ?? symbol("mappin", .white, points: size * 0.46)
+            guard let glyph else { return }
+            let k = min(1, size * 0.62 / max(glyph.size.width, glyph.size.height))
+            let s = CGSize(width: glyph.size.width * k, height: glyph.size.height * k)
+            glyph.draw(in: CGRect(x: r.midX - s.width / 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
+        }
+    }
+
+    private static func dot(_ fill: UIColor, _ edge: UIColor, size: CGFloat) -> UIImage {
+        draw(CGSize(width: size, height: size)) { c, r in
+            c.setFillColor(fill.cgColor)
+            c.setStrokeColor(edge.cgColor)
+            c.setLineWidth(3)
+            c.fillEllipse(in: r.insetBy(dx: 1.5, dy: 1.5))
+            c.strokeEllipse(in: r.insetBy(dx: 1.5, dy: 1.5))
+        }
+    }
+
+    /// A pin whose tip is at the bottom middle.
+    private static func pin(_ size: CGFloat, _ color: UIColor, _ content: (CGRect) -> Void) -> UIImage {
+        draw(CGSize(width: size + 4, height: size * 1.28 + 4)) { c, r in
+            let circle = CGRect(x: 2, y: 2, width: size, height: size)
+            let path = UIBezierPath()
+            path.addArc(withCenter: CGPoint(x: circle.midX, y: circle.midY), radius: size / 2, startAngle: .pi * 0.75, endAngle: .pi * 0.25, clockwise: true)
+            path.addQuadCurve(to: CGPoint(x: r.midX, y: r.maxY - 2), controlPoint: CGPoint(x: circle.midX + size * 0.12, y: circle.maxY))
+            path.addQuadCurve(to: path.bounds.isEmpty ? .zero : CGPoint(x: circle.midX - size / 2 * cos(.pi / 4), y: circle.midY + size / 2 * sin(.pi / 4)), controlPoint: CGPoint(x: circle.midX - size * 0.12, y: circle.maxY))
+            path.close()
+            c.setShadow(offset: CGSize(width: 0, height: 1), blur: 2, color: UIColor.black.withAlphaComponent(0.25).cgColor)
+            color.setFill()
+            path.fill()
+            c.setShadow(offset: .zero, blur: 0, color: nil)
+            UIColor.white.setStroke()
+            path.lineWidth = 1.5
+            path.stroke()
+            content(circle)
+        }
+    }
+
+    private static func numberedPin(_ text: String) -> UIImage {
+        pin(26, UIColor(Theme.accent)) { circle in
+            let s = NSAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: text.count > 1 ? 12 : 14, weight: .bold), .foregroundColor: UIColor.white])
+            let size = s.size()
+            s.draw(at: CGPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2))
+        }
+    }
+
+    private static func target() -> UIImage {
+        pin(32, UIColor(Theme.accent)) { circle in
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: circle.insetBy(dx: 10.5, dy: 10.5)).fill()
+        }
+    }
+
+    private static func shield(_ fill: UIColor, _ edge: UIColor?) -> UIImage {
+        let image = draw(CGSize(width: 18, height: 14)) { _, r in
+            let p = UIBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 3)
+            fill.setFill()
+            p.fill()
+            if let edge { edge.setStroke(); p.lineWidth = 1; p.stroke() }
+        }
+        return image.resizableImage(withCapInsets: UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5))
+    }
+}

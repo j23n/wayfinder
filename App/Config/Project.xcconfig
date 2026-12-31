@@ -1,0 +1,7 @@
+// Every target and configuration, under project.yml's own settings. The owner's signing settings come from
+// Signing.xcconfig at the root, which git ignores (j23n/apple-ci README.md, "Signing").
+
+APP_BUNDLE_IDENTIFIER = com.j23n.wayfinder
+DEVELOPMENT_TEAM =
+
+#include? "../../Signing.xcconfig"
