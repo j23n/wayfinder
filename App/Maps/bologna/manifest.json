@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "id": "bologna",
+  "name": "Bologna",
+  "country": "Italy",
+  "bbox": [
+    11.12,
+    44.33,
+    11.62,
+    44.64
+  ],
+  "start": {
+    "name": "Piazza Maggiore",
+    "lat": 44.49381,
+    "lon": 11.34293
+  },
+  "timezone": "Europe/Rome",
+  "date": "2026-12-21",
+  "sizes": {
+    "map": 14155776,
+    "directions": 30832640,
+    "places": 11350016,
+    "timetable": 4677632
+  },
+  "timetables": [
+    "TPER",
+    "Marconi Express"
+  ]
+}
