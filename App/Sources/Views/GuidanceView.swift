@@ -51,6 +51,7 @@ struct GuidanceView: View {
         HStack {
             Text(place.title).font(.title3.bold()).lineLimit(2)
             Spacer()
+            if place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
             Button("Done") { model.goHome() }.buttonStyle(BoxButton(fill: Theme.ink, ink: .white, isWide: false))
         }
     }

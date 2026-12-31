@@ -11,11 +11,11 @@ struct PanelView: View {
             switch model.screen {
             case .home: HomeView()
             case .layers: LayersView()
-            case .place(let place): PlaceView(place: place).id(place.id)
+            case .place(let place): PlaceView(place: model.community.fixed(place)).id(place.id)
             case .directions(let place): DirectionsView(place: place)
             case .navigation(let place): GuidanceView(place: place)
-            case .review(let place): Text(place.title)
-            case .edit(let place): Text(place.title)
+            case .review(let place): ReviewView(place: place)
+            case .edit(let place): FixView(place: place)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

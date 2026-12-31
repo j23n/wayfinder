@@ -31,6 +31,7 @@ final class AppModel {
     let library: Library
     let settings: Settings
     let store: SavedStore
+    let community: Community
     let location: LocationService
     let voice = Voice()
     private let engine = DirectionsEngine()
@@ -49,6 +50,7 @@ final class AppModel {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
         store = SavedStore(file: support.appending(path: "saved.json"))
+        community = Community(file: support.appending(path: "community.json"))
         self.location = location
         voice.isOn = settings.isVoiceOn
         area = library.pack(settings.area) ?? library.packs.first

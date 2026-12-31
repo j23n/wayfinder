@@ -17,6 +17,8 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>OSMClientID</key>
+	<string>$(OSM_CLIENT_ID)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

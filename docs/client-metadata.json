@@ -1,0 +1,12 @@
+{
+  "client_id": "https://j23n.github.io/wayfinder/client-metadata.json",
+  "client_name": "Wayfinder",
+  "client_uri": "https://j23n.github.io/wayfinder/",
+  "application_type": "native",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "atproto repo:com.j23n.wayfinder.review",
+  "redirect_uris": ["io.github.j23n:/callback"],
+  "token_endpoint_auth_method": "none",
+  "dpop_bound_access_tokens": true
+}

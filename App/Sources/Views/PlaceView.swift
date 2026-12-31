@@ -14,6 +14,7 @@ struct PlaceView: View {
                 buttons.padding(.bottom, 14)
                 facts
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
+                if place.isOnOpenStreetMap { ReviewList(place: place) }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 40)
@@ -50,6 +51,7 @@ struct PlaceView: View {
             Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main)
             Button { model.toggleSaved(place) } label: { Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark") }
                 .buttonStyle(BoxButton(ink: isSaved ? Theme.accent : Theme.ink))
+            if place.isOnOpenStreetMap, place.kind.group != "place" { Button { model.review(place) } label: { Label("Review", systemImage: "square.and.pencil") }.buttonStyle(BoxButton()) }
         }
     }
 
@@ -77,6 +79,10 @@ struct PlaceView: View {
             ForEach(place.facts, id: \.label) { fact($0.label, $0.value) }
             if !place.phone.isEmpty, let url = URL(string: "tel:" + place.phone.filter { $0.isNumber || $0 == "+" }) { link("Phone", place.phone, url) }
             if let url = website { link("Website", url.host()?.replacingOccurrences(of: "www.", with: "") ?? "", url) }
+            if Community.canFix, place.isOnOpenStreetMap, place.kind.group != "place" {
+                Line()
+                Button { model.edit(place) } label: { Label("Fix information", systemImage: "pencil").fontWeight(.medium).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+            }
         }
         .font(.subheadline)
     }

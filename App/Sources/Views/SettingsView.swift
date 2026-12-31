@@ -10,6 +10,10 @@ struct SettingsView: View {
         @Bindable var settings = model.settings
         NavigationStack {
             List {
+                Section("Accounts") {
+                    NavigationLink { AccountView() } label: { account("AT Protocol", "To post reviews", model.community.handle.map { "@" + $0 }) }
+                    if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix place information", model.community.mapper) } }
+                }
                 Section("Saved places") {
                     NavigationLink { ListsView() } label: { LabeledContent("Lists", value: "\(model.store.saved.lists.count)") }
                 }
@@ -25,6 +29,13 @@ struct SettingsView: View {
             .foregroundStyle(Theme.ink)
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() } } }
+        }
+    }
+
+    private func account(_ title: String, _ use: String, _ name: String?) -> some View {
+        LabeledContent { Text(name ?? "Sign in").lineLimit(1) } label: {
+            Text(title)
+            Text(use)
         }
     }
 
