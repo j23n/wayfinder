@@ -21,7 +21,7 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     /// The day the map's data is from, such as 2026-12-21.
     public var date: String
     public var sizes: [String: Int]
-    public var timetables: [String]
+    public var timetables: [Timetable.Feed]
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }
     public var bytes: Int { sizes.values.reduce(0, +) }
@@ -29,7 +29,7 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
 
 /// One area's offline map: a folder with the drawn map, the places, the directions and the timetable.
 public final class Pack: Sendable, Identifiable {
-    public static let format = 2
+    public static let format = 3
 
     public enum Problem: Error, Equatable {
         case notAMap
@@ -55,8 +55,7 @@ public final class Pack: Sendable, Identifiable {
         guard let info = try? JSONDecoder().decode(PackInfo.self, from: data), info.bbox.count == 4 else { throw Problem.notAMap }
         for (part, size) in info.sizes {
             guard let file = Self.files[part] else { continue }
-            let there = (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(file).path)[.size] as? NSNumber)?.intValue
-            guard there == size else { throw Problem.damaged(file) }
+            guard Self.bytes(folder.appendingPathComponent(file)) == size else { throw Problem.damaged(file) }
         }
         self.info = info
         self.folder = folder
@@ -65,11 +64,20 @@ public final class Pack: Sendable, Identifiable {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
         } catch { throw Problem.damaged("\(error)") }
-        let transit = folder.appendingPathComponent("transit.sqlite")
-        timetable = info.sizes["timetable"] == nil ? nil : try? Timetable(file: transit, timezone: TimeZone(identifier: info.timezone) ?? .current)
+        timetable = info.sizes["timetable"] == nil ? nil
+            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, timezone: TimeZone(identifier: info.timezone) ?? .current)
     }
 
-    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "transit.sqlite"]
+    /// The size of a file, or of all files in a folder.
+    private static func bytes(_ url: URL) -> Int {
+        let files = FileManager.default
+        return ([""] + (files.subpaths(atPath: url.path) ?? [])).reduce(0) { sum, name in
+            let found = try? files.attributesOfItem(atPath: name.isEmpty ? url.path : url.appendingPathComponent(name).path)
+            return found?[.type] as? FileAttributeType == .typeRegular ? sum + ((found?[.size] as? NSNumber)?.intValue ?? 0) : sum
+        }
+    }
+
+    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"]
 
     /// A map tile, unpacked, or nil when the area has nothing there.
     public func tile(z: Int, x: Int, y: Int) -> Data? {

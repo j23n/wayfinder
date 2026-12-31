@@ -1,7 +1,9 @@
 #include "transit.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "geo/latlng.h"
@@ -67,18 +69,6 @@ wt_timetable* wt_open(char const* folder, char* problem, std::int32_t const size
 
 void wt_close(wt_timetable* t) { delete t; }
 
-void wt_interval(wt_timetable const* t, std::int64_t* from, std::int64_t* to) {
-  auto const i = t->tt_->external_interval();
-  *from = seconds(i.from_);
-  *to = seconds(i.to_);
-}
-
-std::int32_t wt_sources(wt_timetable const* t) { return static_cast<std::int32_t>(t->tt_->src_end_date_.size()); }
-
-std::int32_t wt_source_end(wt_timetable const* t, std::int32_t const s) {
-  return static_cast<std::int32_t>(t->tt_->src_end_date_.at(n::source_idx_t{s}).time_since_epoch().count());
-}
-
 std::int32_t wt_stops_near(wt_timetable const* t, double const lat, double const lon, double const meters, wt_place* out, std::int32_t const limit) {
   auto const& l = t->tt_->locations_;
   auto const at = geo::latlng{lat, lon};
@@ -102,7 +92,8 @@ std::int32_t wt_stops_near(wt_timetable const* t, double const lat, double const
 }
 
 wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count,
-                     std::int64_t const from, std::int64_t const to, std::int32_t const wanted, std::int32_t const transfers) {
+                     std::int64_t const from, std::int64_t const to, std::int64_t const latest, std::int32_t const wanted,
+                     std::int32_t const on_foot) {
   try {
     auto const& tt = *t->tt_;
     auto q = r::query{};
@@ -114,7 +105,10 @@ wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t 
     for (auto const& w : std::span{ends, static_cast<std::size_t>(ends_count)}) {
       q.destination_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
     }
-    q.max_transfers_ = static_cast<std::uint8_t>(transfers);
+    q.max_interval_ = n::interval<n::unixtime_t>{minute(from), minute(latest)};
+    if (on_foot > 0) {
+      q.fastest_direct_ = n::duration_t{on_foot};
+    }
     q.min_connection_count_ = static_cast<unsigned>(wanted);
     q.extend_interval_later_ = true;
 

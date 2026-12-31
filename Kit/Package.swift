@@ -24,10 +24,13 @@ let package = Package(
             name: "CNigiri",
             exclude: ["update.sh", "VERSION"],
             cxxSettings: [
+                // The search is slow without it, also in a debug build.
+                .unsafeFlags(["-O2"]), .define("NDEBUG"),
                 .define("FMT_HEADER_ONLY", to: "1"), .define("CISTA_FMT"), .define("CISTA_FNV1A", to: "1"), .define("USE_OS_TZDB", to: "0"),
                 .define("OPENTELEMETRY_ABI_VERSION_NO", to: "1"), .define("OPENTELEMETRY_STL_VERSION", to: "2020"),
                 .headerSearchPath("shim"), .headerSearchPath("nigiri/include"),
-            ] + ["ctx", "utl", "geo", "cista", "fmt", "date", "unordered_dense", "opentelemetry-cpp/api", "oh"].map { .headerSearchPath("nigiri/deps/\($0)/include") }
+                .disableWarning("shorten-64-to-32"), .disableWarning("deprecated-literal-operator"),
+            ] + ["ctx", "utl", "geo", "cista", "fmt", "date", "unordered_dense", "opentelemetry-cpp/api"].map { .headerSearchPath("nigiri/deps/\($0)/include") }
         ),
         .testTarget(name: "WayfinderKitTests", dependencies: ["WayfinderKit"], resources: [.copy("Answers")]),
     ],

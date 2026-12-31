@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 
+// Wayfinder's small C interface to nigiri, for Swift. Times are seconds since 1970, UTC.
+
 /// Text that belongs to the timetable or to a result. It has no zero at its end.
 typedef struct { const char* _Nullable bytes; int32_t count; } wt_text;
 
@@ -35,16 +37,15 @@ typedef struct wt_result wt_result;
 
 wt_timetable* _Nullable wt_open(const char* _Nonnull folder, char* _Nonnull problem, int32_t size);
 void wt_close(wt_timetable* _Nonnull);
-/// The first second that it covers, and the one after the last.
-void wt_interval(const wt_timetable* _Nonnull, int64_t* _Nonnull from, int64_t* _Nonnull to);
-int32_t wt_sources(const wt_timetable* _Nonnull);
-/// The day after a source's last one, in days since 1970.
-int32_t wt_source_end(const wt_timetable* _Nonnull, int32_t source);
 
+/// Stops with at least one line, the closest first.
 int32_t wt_stops_near(const wt_timetable* _Nonnull, double lat, double lon, double meters, wt_place* _Nonnull out, int32_t limit);
 
+/// The best journeys that leave between two times: none of them leaves later, arrives earlier and changes less often than another.
+/// Looks past `to`, up to `latest`, until there are as many as wanted.
+/// - Parameter on_foot: minutes for walking the whole way, or 0. A journey that is no faster isn't in the result.
 wt_result* _Nullable wt_search(const wt_timetable* _Nonnull, const wt_walk* _Nonnull starts, int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count,
-                               int64_t from, int64_t to, int32_t wanted, int32_t transfers);
+                               int64_t from, int64_t to, int64_t latest, int32_t wanted, int32_t on_foot);
 wt_result* _Nullable wt_departures(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count, int64_t from, int64_t to, int32_t limit);
 
 int32_t wt_journeys(const wt_result* _Nonnull, const wt_journey* _Nullable * _Nonnull);

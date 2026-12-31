@@ -8,8 +8,9 @@
     "timezone": "Europe/Paris",
     "osm": "https://download.geofabrik.de/europe/france/provence-alpes-cote-d-azur-latest.osm.pbf",
     "timetables": [
-      {"name": "SNCF TER", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/fr-unknown-ter-sncf-gtfs-1205.zip?alt=media"},
-      {"name": "Orizo, Grand Avignon", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/fr-provence-alpes-cote-dazur-caa-gtfs-1878.zip?alt=media"}
+      {"name": "ZOU! trains", "url": "https://www.datasud.fr/fr/dataset/datasets/4544/resource/7335/download/"},
+      {"name": "ZOU! buses", "url": "https://www.datasud.fr/fr/dataset/datasets/3745/resource/5016/download/"},
+      {"name": "Orizo, Grand Avignon", "url": "https://api.maas-fr.cityway.fr/dataflow/offre-tc/download?provider=ORIZO&dataFormat=GTFS&dataProfil=OPENDATA"}
     ]
   },
   {
@@ -21,8 +22,9 @@
     "timezone": "Europe/Rome",
     "osm": "https://download.geofabrik.de/europe/italy/nord-est-latest.osm.pbf",
     "timetables": [
-      {"name": "TPER", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/it-bologna-tper-bus-gtfs-3040.zip?alt=media"},
-      {"name": "Marconi Express", "url": "https://storage.googleapis.com/storage/v1/b/mdb-latest/o/it-bologna-tper-marconi-gtfs-3041.zip?alt=media"}
+      {"name": "TPER", "url": "https://solweb.tper.it/web/tools/open-data/open-data-download.aspx?source=solweb.tper.it&filename=gommagtfsbo&version=<version>&format=zip"},
+      {"name": "Marconi Express", "url": "https://solweb.tper.it/web/tools/open-data/open-data-download.aspx?source=solweb.tper.it&filename=gtfsmex&version=<version>&format=zip"},
+      {"name": "Trenitalia", "url": "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/1080596/checkedResource", "format": "netex"}
     ]
   }
 ]

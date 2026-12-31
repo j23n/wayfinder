@@ -19,7 +19,7 @@ sources=(
   deps/utl/src/timer.cc deps/utl/src/logging.cc
 )
 includes=(include deps/ctx/include deps/utl/include deps/geo/include deps/cista/include deps/fmt/include deps/date/include
-  deps/unordered_dense/include deps/opentelemetry-cpp/api/include deps/oh/include)
+  deps/unordered_dense/include deps/opentelemetry-cpp/api/include)
 
 cd "$from"
 # shellcheck disable=SC2206 # the names are patterns
@@ -32,7 +32,7 @@ mkdir -p "$here/nigiri"
 {
   "$cxx" "${flags[@]}" -I"$here/include" -MM "${files[@]}" "$here/transit.cc" "$here/shim/shim.cc" | tr -d '\\' | tr ' ' '\n' | grep "^$from/" | sed "s|^$from/||"
   printf '%s\n' "${files[@]}"
-  ls LICENSE deps/{ctx,utl,geo,cista,fmt,date,unordered_dense,oh,opentelemetry-cpp}/LICENSE*
+  ls LICENSE deps/{ctx,utl,geo,cista,fmt,date,unordered_dense,opentelemetry-cpp}/LICENSE*
 } | sort -u | while read -r f; do
   mkdir -p "$here/nigiri/$(dirname "$f")"
   cp "$f" "$here/nigiri/$f"

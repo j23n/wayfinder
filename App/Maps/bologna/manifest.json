@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "id": "bologna",
   "name": "Bologna",
   "country": "Italy",
@@ -20,10 +20,20 @@
     "map": 14155776,
     "directions": 30832640,
     "places": 11350016,
-    "timetable": 4677632
+    "timetable": 24066160
   },
   "timetables": [
-    "TPER",
-    "Marconi Express"
+    {
+      "name": "TPER",
+      "last": "2027-06-05"
+    },
+    {
+      "name": "Marconi Express",
+      "last": "2027-12-31"
+    },
+    {
+      "name": "Trenitalia",
+      "last": "2027-06-12"
+    }
   ]
 }

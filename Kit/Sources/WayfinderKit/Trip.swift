@@ -159,6 +159,21 @@ public enum Directions {
                      "filters": ["action": "include", "attributes": ["edge.use", "edge.road_class", "edge.cycle_lane", "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index", "edge.mean_elevation"]]])
     }
 
+    /// The question for how long the walks from one place to many take, or back from each of them.
+    public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
+        let cost = costing(.walk, options), one = [["lat": place.lat, "lon": place.lon]], many = others.map { ["lat": $0.lat, "lon": $0.lon] }
+        return json(["sources": back ? many : one, "targets": back ? one : many, "costing": cost.name, "costing_options": [cost.name: cost.options]])
+    }
+
+    /// The seconds of each walk in the answer, in order. Nil where there is no way.
+    public static func walks(from answer: String) throws -> [TimeInterval?] {
+        struct Matrix: Decodable {
+            struct Cell: Decodable { var time: Double? }
+            var sources_to_targets: [[Cell]]
+        }
+        return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.flatMap { $0.map(\.time) }
+    }
+
     private struct Answer: Decodable {
         struct Trip: Decodable {
             struct Summary: Decodable { var time: Double; var length: Double; var has_toll: Bool?; var has_ferry: Bool? }
