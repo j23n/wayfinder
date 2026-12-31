@@ -266,8 +266,9 @@ class Versions(Case):
         # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains
         found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
         self.assertEqual(found["it_nap-city"]["without"], {})
-        found = self.compare(self.LINES, [(name, at, [8, 10, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
-        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-13", "3-13"])
+        lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
@@ -461,24 +462,28 @@ class Release(Case):
         self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
 
     def test_a_map_waits_for_room_on_the_disk(self):
-        """Each needs 6 GB here, and 5 have to stay free."""
+        """Each needs 4 GB, and 5 have to stay free."""
         self.addCleanup(setattr, release, "free", release.free)
-        self.addCleanup(setattr, release.os.path, "getsize", os.path.getsize)
-        size = os.path.getsize
-        for left, most in ((16, 1), (18, 2)):
+        for left, most in ((12, 1), (14, 2)):
             release.free = lambda folder, left=left: left * 10 ** 9
-            run = release.Run(self.at(f"disk{left}"), today=TODAY)
-            for r in (WEST, EAST):
-                open(run.at("cut", r["id"] + ".osm.pbf"), "w").close()
-            release.os.path.getsize = lambda path: 10 ** 9 if path.endswith(".osm.pbf") else size(path)
-            seen = []
+            run, seen = release.Run(self.at(f"disk{left}"), today=TODAY), []
             def work(r):
                 with run.space(r):
                     seen.append(len(run.taken))
                     time.sleep(0.2)
             with contextlib.redirect_stdout(io.StringIO()), concurrent.futures.ThreadPoolExecutor(2) as pool:
                 list(pool.map(work, (WEST, EAST)))
-            self.assertEqual((max(seen), run.taken, len(run.lines)), (most, {}, 2 - most))
+            self.assertEqual((max(seen), run.taken, len(run.lines)), (most, set(), 2 - most))
+
+    def test_builds_the_largest_first(self):
+        def cut(run, wanted):
+            for r in wanted:
+                with open(run.at("cut", r["id"] + ".osm.pbf"), "w") as f:
+                    f.write("x" * (2 if r["id"] == "east" else 1))
+        self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
+        release.Run.cut = cut
+        self.run_it()
+        self.assertEqual(self.built, ["east", "west"])
 
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))

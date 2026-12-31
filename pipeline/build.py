@@ -150,6 +150,9 @@ def contours(area, work):
     for name, rule in (("contours-100", "="), ("contours-20", "<>")):
         run("ogr2ogr", "-q", "-overwrite", "-dialect", "sqlite", "-sql", f"SELECT geometry, CAST(ele AS INTEGER) AS ele FROM contours WHERE CAST(ele AS INTEGER) % 100 {rule} 0",
             at(name + ".shp"), at("contours.shp"))
+    for name in ("coarse.tif", "smooth.tif", "contours.shp", "contours.shx", "contours.dbf", "contours.prj"):  # Up to 2 GB
+        if os.path.exists(at(name)):
+            os.remove(at(name))
 
 
 def ground(osm, area, work):
@@ -232,6 +235,7 @@ def build_directions(osm, area, out, work, cores):
         os.remove(out)
     names = sorted(os.path.relpath(os.path.join(d, f), tiles) for d, _, fs in os.walk(tiles) for f in fs if f.endswith(".gph"))
     run("tar", "-cf", out, "-C", tiles, *names)
+    shutil.rmtree(tiles)
 
 
 def main():
