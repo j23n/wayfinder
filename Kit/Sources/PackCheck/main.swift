@@ -40,7 +40,7 @@ struct Answers: Encodable {
     var served: [Bool] = []
     /// Whether the timetable has each of the departures.
     var expected: [Bool] = []
-    /// Whether something of that mode leaves from near there within half an hour of each of the times.
+    /// Whether something of that mode leaves from near there within half an hour of each of the times, or a train within 5 minutes.
     var like: [Bool] = []
     /// How many departures there are at the points of `once`, and how many of them are there twice.
     var departed = 0, twice = 0
@@ -95,8 +95,10 @@ do {
     }
     if let timetable = pack.timetable {
         answers.like = (questions.like ?? []).map { e in
-            timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: 150, after: Date(timeIntervalSince1970: e[2] - 1800), limit: 1000)
-                .contains { $0.time.timeIntervalSince1970 <= e[2] + 1800 && (e[3] == 0 || alike($0.line.mode, modes[Int(e[3])])) }
+            // Another operator's train may leave half an hour later, but hardly at the same time
+            let apart = e[3] == 4 ? 300.0 : 1800
+            return timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: e[3] == 4 ? 600 : 150, after: Date(timeIntervalSince1970: e[2] - apart), limit: 1000)
+                .contains { $0.time.timeIntervalSince1970 <= e[2] + apart && (e[3] == 0 || alike($0.line.mode, modes[Int(e[3])])) }
         }
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }
