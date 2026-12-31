@@ -187,8 +187,7 @@ private struct MapDetail: View {
     }
 
     private func page(_ pack: Pack) -> some View {
-        let hasOwn = model.library.comesWithTheApp(id)
-        return List {
+        List {
             Section { LabeledContent("Map data from", value: day(pack.info.date)) }
             Section("Parts") {
                 ForEach(Self.parts, id: \.0) { key, label in if let bytes = pack.info.sizes[key] { LabeledContent(label, value: size(bytes)) } }
@@ -200,15 +199,15 @@ private struct MapDetail: View {
             }
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
-                if pack.isBuiltIn { Text("This map comes with the app.").foregroundStyle(Theme.muted) } else { Button(hasOwn ? "Delete this update" : "Delete map") { isAsking = true }.foregroundStyle(Theme.red) }
+                Button("Delete map") { isAsking = true }.foregroundStyle(Theme.red)
             }
         }
         .foregroundStyle(Theme.ink)
         .navigationTitle(pack.info.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(hasOwn ? "Delete this update?" : "Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
-            Button(hasOwn ? "Delete update" : "Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
-        } message: { Text(hasOwn ? "The map that came with the app is used again." : "Saved places and reviews stay.") }
+        .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
+            Button("Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
+        } message: { Text("Saved places and reviews stay.") }
     }
 }
 

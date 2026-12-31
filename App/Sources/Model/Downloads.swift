@@ -175,7 +175,7 @@ final class Downloads {
 
     /// The downloaded files of a map on this device, by their SHA-256.
     private func known(_ id: String) -> [String: URL] {
-        guard let pack = library.pack(id), !pack.isBuiltIn else { return [:] }
+        guard let pack = library.pack(id) else { return [:] }
         return Self.sources(in: pack.folder)
     }
 

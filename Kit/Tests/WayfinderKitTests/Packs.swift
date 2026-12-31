@@ -1,11 +1,11 @@
 import Foundation
 @testable import WayfinderKit
 
-/// The maps that come with the app. The tests ask them real questions.
+/// The maps in TestMaps. The tests ask them real questions.
 enum Packs {
     static func open(_ id: String) throws -> Pack {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return try Pack(folder: root.appendingPathComponent("App/Maps/\(id)"), isBuiltIn: true)
+        return try Pack(folder: root.appendingPathComponent("TestMaps/\(id)"))
     }
 
     static let gordes = Result { try open("gordes") }

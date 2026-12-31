@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import WayfinderKit
 
-/// Valhalla's real answers to a few questions about the maps that come with the app.
+/// Valhalla's real answers to a few questions about the maps in TestMaps.
 private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Answers"))
     let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])

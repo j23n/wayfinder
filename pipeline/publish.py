@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Puts maps where the app downloads them: a release called "maps" on GitHub.
 
-    pipeline/publish.py                 every map in App/Maps and Maps
+    pipeline/publish.py                 every map in TestMaps and Maps
     pipeline/publish.py bologna         only this one
     pipeline/publish.py --to /tmp/web   into a folder instead, to try it out
 
@@ -22,7 +22,7 @@ import tempfile
 from urllib.parse import quote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FOLDERS = [os.path.join(ROOT, "App/Maps"), os.path.join(ROOT, "Maps")]
+FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way

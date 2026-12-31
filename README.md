@@ -9,7 +9,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
 - **Fixes for OpenStreetMap,** from a place's page.
 
-Two maps come with the app: Gordes and the Luberon in France, and Bologna in Italy. Settings, *Maps* downloads others and newer ones. Everything but that, reviews, fixes and sync works without a connection.
+The app starts with a map of the world and asks you to download the maps you need, such as Bologna, Rome, or Gordes and the Luberon. Settings, *Maps* has them and their updates. Everything but that, reviews, fixes and sync works without a connection.
 
 ## Getting the app
 
@@ -35,7 +35,7 @@ The timetables are the newest ones that the area's operators had where the pipel
 | Folder | What is in it |
 | --- | --- |
 | `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
-| `App/Maps` | The maps that come with the app |
+| `TestMaps` | Two maps that the tests use. They aren't in the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
 | `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download ([pipeline/README.md](pipeline/README.md)) |
 | `lexicons` | What a review looks like in the AT Protocol |
