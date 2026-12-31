@@ -7,7 +7,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
-- **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky. They are in the format of [cartes.app](https://cartes.app), so both apps have the same ones.
+- **Reviews** that belong to their authors, with stars and pictures from [Mangrove](https://mangrove.reviews) and texts from [cartes.app](https://cartes.app). You can post to both: a Mangrove account is only a key that the app makes, and cartes.app's reviews go into your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
 - **Fixes for OpenStreetMap,** from a place's page.
 
 The app starts with a map of the world and asks you to download the maps you need, such as Bologna, Rome, or Gordes and the Luberon. Settings, *Maps* has them and their updates. Everything but that, reviews, fixes and sync works without a connection.
@@ -27,7 +27,7 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 ## What it doesn't do yet
 
 - Dark mode.
-- Fix OpenStreetMap, until the app is registered there: put the ID of an [OAuth 2 application](https://www.openstreetmap.org/oauth2/applications) with the redirect `com.j23n.wayfinder:/openstreetmap` and without *Confidential application* into `OSM_CLIENT_ID` in [`App/Config/Project.xcconfig`](App/Config/Project.xcconfig). It isn't a secret.
+- Add places to OpenStreetMap, or move the ones on it.
 
 The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of its last week and says so.
 

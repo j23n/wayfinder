@@ -14,6 +14,8 @@ enum Theme {
     static let green = Color(red: 0x1f / 255, green: 0x7a / 255, blue: 0x4d / 255)
     static let road = Color(red: 0xb4 / 255, green: 0x53 / 255, blue: 0x09 / 255)
 
+    static let star = Color(red: 0xe0 / 255, green: 0xa1 / 255, blue: 0x00 / 255)
+
     static let accentHex = "B3126B"
 
     static func pin(_ color: PinColor) -> Color { Color(hex: color.hex) }

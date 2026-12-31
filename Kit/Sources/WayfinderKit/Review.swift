@@ -1,44 +1,90 @@
 import Foundation
 
-/// What someone wrote about a place. It's a record in their own AT Protocol account, in the format of cartes.app, so
-/// both apps show the same reviews. A place has the same ID there as here.
+/// What someone wrote about a place. It's signed with the key of their own account, in one of two open formats that
+/// other people's apps read and write too: that of cartes.app or that of Mangrove.
 public struct Review: Codable, Hashable, Sendable, Identifiable {
-    public static let collection = "app.cartes.comment"
-    public static let longest = 3000
+    public enum Source: String, Codable, Hashable, Sendable, CaseIterable {
+        /// A record in an AT Protocol account. It has a text and a place's ID, but no stars.
+        case cartes = "cartes.app"
+        /// Text, stars and pictures, about a name at a position. `Mangrove` has its format.
+        case mangrove = "Mangrove"
+    }
 
-    /// at://did/collection/key, or empty before it's posted.
+    public static let collection = "app.cartes.comment"
+
+    public var source: Source
+    /// at://did/collection/key, or the signature on Mangrove. Empty before it's posted.
     public var id: String
-    /// The author's permanent ID, and the name they go by now.
+    /// The author's permanent ID, where it's known, and the name they go by.
     public var author: String
     public var handle: String
+    /// The place on OpenStreetMap, such as n42. Not every review on Mangrove says it.
     public var place: String
-    /// What the place is called, where that's known. It isn't in the record.
+    /// What the place is called, where that's known.
     public var placeName: String
+    /// Where the place is, for Mangrove, and how many meters it can be off.
+    public var coordinate: Coordinate?
+    public var within: Double
+    /// From 1 to 5.
+    public var stars: Int?
     public var text: String
+    public var pictures: [URL]
     public var date: Date
+    /// Where it isn't the license that its source usually has.
+    public var license: String?
 
-    public init(author: String = "", handle: String, place: Place, text: String, date: Date = Date()) {
-        (id, self.author, self.handle, self.place, placeName) = ("", author, handle, place.id, place.title)
-        (self.text, self.date) = (String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.longest)), date)
+    public init(source: Source = .cartes, author: String = "", handle: String, place: Place, stars: Int? = nil, text: String, pictures: [URL] = [], date: Date = Date()) {
+        self.init(source: source, id: "", author: author, handle: handle, place: place.id, text: text, date: date)
+        placeName = place.title
+        if source == .mangrove { (coordinate, self.stars, self.pictures) = (place.coordinate, stars.map { min(5, max(1, $0)) }, pictures) }
     }
 
-    public var key: String { id.split(separator: "/").last.map(String.init) ?? "" }
+    init(source: Source, id: String, author: String = "", handle: String, place: String, text: String, date: Date) {
+        (self.source, self.id, self.author, self.handle, self.place) = (source, id, author, handle, place)
+        (placeName, coordinate, within, stars, pictures, license) = ("", nil, 30, nil, [], nil)
+        (self.text, self.date) = (String(text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(source.longest)), min(date, Date()))
+    }
 
     /// Anyone could have written this, so nothing in it can be taken for granted.
-    private init?(id: String, handle: String, place: String, text: String, date: String) {
-        let parts = id.split(separator: "/"), text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard id.hasPrefix("at://"), parts.count == 4, parts[2] == Self.collection, Self.canHave(place), !text.isEmpty else { return nil }
-        let date = (try? Date(date, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true))) ?? (try? Date(date, strategy: .iso8601)) ?? .distantPast
-        (self.id, author, self.handle, self.place, placeName) = (id, String(parts[1]), handle, place, "")
-        (self.text, self.date) = (String(text.prefix(Self.longest)), min(date, Date()))
+    init?(cartes id: String, handle: String, place: String, text: String, date: String) {
+        let parts = id.split(separator: "/")
+        guard id.hasPrefix("at://"), parts.count == 4, parts[2] == Self.collection, Self.canHave(place) else { return nil }
+        self.init(source: .cartes, id: id, author: String(parts[1]), handle: handle, place: place, text: text, date: Self.date(date))
+        guard !self.text.isEmpty else { return nil }
     }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decodeIfPresent(Source.self, forKey: .source) ?? .cartes
+        id = try c.decode(String.self, forKey: .id)
+        author = try c.decode(String.self, forKey: .author)
+        handle = try c.decode(String.self, forKey: .handle)
+        place = try c.decode(String.self, forKey: .place)
+        placeName = try c.decode(String.self, forKey: .placeName)
+        coordinate = try c.decodeIfPresent(Coordinate.self, forKey: .coordinate)
+        within = try c.decodeIfPresent(Double.self, forKey: .within) ?? 30
+        stars = try c.decodeIfPresent(Int.self, forKey: .stars)
+        text = try c.decode(String.self, forKey: .text)
+        pictures = try c.decodeIfPresent([URL].self, forKey: .pictures) ?? []
+        date = try c.decode(Date.self, forKey: .date)
+        license = try c.decodeIfPresent(String.self, forKey: .license)
+    }
+
+    /// The last part of the address of its record.
+    public var key: String { id.split(separator: "/").last.map(String.init) ?? "" }
+    /// What everyone's list calls it, which has only the start of Mangrove's signatures.
+    public var listID: String { source == .mangrove ? String(id.prefix(12)) : id }
 
     /// Only what's on OpenStreetMap has reviews, such as n42.
     public static func canHave(_ place: String) -> Bool {
         place.first.map { "nwr".contains($0) } == true && place.count > 1 && place.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
     }
 
-    // MARK: The record
+    static func date(_ text: String) -> Date {
+        (try? text.contains(".") ? Date(text, strategy: .iso8601.year().month().day().time(includingFractionalSeconds: true)) : Date(text, strategy: .iso8601)) ?? .distantPast
+    }
+
+    // MARK: The record of cartes.app
 
     private struct Record: Codable {
         var type = Review.collection
@@ -51,33 +97,25 @@ public struct Review: Codable, Hashable, Sendable, Identifiable {
         enum CodingKeys: String, CodingKey { case type = "$type", osmCode, text, createdAt, endpoint, license }
     }
 
-    public enum Problem: Error { case notAPlace, noText }
+    public enum Problem: Error { case notAPlace, nothingInIt }
 
     /// The record, as JSON.
     public func record(server: URL) throws -> Data {
         guard Self.canHave(place) else { throw Problem.notAPlace }
-        guard !text.isEmpty else { throw Problem.noText }
+        guard !text.isEmpty else { throw Problem.nothingInIt }
         let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         return try JSONEncoder().encode(Record(osmCode: place, text: text, createdAt: date.formatted(style), endpoint: server.absoluteString, license: "ODbL"))
     }
 
     public init?(id: String, record: Data, handle: String) {
         guard let r = try? JSONDecoder().decode(Record.self, from: record), r.type == Self.collection else { return nil }
-        self.init(id: id, handle: handle, place: r.osmCode, text: r.text, date: r.createdAt)
+        self.init(cartes: id, handle: handle, place: r.osmCode, text: r.text, date: r.createdAt)
     }
+}
 
-    // MARK: Everyone's
-
-    private struct List: Decodable {
-        struct One: Decodable { var id: String; var handle: String; var place: String; var text: String; var date: String }
-        var reviews: [One]
-    }
-
-    /// Everyone's reviews by their place, newest first, from the list that pipeline/reviews.py makes.
-    public static func all(in list: Data) throws -> [String: [Review]] {
-        let all = try JSONDecoder().decode(List.self, from: list).reviews.compactMap { Review(id: $0.id, handle: $0.handle, place: $0.place, text: $0.text, date: $0.date) }
-        return Dictionary(grouping: all, by: \.place).mapValues { $0.sorted { $0.date > $1.date } }
-    }
+extension Review.Source {
+    /// How long a text can be, in Unicode's code points.
+    public var longest: Int { self == .mangrove ? 1000 : 3000 }
 }
 
 /// A correction to a place's information, for OpenStreetMap.
