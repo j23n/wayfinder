@@ -36,6 +36,11 @@ public struct Journey: Hashable, Sendable {
     public var duration: TimeInterval { arrive.timeIntervalSince(leave) }
     public var rides: Int { legs.filter { if case .ride = $0 { true } else { false } }.count }
 
+    /// Whether nobody would take the other one: it leaves no later, arrives no earlier and has as many rides or more.
+    func beats(_ other: Journey) -> Bool {
+        leave >= other.leave && arrive <= other.arrive && rides <= other.rides && (leave, arrive, rides) != (other.leave, other.arrive, other.rides)
+    }
+
     /// The same journey with the time that its walks take along the streets, by their place among the legs.
     /// Nil when a walk between two rides takes too long for the second one.
     public func timed(walks: [Int: TimeInterval]) -> Journey? {
@@ -133,6 +138,12 @@ public final class Timetable: @unchecked Sendable {
 
     private func shift(_ date: Date, weeks: Int) -> Date { calendar.date(byAdding: .day, value: weeks * 7, to: date) ?? date }
 
+    /// Where to look for what leaves next: from a time on, and then from the start of each day in the week after it. Each
+    /// is looked at for a day. They are apart because the timetable may end between them (`weeksPast`).
+    private func searches(from time: Date) -> [Date] {
+        [time] + (1 ... 7).compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: time)) }
+    }
+
     // MARK: Journeys
 
     /// What walks take as far as a straight line tells.
@@ -154,22 +165,58 @@ public final class Timetable: @unchecked Sendable {
 
     /// Journeys that leave at a time or later, the first to arrive first. There can be many more than were `wanted`,
     /// because some may not work out once the walks between rides are timed (`Journey.timed`).
+    ///
+    /// Only those within a day that are faster than walking the whole way. `nextJourneys` has no such limits.
     public func journeys(from a: Coordinate, to b: Coordinate, leaving: Date, wanted: Int = 5, walks: Walks = Timetable.estimate) -> [Journey] {
+        ends(from: a, to: b, walks: walks).map { search($0, leaving: leaving, wanted: wanted, foot: $0.foot) } ?? []
+    }
+
+    /// The next journeys that leave at a time or later, the first to arrive first. When none leaves within a day, they are
+    /// those of the next day in the week after it that has any. When none is faster than walking, the slower ones are there.
+    public func nextJourneys(from a: Coordinate, to b: Coordinate, leaving: Date, wanted: Int = 5, walks: Walks = Timetable.estimate) -> [Journey] {
+        guard let ends = ends(from: a, to: b, walks: walks) else { return [] }
+        if ends.foot > 0 {
+            let faster = search(ends, leaving: leaving, wanted: wanted, foot: ends.foot)
+            if !faster.isEmpty { return faster }
+        }
+        var found: [Journey] = []
+        for time in searches(from: leaving) where !Task.isCancelled {
+            found += search(ends, leaving: time, wanted: wanted, foot: 0)
+            // One that waits for days at a stop on the way is only the best until those that leave later are known
+            if found.contains(where: { $0.arrive <= time.addingTimeInterval(24 * 3600) }) { break }
+        }
+        var seen: Set<Journey> = []
+        return found.filter { j in !found.contains { $0.beats(j) } && seen.insert(j).inserted }.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }
+    }
+
+    /// Two places, with the stops to walk to and from.
+    private struct Ends {
+        var a: Coordinate, b: Coordinate
+        var from: [wt_walk], to: [wt_walk]
+        /// The minutes for walking the whole way, or 0 when it is far.
+        var foot: Int32
+    }
+
+    private func ends(from a: Coordinate, to b: Coordinate, walks: Walks) -> Ends? {
         let starts = stopsToWalkTo(a), ends = stopsToWalkTo(b)
-        guard !starts.isEmpty, !ends.isEmpty else { return [] }
+        guard !starts.isEmpty, !ends.isEmpty else { return nil }
         func near(_ stops: [wt_place], _ times: some Sequence<TimeInterval?>) -> [wt_walk] {
             zip(stops, times).compactMap { s, t in t.map { wt_walk(stop: s.stop, minutes: Int32(($0 / 60).rounded(.up))) } }
         }
         let there = walks(a, starts.map(\.coordinate) + [b], false)
-        let from = near(starts, there), to = near(ends, walks(b, ends.map(\.coordinate), true))
-        let weeks = weeksPast(leaving), first = Int64((shift(leaving, weeks: -weeks).timeIntervalSince1970 / 60).rounded(.up)) * 60
         // Walking the whole way beats a ride that is no faster, unless it is far
         let foot = there.last.flatMap { $0 }.map { $0 < 3600 ? Int32($0 / 60) : 0 } ?? 0
-        guard let r = wt_search(timetable, from, Int32(from.count), to, Int32(to.count), first, first + 3600, first + 24 * 3600, Int32(wanted), max(foot, 0)) else { return [] }
+        return Ends(a: a, b: b, from: near(starts, there), to: near(ends, walks(b, ends.map(\.coordinate), true)), foot: max(foot, 0))
+    }
+
+    /// - Parameter foot: only journeys that take fewer minutes, or all with 0.
+    private func search(_ e: Ends, leaving: Date, wanted: Int, foot: Int32) -> [Journey] {
+        let weeks = weeksPast(leaving), first = Int64((shift(leaving, weeks: -weeks).timeIntervalSince1970 / 60).rounded(.up)) * 60
+        guard let r = wt_search(timetable, e.from, Int32(e.from.count), e.to, Int32(e.to.count), first, first + 3600, first + 24 * 3600, Int32(wanted), foot) else { return [] }
         defer { wt_free(r) }
         var list: UnsafePointer<wt_journey>?
         let count = Int(wt_journeys(r, &list))
-        let all = UnsafeBufferPointer(start: list, count: count).map { journey($0, in: r, from: a, to: b, weeks: weeks) }
+        let all = UnsafeBufferPointer(start: list, count: count).map { journey($0, in: r, from: e.a, to: e.b, weeks: weeks) }
         return all.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }
     }
 
@@ -191,11 +238,23 @@ public final class Timetable: @unchecked Sendable {
         return Journey(leave: date(j.leave), arrive: date(j.arrive), legs: legs)
     }
 
-    /// The lines that call near a point, and when each leaves next. For a stop's page.
-    public func departures(near c: Coordinate, within meters: Double = 60, after now: Date, limit: Int = 12) -> [(line: Journey.Line, headsign: String, time: Date)] {
+    public typealias Departure = (line: Journey.Line, headsign: String, time: Date)
+
+    /// What leaves next near a point. For a stop's page. When nothing leaves within a day, it's from the next day in the
+    /// week after it that has anything.
+    public func nextDepartures(near c: Coordinate, within meters: Double = 60, after now: Date, limit: Int = 12) -> [Departure] {
+        for time in searches(from: now) where !Task.isCancelled {
+            let found = departures(near: c, within: meters, after: time, hours: 24, limit: limit)
+            if !found.isEmpty { return found }
+        }
+        return []
+    }
+
+    /// What leaves near a point in the hours after a time.
+    public func departures(near c: Coordinate, within meters: Double = 60, after now: Date, hours: Int64 = 3, limit: Int = 12) -> [Departure] {
         let near = stops(around: c, within: meters, limit: 30).map(\.stop), weeks = weeksPast(now)
         let from = Int64(shift(now, weeks: -weeks).timeIntervalSince1970)
-        guard !near.isEmpty, let r = wt_departures(timetable, near, Int32(near.count), from, from + 3 * 3600, Int32(limit)) else { return [] }
+        guard !near.isEmpty, let r = wt_departures(timetable, near, Int32(near.count), from, from + hours * 3600, Int32(limit)) else { return [] }
         defer { wt_free(r) }
         var list: UnsafePointer<wt_departure>?
         let count = Int(wt_departure_list(r, &list))

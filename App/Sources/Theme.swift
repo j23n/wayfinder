@@ -7,6 +7,8 @@ enum Theme {
     static let muted = Color(red: 0x5c / 255, green: 0x66 / 255, blue: 0x70 / 255)
     static let line = Color(red: 0xe4 / 255, green: 0xe2 / 255, blue: 0xdc / 255)
     static let soft = Color(red: 0xf1 / 255, green: 0xf0 / 255, blue: 0xec / 255)
+    /// Between the rows of a soft card.
+    static let cardLine = Color(red: 0xdc / 255, green: 0xd9 / 255, blue: 0xd0 / 255)
     static let accent = Color(red: 0xb3 / 255, green: 0x12 / 255, blue: 0x6b / 255)
     static let transit = Color(red: 0x2b / 255, green: 0x55 / 255, blue: 0xa3 / 255)
     static let location = Color(red: 0x17 / 255, green: 0x69 / 255, blue: 0xe0 / 255)
