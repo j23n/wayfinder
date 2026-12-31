@@ -70,7 +70,22 @@ The app frames the area of each map and grays out the world around it. For that,
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
 
-The limits come from 19,558 updates of [CoMaps'](https://www.comaps.app) maps: 60 of them shrank by more than 5% or grew by more than 15%. A part that didn't change isn't checked again. The roads need `pip install pyvalhalla`, and `packcheck` needs Swift. `PACKCHECK` may name one that is built.
+The limits on size come from 19,558 updates of [CoMaps'](https://www.comaps.app) maps: 60 of them shrank by more than 5% or grew by more than 15%. A part that didn't change isn't checked again. The roads need `pip install pyvalhalla`, and `packcheck` needs Swift. `PACKCHECK` may name one that is built.
+
+## Reviews
+
+`pipeline/reviews.py` collects everyone's reviews into one file. They are records of cartes.app's format, `app.cartes.comment`, in their authors' AT Protocol accounts:
+
+| Field | What is in it |
+| --- | --- |
+| `osmCode` | The place on OpenStreetMap: `n`, `w` or `r`, and its number |
+| `text` | The review. There is no rating |
+| `createdAt` | When it was written |
+| `endpoint` | The author's server |
+| `license` | `ODbL` |
+| `embed` | Photos, which Wayfinder doesn't show yet |
+
+No public index finds these records by their place, so the script asks a relay which accounts have some, and then each account's server. `.github/workflows/reviews.yml` runs it once a day and puts `reviews.json` into the release called `reviews`. The app gets the whole file, so nobody learns which place a person looks at. A review that its author deleted is gone the next day.
 
 ## Timetables
 

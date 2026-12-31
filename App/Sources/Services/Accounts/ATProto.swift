@@ -17,6 +17,8 @@ actor ATProto {
         var access: String
         var refresh: String
         var key: Data
+        /// What the person allowed. Asking for more takes a new sign-in.
+        var scope: String?
     }
 
     enum Problem: Error, Equatable {
@@ -28,6 +30,8 @@ actor ATProto {
     /// Where the app says who it is. The file is docs/client-metadata.json.
     static let client = "https://j23n.github.io/wayfinder/client-metadata.json"
     static let scheme = "io.github.j23n"
+    /// The list that pipeline/reviews.py makes once a day.
+    private static let reviews = URL(string: "https://github.com/j23n/wayfinder/releases/download/reviews/reviews.json")
     private static let callback = scheme + ":/callback"
     private static let scope = "atproto repo:" + Review.collection
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "atproto")
@@ -41,7 +45,7 @@ actor ATProto {
     init(keychain: Keychain = Keychain(), web: URLSession = .shared) {
         self.keychain = keychain
         self.web = web
-        session = keychain.read(Session.self, "atproto")
+        session = keychain.read(Session.self, "atproto").flatMap { $0.scope == Self.scope ? $0 : nil }
     }
 
     private func keep(_ new: Session?) {
@@ -134,7 +138,7 @@ actor ATProto {
         let answer = try await post(token, [("grant_type", "authorization_code"), ("code", code), ("redirect_uri", Self.callback), ("client_id", Self.client), ("code_verifier", verifier)], key: key)
         // The page let the person pick any account, so it has to be the one that was asked for
         guard let tokens = try? JSONDecoder().decode(Tokens.self, from: answer), tokens.sub == did, tokens.token_type.lowercased() == "dpop", let refresh = tokens.refresh_token else { throw Problem.refused("That was a different account.") }
-        keep(Session(did: did, handle: document.handle ?? handle, server: server, issuer: issuer, tokenEndpoint: token, access: tokens.access_token, refresh: refresh, key: key.rawRepresentation))
+        keep(Session(did: did, handle: document.handle ?? handle, server: server, issuer: issuer, tokenEndpoint: token, access: tokens.access_token, refresh: refresh, key: key.rawRepresentation, scope: Self.scope))
         return true
     }
 
@@ -233,7 +237,7 @@ actor ATProto {
     /// Puts a review into the person's account.
     func post(_ review: Review) async throws -> Review {
         guard let s = session else { throw Problem.signedOut }
-        let record = try JSONSerialization.jsonObject(with: review.record())
+        let record = try JSONSerialization.jsonObject(with: review.record(server: s.server))
         let body = try JSONSerialization.data(withJSONObject: ["repo": s.did, "collection": Review.collection, "record": record])
         struct Answer: Decodable { var uri: String }
         let answer = try JSONDecoder().decode(Answer.self, from: try await call("com.atproto.repo.createRecord", body))
@@ -281,30 +285,14 @@ actor ATProto {
     func own() async throws -> [Review] {
         guard let s = session else { return [] }
         let page = try await get(Records.self, url(s.server.absoluteString, "/xrpc/com.atproto.repo.listRecords", [("repo", s.did), ("collection", Review.collection), ("limit", "100")]))
-        return page.records.compactMap { Review(id: $0.uri, record: $0.value.data, author: s.did, handle: s.handle) }
+        return page.records.compactMap { Review(id: $0.uri, record: $0.value.data, handle: s.handle) }
     }
 
-    /// Everyone's reviews of a place, from the accounts they are in. Constellation, a public index of links between
-    /// accounts, knows which accounts those are.
-    func reviews(of place: String) async throws -> [Review] {
-        guard let subject = Review.subject(place) else { return [] }
-        struct Links: Decodable {
-            struct One: Decodable { var did: String; var rkey: String }
-            var linking_records: [One]
-        }
-        let links = try await get(Links.self, url("https://constellation.microcosm.blue", "/links", [("target", subject), ("collection", Review.collection), ("path", ".subject"), ("limit", "50")]))
-        return await withTaskGroup(of: Review?.self) { group in
-            for link in links.linking_records.prefix(50) { group.addTask { try? await self.review(link.did, link.rkey) } }
-            var out: [Review] = []
-            for await r in group { if let r, r.place == place { out.append(r) } }
-            return out
-        }
-    }
-
-    private func review(_ did: String, _ key: String) async throws -> Review? {
-        let who = try await document(of: did)
-        guard let server = who.server else { return nil }
-        let one = try await get(Records.One.self, url(server.absoluteString, "/xrpc/com.atproto.repo.getRecord", [("repo", did), ("collection", Review.collection), ("rkey", key)]))
-        return Review(id: "at://\(did)/\(Review.collection)/\(key)", record: one.value.data, author: did, handle: who.handle ?? did)
+    /// Everyone's reviews. Asking for all of them tells nobody which place the person looks at.
+    func everyonesReviews() async throws -> Data {
+        guard let url = Self.reviews else { throw Problem.noServer }
+        let (data, response) = try await load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
+        guard response.statusCode == 200 else { throw Problem.noServer }
+        return data
     }
 }

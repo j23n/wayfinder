@@ -6,26 +6,44 @@ import Testing
     private let cafe = Place(id: "n42", name: "Café & \"Co\"", kind: "cafe", coordinate: Coordinate(lat: 44.5, lon: 11.3))
 
     @Test func aReviewSurvivesItsRecord() throws {
-        let r = Review(author: "did:plc:a", handle: "a.example", place: cafe, rating: 4, text: "Quiet.")
-        let json = try r.record()
-        #expect(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "\\/", with: "/").contains("\"subject\":\"https://www.openstreetmap.org/node/42\""))
-        let back = try #require(Review(id: "at://did:plc:a/com.j23n.wayfinder.review/k1", record: json, author: "did:plc:a", handle: "a.example"))
-        #expect(back.place == "n42" && back.rating == 4 && back.text == "Quiet." && back.key == "k1" && back.placeName == cafe.name)
+        let r = Review(handle: "a.example", place: cafe, text: " Quiet.\n")
+        let json = try r.record(server: #require(URL(string: "https://pds.example")))
+        let fields = try #require(try JSONSerialization.jsonObject(with: json) as? [String: String])
+        // The fields that cartes.app writes
+        #expect(Set(fields.keys) == ["$type", "osmCode", "text", "createdAt", "endpoint", "license"])
+        #expect(fields["$type"] == "app.cartes.comment" && fields["osmCode"] == "n42" && fields["endpoint"] == "https://pds.example" && fields["license"] == "ODbL")
+        let back = try #require(Review(id: "at://did:plc:a/app.cartes.comment/k1", record: json, handle: "a.example"))
+        #expect(back.place == "n42" && back.text == "Quiet." && back.key == "k1" && back.author == "did:plc:a")
         #expect(abs(back.date.timeIntervalSince(r.date)) < 1)
     }
 
     @Test(arguments: [
-        #"{"$type":"com.j23n.wayfinder.review","subject":"https://evil.example/node/42","rating":5,"createdAt":"2026-01-01T00:00:00Z"}"#,
-        #"{"$type":"com.j23n.wayfinder.review","subject":"https://www.openstreetmap.org/node/42","rating":9,"createdAt":"2026-01-01T00:00:00Z"}"#,
-        #"{"$type":"app.bsky.feed.post","subject":"https://www.openstreetmap.org/node/42","rating":5,"createdAt":"2026-01-01T00:00:00Z"}"#,
+        #"{"$type":"app.cartes.comment","osmCode":"https://evil.example","text":"A","createdAt":"2026-01-01T00:00:00Z"}"#,
+        #"{"$type":"app.cartes.comment","osmCode":"n42","text":"  ","createdAt":"2026-01-01T00:00:00Z"}"#,
+        #"{"$type":"app.bsky.feed.post","osmCode":"n42","text":"A","createdAt":"2026-01-01T00:00:00Z"}"#,
         "[]",
     ])
     func ignoresBadRecords(_ json: String) {
-        #expect(Review(id: "at://x/y/z", record: Data(json.utf8), author: "x", handle: "x") == nil)
+        #expect(Review(id: "at://did:plc:a/app.cartes.comment/k", record: Data(json.utf8), handle: "x") == nil)
     }
 
     @Test func onlyPlacesOnOpenStreetMapHaveReviews() {
-        #expect(Review.subject("p44.1,11.2") == nil && Review.subject("w7") == "https://www.openstreetmap.org/way/7")
+        #expect(Review.canHave("w7") && !Review.canHave("p44.1,11.2") && !Review.canHave("n") && !Review.canHave("n٤"))
+        let pin = Review(handle: "a", place: .point(Coordinate(lat: 1, lon: 1), name: "Here"), text: "A")
+        #expect(throws: Review.Problem.self) { try pin.record(server: URL(fileURLWithPath: "/")) }
+    }
+
+    @Test func readsEveryonesReviews() throws {
+        let list = #"""
+        {"format": 1, "reviews": [
+          {"id": "at://did:plc:a/app.cartes.comment/1", "handle": "a.example", "place": "n42", "text": "Old", "date": "2026-01-01T00:00:00Z"},
+          {"id": "at://did:plc:b/app.cartes.comment/2", "handle": "b.example", "place": "n42", "text": "New", "date": "2026-02-01T00:00:00.123Z"},
+          {"id": "at://did:plc:b/app.cartes.comment/3", "handle": "b.example", "place": "w7", "text": "Later", "date": "2999-02-01T00:00:00Z"},
+          {"id": "https://evil.example/1/2", "handle": "c", "place": "n42", "text": "No", "date": ""}]}
+        """#
+        let all = try Review.all(in: Data(list.utf8))
+        #expect(all["n42"]?.map(\.text) == ["New", "Old"] && all.count == 2)
+        #expect(try #require(all["w7"]?.first).date <= Date())
     }
 
     @Test func fixesANode() throws {

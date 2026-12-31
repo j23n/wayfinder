@@ -31,6 +31,6 @@ import Testing
         let file = try #require(try? Data(contentsOf: root.appending(path: "docs/client-metadata.json")), "the tests need the repository")
         let all = try #require(try JSONSerialization.jsonObject(with: file) as? [String: Any])
         #expect(all["client_id"] as? String == ATProto.client && all["redirect_uris"] as? [String] == [ATProto.scheme + ":/callback"])
-        #expect(all["scope"] as? String == "atproto repo:com.j23n.wayfinder.review")
+        #expect(all["scope"] as? String == "atproto repo:app.cartes.comment")
     }
 }
