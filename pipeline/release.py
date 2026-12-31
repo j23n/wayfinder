@@ -210,7 +210,7 @@ class Run:
             return self.say(f"{r['name']}: good, and not published because of --dry-run")
         if not whole:
             self.unstub(new, old)
-        with self.publishing:
+        with self.publishing, publish.lock(waits=True):
             place = self.place or publish.GitHub()
             publish.publish([new], place, self.say)
         with self.lock:
@@ -322,7 +322,7 @@ def main():
     if missing():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
     run = Run(a.work, a.dry_run, a.anyway, a.to, a.jobs)
-    held = publish.lock()  # Until the program ends
+    held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions")
     try:
         run.all(chosen, a.maps, a.timetables)

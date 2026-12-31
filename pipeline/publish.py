@@ -163,11 +163,11 @@ def pack(source, target):
     return sha.hexdigest()
 
 
-def lock():
+def lock(path=os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), waits=False):
     """Two runs at once would lose one's entry in the list. Another clone of the repository counts too."""
-    f = open(os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), "w")
+    f = open(path, "w")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if waits else fcntl.LOCK_NB))
     except BlockingIOError:
         sys.exit("Another run is publishing maps. Try again when it's done.")
     return f

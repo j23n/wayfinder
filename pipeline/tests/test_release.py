@@ -13,6 +13,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
 import check
+import publish
 import release
 import transit
 from shapely.geometry import MultiPolygon, box
@@ -119,7 +120,7 @@ class Release(Case):
         self.version, self.bad, self.built, self.date = "1", set(), [], "2026-12-30"
         for module, name, other in ((check, "check", lambda new, *a: (["it's bad"], []) if os.path.basename(new) in self.bad else ([], [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}),
-                                    (release.Run, "cut", lambda run, wanted: None), (release.subprocess, "run", self.build)):
+                                    (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
 
