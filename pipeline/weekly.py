@@ -165,8 +165,10 @@ def install(work):
     os.makedirs(os.path.dirname(AGENT), exist_ok=True)
     os.makedirs(work, exist_ok=True)
     remove()
+    # The Mac's own Python says that it's inside Xcode, and an update of Xcode moves that
+    python = "/usr/bin/python3" if "/Xcode" in sys.executable or "/CommandLineTools/" in sys.executable else sys.executable
     with open(AGENT, "wb") as f:
-        plistlib.dump({"Label": LABEL, "ProgramArguments": [sys.executable, os.path.abspath(__file__)], "EnvironmentVariables": keep, "WorkingDirectory": ROOT,
+        plistlib.dump({"Label": LABEL, "ProgramArguments": [python, os.path.abspath(__file__)], "EnvironmentVariables": keep, "WorkingDirectory": ROOT,
                        "StartCalendarInterval": {"Weekday": 1, "Hour": 6, "Minute": 0}, "StandardOutPath": log, "StandardErrorPath": log}, f)
     subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", AGENT], check=True)
     print(f"It runs each Monday at 6. What it did is in {work}/report.txt")

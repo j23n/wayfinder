@@ -97,11 +97,11 @@ A map lives longer than its timetables. After the first of them has ended, the a
 2. For an area with a new file it takes the published map and builds only the timetable again. That needs no OpenStreetMap file.
 3. The checks above run, and `publish.py` publishes the map.
 
-`pipeline/weekly.py --install` runs it each Monday at 6 on a Mac, and `--remove` ends that. It uses the clone that it was installed from, with the tools that are on the `PATH` then. A notification comes only when something needs a look, and `.build/weekly/report.txt` says what. After a look, `--anyway "ZOU! buses"` takes that operator's new file, and `--anyway rome` publishes that map. `--dry-run` does everything but publish. It never touches `Maps` or `TestMaps`.
+`pipeline/weekly.py --install` runs it each Monday at 6 on a Mac, and `--remove` ends that. It uses the clone that it was installed from, with the tools that are on the `PATH` then, so pull there after a change to `areas.json` or the pipeline. A notification comes only when something needs a look, and `.build/weekly/report.txt` says what. After a look, `--anyway "ZOU! buses"` takes that operator's new file, and `--anyway rome` publishes that map. `--dry-run` does everything but publish. It never touches `Maps` or `TestMaps`.
 
 What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome and the Metromare train to Ostia are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 
 - `gtfsclean`: `go install github.com/public-transport/gtfsclean@latest`. `GTFSCLEAN` may name another one.
-- `nigiri-import`, built from the commit in `Kit/Sources/CNigiri/VERSION`, because the app only opens what the same version wrote. Clang 18 can't compile three of its files, Clang 20 can: `cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release --compile-no-warning-as-error`, then `cmake --build build --target nigiri-import`. `NIGIRI_IMPORT` may name it.
+- `nigiri-import`, built from the commit in `Kit/Sources/CNigiri/VERSION`, because the app only opens what the same version wrote. Clang 18 can't compile three of its files, Clang 20 and Xcode's can: `cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DNO_BUILDCACHE=ON --compile-no-warning-as-error`, then `cmake --build build --target nigiri-import`. `NIGIRI_IMPORT` may name it.
