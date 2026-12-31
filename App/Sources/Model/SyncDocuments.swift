@@ -3,10 +3,10 @@ import Foundation
 import SyncKit
 import WayfinderKit
 
-/// How saved places are written for sync (docs/sync.md). Nothing else in the app touches Automerge's documents.
+/// How saved places and trails are written for sync (docs/sync.md). Nothing else in the app touches Automerge's documents.
 struct SyncDocuments: Sendable {
     static let app = SyncApp(id: "com.j23n.wayfinder")
-    static let listKind = "list", placeKind = "place"
+    static let listKind = "list", placeKind = "place", trailKind = "trail"
 
     let engine: SyncEngine
 
@@ -14,6 +14,8 @@ struct SyncDocuments: Sendable {
 
     static func list(_ id: String) -> EntityID? { EntityID(kind: listKind, name: name(id)) }
     static func place(_ id: String) -> EntityID? { EntityID(kind: placeKind, name: name(id)) }
+
+    static func trail(_ id: String) -> EntityID? { EntityID(kind: trailKind, name: name(id)) }
 
     /// SyncKit allows few characters in a name. The others become `_` and their bytes in hexadecimal.
     static func name(_ id: String) -> String {
@@ -38,12 +40,18 @@ struct SyncDocuments: Sendable {
                   let place = try? JSONDecoder().decode(Place.self, from: Data(text.utf8)) else { return nil }
             return try SavedPlace(place: place, list: list, added: added, ownName: document.text("name"))
         }
-        return Saved(lists: lists.compactMap { $0 ?? nil }, places: places.compactMap { $0 ?? nil })
+        let trails = try await engine.readAll(engine.entities(kind: Self.trailKind)) { _, document -> SavedTrail? in
+            guard let list = try document.text("list"), let added = try document.date("added"), let text = try document.text("trail"),
+                  let trail = try? JSONDecoder().decode(Trail.self, from: Data(text.utf8)) else { return nil }
+            return try SavedTrail(trail: trail, list: list, added: added, ownName: document.text("name"))
+        }
+        return Saved(lists: lists.compactMap { $0 ?? nil }, places: places.compactMap { $0 ?? nil }, trails: trails.compactMap { $0 ?? nil })
     }
 
     func title(of id: EntityID) async -> String? {
         try? await engine.read(id) { document in
             if let name = try document.text("name"), !name.isEmpty { return name }
+            if let trail = try document.text("trail") { return try? JSONDecoder().decode(Trail.self, from: Data(trail.utf8)).title }
             return try document.text("place").flatMap { try? JSONDecoder().decode(Place.self, from: Data($0.utf8)).title }
         } ?? nil
     }
@@ -72,7 +80,17 @@ struct SyncDocuments: Sendable {
                 if let name = saved.ownName { try document.set("name", .String(name)) }
             }
         }
-        for id in changes.removedLists.compactMap(Self.list) + changes.removedPlaces.compactMap(Self.place) { try await engine.delete(id) }
+        for saved in changes.trails {
+            guard let id = Self.trail(saved.id) else { continue }
+            let trail = String(decoding: try encoder.encode(saved.trail), as: UTF8.self)
+            try await edit(id) { document in
+                try document.set("trail", .String(trail))
+                try document.set("list", .String(saved.list))
+                try document.set("added", .F64(saved.added.timeIntervalSince1970))
+                if let name = saved.ownName { try document.set("name", .String(name)) }
+            }
+        }
+        for id in changes.removedLists.compactMap(Self.list) + changes.removedPlaces.compactMap(Self.place) + changes.removedTrails.compactMap(Self.trail) { try await engine.delete(id) }
     }
 
     /// A list that another device deleted stays deleted.

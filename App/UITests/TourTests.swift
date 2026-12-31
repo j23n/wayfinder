@@ -307,6 +307,42 @@ final class TourTests: XCTestCase {
         picture("39-one-stop", after: 3)
     }
 
+    @MainActor func testTrails() {
+        look(at: "Gordes", in: "France")
+        app.textFields["Search"].tap()
+        tap("Hiking and bike trails")
+        tap("Hiking")
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        picture("50-trails", after: 3)
+        first.tap()
+        tap("Save")
+        picture("51-trail", after: 3)
+        app.swipeUp()
+        picture("52-trail-details")
+        app.swipeUp()
+        picture("53-trail-facts")
+        app.swipeDown()
+        app.swipeDown()
+        tap("Preview")
+        picture("54-following", after: 8)
+        app.swipeUp()
+        picture("55-following-more", after: 2)
+        tap("End")
+        tap("Close")
+        tap("Clear search")
+        button(startingWith: "Want to go").tap()
+        XCTAssertTrue(app.staticTexts["1 trail"].waitForExistence(timeout: 5))
+        picture("56-list-with-a-trail", after: 2)
+        tap("Back")
+        tap("Cancel")
+        tap("Map layers")
+        app.switches["Hiking"].firstMatch.tap()
+        app.switches["Cycling"].firstMatch.tap()
+        tap("Back")
+        picture("57-trails-on-the-map", after: 4)
+    }
+
     @MainActor func testLayersAndSettings() {
         look(at: "Gordes", in: "France")
         picture("20-gordes", after: 3)

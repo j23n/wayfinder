@@ -3,7 +3,27 @@ import Observation
 import os
 import WayfinderKit
 
-/// The person's saved places, in a file on this device.
+/// A place or a trail that the person saves.
+enum SavedItem: Identifiable, Hashable {
+    case place(Place), trail(Trail)
+
+    var id: String {
+        switch self {
+        case .place(let p): p.id
+        case .trail(let t): t.id
+        }
+    }
+
+    /// Its name on the map.
+    var title: String {
+        switch self {
+        case .place(let p): p.title
+        case .trail(let t): t.title
+        }
+    }
+}
+
+/// The person's saved places and trails, in a file on this device.
 @MainActor @Observable
 final class SavedStore {
     var saved: Saved {

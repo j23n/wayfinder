@@ -11,7 +11,9 @@ struct ListPin: View {
     }
 }
 
-private func count(_ places: Int) -> String { places == 1 ? "1 place" : "\(places) places" }
+extension Saved {
+    fileprivate func count(in list: SavedList) -> String { Saved.count(places: places(in: list).count, trails: trails(in: list).count) }
+}
 
 /// The lists below the search field. Each can be hidden on the map.
 struct SavedLists: View {
@@ -35,7 +37,7 @@ struct SavedLists: View {
                             ListPin(color: list.pin, isFaded: !isShown)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(list.name).font(.body.weight(.medium)).lineLimit(1)
-                                Text(count(saved.places(in: list).count) + (isShown ? "" : ", hidden on the map")).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                                Text(saved.count(in: list) + (isShown ? "" : ", hidden on the map")).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                             }
                             Spacer(minLength: 0)
                         }
@@ -54,11 +56,11 @@ struct SavedLists: View {
     }
 }
 
-/// The places in a list.
+/// The places and trails in a list.
 struct ListView: View {
     @Environment(AppModel.self) private var model
     let id: String
-    /// The chosen places, while the person chooses some.
+    /// The chosen ones, while the person chooses some.
     @State private var chosen: Set<String>?
 
     var body: some View {
@@ -69,7 +71,7 @@ struct ListView: View {
     }
 
     private func content(_ list: SavedList) -> some View {
-        let places = model.store.saved.places(in: list)
+        let places = model.store.saved.places(in: list), trails = model.store.saved.trails(in: list), isEmpty = places.isEmpty && trails.isEmpty
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PanelHeader(title: list.name, pin: list.pin) { model.back() }
@@ -79,44 +81,58 @@ struct ListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text(count(places.count) + (model.settings.shownLists.shows(list) ? "" : ", hidden on the map")).foregroundStyle(Theme.muted)
+                        Text(model.store.saved.count(in: list) + (model.settings.shownLists.shows(list) ? "" : ", hidden on the map")).foregroundStyle(Theme.muted)
                         Spacer()
-                        if !places.isEmpty { Button(chosen == nil ? "Select" : "Cancel") { chosen = chosen == nil ? [] : nil }.foregroundStyle(Theme.transit) }
+                        if !isEmpty { Button(chosen == nil ? "Select" : "Cancel") { chosen = chosen == nil ? [] : nil }.foregroundStyle(Theme.transit) }
                     }
                     .font(.subheadline)
                     .frame(minHeight: 44)
-                    ForEach(places) { place in
+                    ForEach(trails) { saved in
                         Line()
-                        row(place, pin: list.pin)
+                        row(.trail(saved.trail), saved.title, detail(saved), pin: list.pin)
                     }
-                    if places.isEmpty {
+                    ForEach(places) { saved in
                         Line()
-                        Text("No places in this list yet. Tap Save on a place to add one.").font(.subheadline).foregroundStyle(Theme.muted).padding(.vertical, 14)
+                        row(.place(saved.place), saved.title, detail(saved), pin: list.pin)
+                    }
+                    if isEmpty {
+                        Line()
+                        Text("Nothing in this list yet. Tap Save on a place or a trail to add it.").font(.subheadline).foregroundStyle(Theme.muted).padding(.vertical, 14)
                     }
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
             }
-            if let chosen, !places.isEmpty { bar(chosen.filter { model.store.saved.places[$0] != nil }, in: list) }
+            if let chosen, !isEmpty { bar(chosen.filter { model.store.saved.list(of: $0) != nil }, in: list) }
         }
         .task(id: places.map(\.id)) { model.findWalks(to: places.map(\.place)) }
     }
 
-    private func row(_ saved: SavedPlace, pin: PinColor) -> some View {
-        let isChosen = chosen?.contains(saved.id) == true
+    private func open(_ item: SavedItem) {
+        switch item {
+        case .place(let p): model.open(p)
+        case .trail(let t): model.open(t)
+        }
+    }
+
+    private func row(_ item: SavedItem, _ title: String, _ detail: String, pin: PinColor) -> some View {
+        let isChosen = chosen?.contains(item.id) == true
         return HStack(spacing: 0) {
             Button {
-                if chosen == nil { model.open(saved.place) } else if isChosen { chosen?.remove(saved.id) } else { chosen?.insert(saved.id) }
+                if chosen == nil { open(item) } else if isChosen { chosen?.remove(item.id) } else { chosen?.insert(item.id) }
             } label: {
                 HStack(spacing: 14) {
                     if chosen != nil { Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(isChosen ? Theme.ink : Theme.muted).accessibilityHidden(true) }
                     ListPin(color: pin)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(saved.title).font(.body.weight(.medium)).lineLimit(1)
-                        Text(detail(saved)).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                        Text(title).font(.body.weight(.medium)).lineLimit(1)
+                        Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                     }
                     Spacer(minLength: 0)
+                    if case .trail(let trail) = item, let heights = trail.heights {
+                        HeightShape(heights: heights, least: 400, isLine: true).stroke(Theme.pin(pin), lineWidth: 1.5).frame(width: 52, height: 26).accessibilityHidden(true)
+                    }
                 }
                 .frame(minHeight: 56)
                 .contentShape(.rect)
@@ -124,8 +140,8 @@ struct ListView: View {
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
             if chosen == nil {
-                Button { model.editsSaved = saved.place } label: { Image(systemName: "pencil").foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(.rect) }
-                    .accessibilityLabel("Edit " + saved.title)
+                Button { model.editsSaved = item } label: { Image(systemName: "pencil").foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(.rect) }
+                    .accessibilityLabel("Edit " + title)
             }
         }
     }
@@ -133,6 +149,10 @@ struct ListView: View {
     private func detail(_ saved: SavedPlace) -> String {
         let place = saved.place, isPlain = place.name.isEmpty || place.kindID == "point"
         return [saved.isRenamed ? place.title : "", isPlain ? "" : place.kind.label, model.away(place) ?? place.city].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private func detail(_ saved: SavedTrail) -> String {
+        [saved.isRenamed && !saved.trail.isFromFile ? saved.trail.title : "", saved.trail.summary(model.settings.units, kind: true)].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     private func bar(_ ids: Set<String>, in list: SavedList) -> some View {
@@ -200,23 +220,24 @@ struct EditListView: View {
     }
 
     @ViewBuilder private func delete(_ list: SavedList) -> some View {
-        let places = model.store.saved.places(in: list).count
+        let places = model.store.saved.places(in: list).count, trails = model.store.saved.trails(in: list).count
+        let what = trails == 0 ? "places" : places == 0 ? "trails" : "places and trails"
         Line()
         Button("Delete list") { isDeleting = true }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.red)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .confirmationDialog("Delete “\(list.name)”?", isPresented: $isDeleting, titleVisibility: .visible) {
-                if places == 0 { Button("Delete list", role: .destructive) { model.delete(list, movingPlacesTo: nil) } } else {
-                    if let other = model.store.saved.list(besides: list) { Button("Keep the places in \(other.name)") { model.delete(list, movingPlacesTo: other) } }
-                    Button("Delete the list and its places", role: .destructive) { model.delete(list, movingPlacesTo: nil) }
+                if places + trails == 0 { Button("Delete list", role: .destructive) { model.delete(list, movingPlacesTo: nil) } } else {
+                    if let other = model.store.saved.list(besides: list) { Button("Keep the \(what) in \(other.name)") { model.delete(list, movingPlacesTo: other) } }
+                    Button("Delete the list and its \(what)", role: .destructive) { model.delete(list, movingPlacesTo: nil) }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { if places > 0 { Text("It has \(count(places)).") } }
+            } message: { if places + trails > 0 { Text("It has \(Saved.count(places: places, trails: trails)).") } }
     }
 }
 
-/// The fields for a list, in the panel and in the sheet of a saved place.
+/// The fields for a list, in the panel and in the sheet of a saved place or trail.
 private struct ListForm: View {
     @Binding var name: String
     @Binding var color: PinColor
@@ -259,11 +280,11 @@ private struct ListForm: View {
     }
 }
 
-/// A saved place's own name, and which list it's in.
-struct SavedPlaceView: View {
+/// The person's own name for a saved place or trail, and which list it's in.
+struct SavedItemView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let place: Place
+    let item: SavedItem
     @State private var name = ""
     /// The new list that the person is making for it.
     @State private var isAdding = false
@@ -272,7 +293,7 @@ struct SavedPlaceView: View {
     @State private var isShown = true
 
     private var isListNamed: Bool { !listName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var original: String { model.store.saved.places[place.id]?.place.title ?? place.title }
+    private var original: String { model.store.saved.places[item.id]?.place.title ?? model.store.saved.trails[item.id]?.trail.title ?? item.title }
 
     var body: some View {
         ScrollView {
@@ -284,13 +305,15 @@ struct SavedPlaceView: View {
         .foregroundStyle(Theme.ink)
         .presentationDetents([.fraction(0.72), .large])
         .presentationBackground(.white)
-        .onAppear { name = model.title(of: place) }
-        .onDisappear { model.store.saved.rename(place.id, to: name) }
+        .onAppear { name = model.store.saved.places[item.id]?.title ?? model.store.saved.trails[item.id]?.title ?? item.title }
+        .onDisappear { model.store.saved.rename(item.id, to: name) }
     }
+
+    private var isTrail: Bool { if case .trail = item { true } else { false } }
 
     @ViewBuilder private var fields: some View {
         HStack {
-            Text("Saved place").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(isTrail ? "Saved trail" : "Saved place").font(.title3.bold()).accessibilityAddTraits(.isHeader)
             Spacer()
             Button("Done") { dismiss() }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
         }
@@ -311,9 +334,9 @@ struct SavedPlaceView: View {
         if name != original { Text("Original name: \(original)").font(.footnote).foregroundStyle(Theme.muted).padding(.top, 6) }
         SectionTitle("List")
         ForEach(model.store.saved.lists) { list in
-            let isIn = model.store.saved.list(of: place.id)?.id == list.id
+            let isIn = model.store.saved.list(of: item.id)?.id == list.id
             Line()
-            Button { model.store.saved.save(model.store.saved.places[place.id]?.place ?? place, to: list) } label: {
+            Button { model.save(item, to: list) } label: {
                 HStack(spacing: 14) {
                     ListPin(color: list.pin)
                     Text(list.name).lineLimit(1)
@@ -339,8 +362,8 @@ struct SavedPlaceView: View {
         }
         .buttonStyle(.plain)
         Line()
-        Button("Remove from saved places") {
-            model.unsave([place.id])
+        Button(isTrail ? "Remove from saved trails" : "Remove from saved places") {
+            model.unsave([item.id])
             dismiss()
         }
         .buttonStyle(.plain)
@@ -358,7 +381,7 @@ struct SavedPlaceView: View {
 
     private func add() {
         guard let list = model.addList(named: listName, color: color, isShown: isShown) else { return }
-        model.store.saved.save(model.store.saved.places[place.id]?.place ?? place, to: list)
+        model.save(item, to: list)
         isAdding = false
     }
 }

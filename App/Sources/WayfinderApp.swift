@@ -24,6 +24,7 @@ struct WayfinderApp: App {
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
                 .task { await model.sync.start() }
+                .onOpenURL { url in if url.isFileURL { Task { await model.open(file: url) } } }
                 .onChange(of: phase, initial: true) { model.sync.setActive(phase == .active) }
         }
     }

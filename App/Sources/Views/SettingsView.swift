@@ -305,7 +305,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -348,19 +348,21 @@ private struct TransferView: View {
             }
             Section {
                 Button("Import places…") { isImporting = true }.foregroundStyle(Theme.transit)
-                if !model.store.saved.all.isEmpty { ShareLink("Export places", item: Export(saved: model.store.saved), preview: SharePreview("Wayfinder places")).labelStyle(.titleOnly).foregroundStyle(Theme.transit) }
-            } footer: { Text("Reads GeoJSON and KML, from this app and others.") }
+                if !model.store.saved.isEmpty { ShareLink("Export places", item: Export(saved: model.store.saved), preview: SharePreview("Wayfinder places")).labelStyle(.titleOnly).foregroundStyle(Theme.transit) }
+            } footer: { Text("Reads GeoJSON and KML, from this app and others, and GPX files with a trail.") }
         }
         .foregroundStyle(Theme.ink)
         .navigationTitle("Import and export")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, .xml, UTType(filenameExtension: "geojson") ?? .json, UTType(filenameExtension: "kml") ?? .xml]) { result in
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, .xml, .gpx, UTType(filenameExtension: "geojson") ?? .json, UTType(filenameExtension: "kml") ?? .xml]) { result in
             guard case .success(let url) = result else { return }
+            // Its trails show on the map first
+            if url.pathExtension.lowercased() == "gpx" { Task { await model.open(file: url) }; return }
             let open = url.startAccessingSecurityScopedResource()
             defer { if open { url.stopAccessingSecurityScopedResource() } }
             do {
                 let new = try model.store.saved.add(from: Data(contentsOf: url))
-                message = new == 1 ? "1 place added" : "\(new) places added"
+                message = "\(new) added"
             } catch { message = "There are no places in this file." }
         }
         .alert(message, isPresented: .init(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) { Button("OK") {} }

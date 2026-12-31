@@ -56,6 +56,9 @@ import WayfinderKit
         two.store.saved.rename("n1", to: "My café")
         two.store.saved.color(food, .teal)
         one.store.saved.remove("w2")
+        // A trail from a file, whose list and name change on the other device
+        let line = TrailLine([(0 ... 2000).map { Coordinate(lat: 43.9 + Double($0) / 1000, lon: 5.2 + Double($0 % 7) / 1000) }])
+        one.store.saved.save(Trail(id: "g0123456789abcdef", name: "Long way", kind: .hiking, line: line))
         try await two.sync.exchange()
         try await one.sync.exchange()
         for _ in 0..<2 {
@@ -66,6 +69,15 @@ import WayfinderKit
         #expect(one.store.saved.title(of: place("n1")) == "My café")
         #expect(two.store.saved.places["w2"] == nil)
         #expect(two.store.saved == one.store.saved)
+        #expect(two.store.saved.trails["g0123456789abcdef"]?.trail.line == line)
+        two.store.saved.move("g0123456789abcdef", to: food)
+        two.store.saved.rename("g0123456789abcdef", to: "Our way")
+        try await two.sync.exchange()
+        for _ in 0..<2 {
+            await secondModel.sync()
+            await firstModel.sync()
+        }
+        #expect(one.store.saved.trails["g0123456789abcdef"]?.title == "Our way" && one.store.saved.list(of: "g0123456789abcdef")?.name == "Food")
     }
 
     @Test func savedPlacesOutliveSyncsFiles() async throws {
@@ -100,6 +112,7 @@ import WayfinderKit
     @Test func namesFitSyncKit() {
         #expect(SyncDocuments.place("n123")?.description == "place:n123")
         #expect(SyncDocuments.place("p43.91,-5.2")?.description == "place:p43.91_2c-5.2")
+        #expect(SyncDocuments.trail("r123")?.description == "trail:r123")
         #expect(SyncDocuments.name("Café") == "_43af_c3_a9")
     }
 }

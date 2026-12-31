@@ -67,8 +67,8 @@ struct HomeView: View {
     private var ideas: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if model.library.packs.isEmpty { FirstMap() } else { categories }
-                if !model.store.saved.all.isEmpty || model.store.saved.lists.count > 1 { SavedLists { isTyping = false } }
+                if model.library.packs.isEmpty { FirstMap() } else { categories; trails }
+                if !model.store.saved.isEmpty || model.store.saved.lists.count > 1 { SavedLists { isTyping = false } }
                 if !model.settings.recents.searches.isEmpty {
                     HStack(alignment: .lastTextBaseline) {
                         SectionTitle("Recent")
@@ -104,9 +104,65 @@ struct HomeView: View {
         .padding(.top, 6)
     }
 
+    @ViewBuilder private var trails: some View {
+        if model.hasTrails {
+            Button { isTyping = false; model.search(for: AppModel.allTrails) } label: {
+                HStack(spacing: 14) {
+                    TrailIcon(kind: .hiking)
+                    Text("Hiking and bike trails").font(.body.weight(.medium))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 52)
+                .background(Theme.soft, in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+            }
+            .padding(.top, 16)
+        }
+    }
+
     // MARK: Results
 
-    private var results: some View {
+    @ViewBuilder private var results: some View { if model.asksForTrails { trailResults } else { placeResults } }
+
+    private var trailResults: some View {
+        @Bindable var model = model
+        let count = model.trailHits.count
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        Chip(label: "Hiking", isOn: model.trailFilter.isBike == false) { model.trailFilter.isBike = model.trailFilter.isBike == false ? nil : false }
+                        Chip(label: "Biking", isOn: model.trailFilter.isBike == true) { model.trailFilter.isBike = model.trailFilter.isBike == true ? nil : true }
+                        Chip(label: "Loops", isOn: model.trailFilter.onlyLoops) { model.trailFilter.onlyLoops.toggle() }
+                        Chip(label: "Under 3 h", isOn: model.trailFilter.most != nil) { model.trailFilter.most = model.trailFilter.most == nil ? 3 * 3600 : nil }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .padding(.horizontal, -20)
+                .padding(.bottom, 10)
+                ForEach(Array(model.trailHits.enumerated()), id: \.element.id) { i, hit in
+                    Line()
+                    Button { model.openResult(hit.trail) } label: { TrailRow(trail: hit.trail, number: i + 1) }.buttonStyle(.plain)
+                }
+                if count == 0 { Text(model.isSearching ? "Searching" : "No trails like this around here.").foregroundStyle(Theme.muted).padding(.vertical, 16) }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 30)
+        }
+        .scrollDismissesKeyboard(.immediately)
+    }
+
+    /// The few trails with a name like the search.
+    @ViewBuilder private var namedTrails: some View {
+        ForEach(model.trailHits) { hit in
+            Line()
+            Button { model.openResult(hit.trail) } label: { TrailRow(trail: hit.trail, showsKind: true) }.buttonStyle(.plain)
+        }
+    }
+
+    private var placeResults: some View {
         let shown = model.shown
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -117,11 +173,13 @@ struct HomeView: View {
                 }
                 .frame(minHeight: 40)
                 .padding(.bottom, 6)
+                if model.showsTrailsFirst { namedTrails }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, hit in
                     Line()
                     Button { model.openResult(hit.place) } label: { ResultRow(number: i + 1, hit: hit) }.buttonStyle(.plain)
                 }
-                if shown.isEmpty, !model.isSearching {
+                if !model.showsTrailsFirst { namedTrails }
+                if shown.isEmpty, model.trailHits.isEmpty || !model.hits.isEmpty, !model.isSearching {
                     Text(model.hits.isEmpty ? "Nothing found." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }
             }
