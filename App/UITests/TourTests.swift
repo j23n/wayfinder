@@ -73,7 +73,7 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor func testTownWithoutAMap() {
-        look(at: "Bologna")
+        // Not look(at:), because the page with the maps already gets the list
         search("Florence")
         let town = button(startingWith: "1, Firenze")
         XCTAssertTrue(town.waitForExistence(timeout: 10))
