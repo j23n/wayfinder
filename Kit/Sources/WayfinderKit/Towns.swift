@@ -28,7 +28,7 @@ public final class Towns: Sendable {
     ///   - reading: what it came down to. "Bar" is a kind of place before it's a town in Montenegro.
     ///   - origin: where distances are measured from, if that's known.
     ///   - maps: the areas with an offline map. The map has its own towns there.
-    public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate?, outside maps: [Box]) -> [Hit] {
+    public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate?, outside maps: [PackInfo]) -> [Hit] {
         // "Restaurant in Florence" and "restaurant Florence" find Florence when no map has it
         let isInside = !(reading.kinds.isEmpty && reading.traits.isEmpty) && !reading.rest.isEmpty && Words.split(text) != reading.rest
         let words = isInside ? reading.rest : Words.split(text)

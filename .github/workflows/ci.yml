@@ -17,7 +17,7 @@ jobs:
   linux:
     uses: j23n/apple-ci/.github/workflows/linux.yml@main
     with:
-      apt-packages: libsqlite3-dev zlib1g-dev
+      apt-packages: libsqlite3-dev zlib1g-dev python3-numpy python3-scipy python3-shapely
 
   macos:
     if: github.event_name == 'workflow_dispatch'

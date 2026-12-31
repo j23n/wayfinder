@@ -113,7 +113,7 @@ final class Downloads {
     var countries: [MapCountry] { MapCountry.all(here: library.packs.map(\.info), others: others) }
 
     /// The map to download that covers a point.
-    func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.box.contains(c) } }
+    func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.contains(c) } }
 
     /// The maps that are being downloaded for the first time.
     var onTheWay: [Catalog.Map] { others.filter { states[$0.id] != nil } }
@@ -329,7 +329,7 @@ final class Downloads {
                     throw Problem.damaged
                 }
                 checked.insert(f.sha256)
-                try WayfinderKit.unpack(source, to: target)
+                if f.isFolder == true { try unpackFolder(source, to: target) } else { try WayfinderKit.unpack(source, to: target) }
             }
             try JSONEncoder().encode(Dictionary(map.files.map { ($0.path, $0.sha256) }, uniquingKeysWith: { a, _ in a })).write(to: part.appendingPathComponent("files.json"))
             guard try Pack(folder: part).id == map.id else { throw Problem.damaged }

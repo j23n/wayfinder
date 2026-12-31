@@ -124,7 +124,7 @@ def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="202
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 

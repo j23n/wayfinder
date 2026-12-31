@@ -15,6 +15,8 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var name: String
     public var country: String
     public var bbox: [Double]
+    /// The edge of the area, when it isn't the box.
+    public var border: Border?
     /// Where directions start from when the person is somewhere else.
     public var start: Start
     public var timezone: String
@@ -22,14 +24,55 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var date: String
     public var sizes: [String: Int]
     public var timetables: [Timetable.Feed]
+    /// The day the timetable was built, which is the first one it has.
+    public var timetablesFrom: String?
+
+    enum CodingKeys: String, CodingKey {
+        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from"
+    }
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }
     public var bytes: Int { sizes.values.reduce(0, +) }
+
+    /// Whether the area has a point in it.
+    public func contains(_ p: Coordinate) -> Bool { box.contains(p) && border?.contains(p) != false }
+
+    /// The shape of the area. Each polygon is its closed outer line, and then those of its holes.
+    public var polygons: [[[Coordinate]]] {
+        border?.polygons ?? [[[(bbox[0], bbox[1]), (bbox[2], bbox[1]), (bbox[2], bbox[3]), (bbox[0], bbox[3]), (bbox[0], bbox[1])].map { Coordinate(lat: $0.1, lon: $0.0) }]]
+    }
+}
+
+/// The edge of an area that follows a region's borders. The manifest has each line as a polyline.
+public struct Border: Codable, Hashable, Sendable {
+    /// Each polygon is its closed outer line, and then those of its holes.
+    public let polygons: [[[Coordinate]]]
+
+    public init(polygons: [[[Coordinate]]]) { self.polygons = polygons }
+
+    public init(from decoder: Decoder) throws {
+        polygons = try decoder.singleValueContainer().decode([[String]].self).map { $0.map(Polyline.decode) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.singleValueContainer()
+        try values.encode(polygons.map { $0.map(Polyline.encode) })
+    }
+
+    public func contains(_ p: Coordinate) -> Bool {
+        var isInside = false
+        for line in polygons.joined() {
+            for (a, b) in zip(line, line.dropFirst()) where (a.lat > p.lat) != (b.lat > p.lat) {
+                if p.lon < a.lon + (p.lat - a.lat) / (b.lat - a.lat) * (b.lon - a.lon) { isInside.toggle() }
+            }
+        }
+        return isInside
+    }
 }
 
 /// One area's offline map: a folder with the drawn map, the places, the directions and the timetable.
 public final class Pack: Sendable, Identifiable {
-    public static let format = 3
+    public static let format = 4
 
     public enum Problem: Error, Equatable {
         case notAMap
@@ -62,7 +105,7 @@ public final class Pack: Sendable, Identifiable {
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
         } catch { throw Problem.damaged("\(error)") }
         timetable = info.sizes["timetable"] == nil ? nil
-            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, timezone: TimeZone(identifier: info.timezone) ?? .current)
+            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
     }
 
     /// The size of a file, or of all files in a folder.

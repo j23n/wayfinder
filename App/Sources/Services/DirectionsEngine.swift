@@ -33,7 +33,7 @@ actor DirectionsEngine {
 
     /// One way for walking, bikes and cars; a few departures for public transport.
     func trips(_ q: Question, in pack: Pack) throws -> [Trip] {
-        guard ([q.from, q.to] + q.stops.map(\.coordinate)).allSatisfy(pack.info.box.contains) else { throw DirectionsProblem.outside }
+        guard ([q.from, q.to] + q.stops.map(\.coordinate)).allSatisfy(pack.info.contains) else { throw DirectionsProblem.outside }
         guard q.stops.isEmpty else { return try throughStops(q, in: pack) }
         guard q.mode == .transit else { return [try street(q, in: pack)] }
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }

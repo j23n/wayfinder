@@ -183,6 +183,26 @@ final class TourTests: XCTestCase {
     }
 
     /// Out to the world and around the maps, and in again where there's no map.
+    /// Downloads a map that follows a region's borders, and looks at its frame. Only runs with a list of maps, as
+    /// `pipeline/release.py molise --to <folder>` makes one: TEST_RUNNER_WAYFINDER_MAPS=file://<folder>/maps.json
+    @MainActor func testRegion() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] == nil)
+        start(hasMaps: false)
+        tap("Choose a map")
+        button(startingWith: "Italy").tap()
+        tap("Download Molise")
+        XCTAssertTrue(app.buttons["Delete Molise"].waitForExistence(timeout: 120))
+        picture("30-region-downloaded")
+        button(startingWith: "Molise").tap()
+        tap("Show on the map")
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
+        picture("31-region", after: 4)
+        app.pinch(withScale: 0.3, velocity: -2)
+        picture("32-region-frame", after: 4)
+        search("Campobasso")
+        picture("33-region-search", after: 3)
+    }
+
     @MainActor func testWorld() {
         look(at: "Bologna")
         picture("40-map", after: 3)

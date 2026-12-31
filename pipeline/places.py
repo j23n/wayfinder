@@ -70,7 +70,11 @@ def build(osm_path, area, out_path):
     def xy(lon, lat):
         return ((lon - w) * kx, (lat - s) * ky)
 
-    inside = lambda lon, lat: w <= lon <= e and s <= lat <= n
+    border = area.get("border")
+    if border:
+        from shapely import contains_xy, prepare
+        prepare(border)
+    inside = lambda lon, lat: w <= lon <= e and s <= lat <= n and (not border or contains_xy(border, lon, lat))
     places, streets, numbers, water, parks, loud, views, towns, communes = [], {}, [], [], [], [], [], [], []
     factory = osmium.geom.GeoJSONFactory()
 

@@ -1,6 +1,8 @@
 # The offline maps
 
-`pipeline/build.py <area>` makes one area's map from OpenStreetMap and the area's timetables. The areas are in `areas.json`.
+`make release` builds, checks and publishes the maps of all regions. [Releasing every region](#releasing-every-region) says how.
+
+`pipeline/build.py <area>` makes one area's map from OpenStreetMap and the area's timetables. The areas are in `areas.json`, for the tests and Rome, and in `regions.geojson`.
 
 ```sh
 pip install osmium shapely pyshp pyvalhalla mapbox-vector-tile
@@ -15,11 +17,54 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 
 | File | What it is | Made by |
 | --- | --- | --- |
-| `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 3 | `build.py` |
+| `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 4. A region has its `border` too | `build.py` |
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
+
+The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
+
+A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
+
+Format 4 brought both, and a timetable that is downloaded as one file.
+
+## Releasing every region
+
+`make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on.
+
+```sh
+pipeline/release.py                          # every region
+pipeline/release.py molise corsica Austria   # some regions, or all of a country's
+pipeline/release.py --dry-run                # does everything but publish
+pipeline/release.py --timetables             # never builds a new map
+pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
+```
+
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de).
+2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
+3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
+4. **Publishing.** Each good map goes up right away, and is then deleted here.
+
+It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It builds one map at once for every 12 GB of memory, or as many as `--jobs` says. Besides what `build.py` needs, it takes `pip install numpy scipy`.
+
+### The regions
+
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 77 regions, mostly their own states and regions. The largest of those are split, so that a map stays below about 500 MB. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and says how to add a region.
+
+### The operators' files
+
+Transitous has a list of open timetables all over the world, and its volunteers keep it current. Its [sources](https://transitous.org/sources/) say where each file is from and its license.
+
+- A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
+- A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
+- Trips are kept whole, so a journey can go beyond the map.
+- After a change to `netex.py` or `transit.py`, delete `feeds/` and `split/` in `.build/release`. They are only made again for files that changed.
+- An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 80% of its departures on a Tuesday are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. nigiri joins the other doubles.
+- The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
+- Planes are left out.
+
+Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
 
 ## Hiking
 
@@ -47,13 +92,13 @@ The app frames the area of each map and grays out the world around it. For that,
 
 ## Publishing
 
-`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
+`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
-- Every file is packed with gzip and named by its SHA-256. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
+- Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
 - A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
-- GitHub takes files up to 2 GB and suits a few areas. Whole countries need another host.
+- GitHub takes files up to 2 GB, and has no limit on their sum.
 
 ## Checks before publishing
 
@@ -68,6 +113,9 @@ The app frames the area of each map and grays out the world around it. For that,
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
+| Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
+| OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
+| Trips of a map that is new | More than a quarter have no way |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
 
 The limits on size come from 19,558 updates of [CoMaps'](https://www.comaps.app) maps: 60 of them shrank by more than 5% or grew by more than 15%. A part that didn't change isn't checked again. The roads need `pip install pyvalhalla`, and `packcheck` needs Swift. `PACKCHECK` may name one that is built.
@@ -118,7 +166,7 @@ Their addresses are in `areas.json`. "Until" is from December 31, 2026. A build 
 
 A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
 
-`make timetables`, or `pipeline/weekly.py`, keeps the published maps current:
+`make timetables`, or `pipeline/weekly.py`, keeps the published maps of `areas.json` current. `release.py` does it for the regions.
 
 1. It downloads each operator's file, and `feeds.py` compares it with the last good one. A file that can't be read, that ended or hasn't started, that lost a line on rails, or that has 30% fewer trips of a kind on the same days of the next four weeks is left out. The last good file stays.
 2. For an area with a new file it takes the published map and builds only the timetable again. That needs no OpenStreetMap file.

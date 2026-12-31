@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Puts maps where the app downloads them: a release called "maps" on GitHub.
+"""Puts maps where the app downloads them: releases on GitHub, one for each country and "maps" with the list.
 
     pipeline/publish.py                 every map in TestMaps and Maps
     pipeline/publish.py bologna         only this one
@@ -20,10 +20,13 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import unicodedata
 from urllib.parse import quote
 
 import check
@@ -33,7 +36,7 @@ FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
-NOTES = "The offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. Timetables come from their operators: ZOU! and Orizo (Licence Ouverte 2.0), TPER and Marconi Express (CC BY 3.0 IT), Roma Mobilità (CC BY-SA, and so is the timetable made from it) and Trenitalia (Italy's National Access Point)."
+NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them."
 
 
 def gh(*args):
@@ -47,14 +50,17 @@ def gh(*args):
 
 
 class GitHub:
-    def __init__(self):
+    """One release. Each country has its own, because GitHub takes up to 1,000 files in one."""
+
+    def __init__(self, tag=TAG):
+        self.tag, self.others = tag, {}
         try:
-            self.release = gh(f"repos/{REPO}/releases/tags/{TAG}")
+            self.release = gh(f"repos/{REPO}/releases/tags/{tag}")
         except RuntimeError as e:
             if "404" not in str(e):
                 raise
             # Not the latest release: that is for versions of the app
-            self.release = gh(f"repos/{REPO}/releases", "-f", f"tag_name={TAG}", "-f", "name=Offline maps", "-f", f"body={NOTES}", "-f", "make_latest=false")
+            self.release = gh(f"repos/{REPO}/releases", "-f", f"tag_name={tag}", "-f", f"name=Offline maps{'' if tag == TAG else ': ' + tag[len(TAG) + 1:]}", "-f", f"body={NOTES}", "-f", "make_latest=false")
         self.files, page = {}, 1
         while True:
             some = gh(f"repos/{REPO}/releases/{self.release['id']}/assets?per_page=100&page={page}")
@@ -66,11 +72,18 @@ class GitHub:
         for name in [n for n, a in self.files.items() if a["state"] != "uploaded"]:
             self.delete(name)
 
+    def of(self, country):
+        """The release with a country's files."""
+        tag = TAG + "-" + re.sub(r"[^a-z]+", "-", unicodedata.normalize("NFD", country.lower()).encode("ascii", "ignore").decode()).strip("-")
+        if tag not in self.others:
+            self.others[tag] = GitHub(tag)
+        return self.others[tag]
+
     def has(self, name):
         return name in self.files
 
     def url(self, name):
-        return f"https://github.com/{REPO}/releases/download/{TAG}/{name}"
+        return f"https://github.com/{REPO}/releases/download/{self.tag}/{name}"
 
     def put(self, path, name):
         self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
@@ -95,6 +108,8 @@ class GitHub:
         self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files.pop(new)['id']}", "-f", f"name={LIST}")
 
     def clean(self, used):
+        for other in self.others.values():
+            other.clean(used)
         now = datetime.datetime.now(datetime.timezone.utc)
         for name, a in list(self.files.items()):
             if name.endswith(".gz") and name not in used and now - datetime.datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")) > KEEP:
@@ -105,6 +120,9 @@ class Folder:
     def __init__(self, path):
         self.path = os.path.abspath(path)
         os.makedirs(self.path, exist_ok=True)
+
+    def of(self, country):
+        return self
 
     def has(self, name):
         return os.path.exists(os.path.join(self.path, name))
@@ -126,9 +144,18 @@ class Folder:
 
 
 def pack(source, target):
-    """The same content always gives the same file, so that it keeps its name."""
-    with open(source, "rb") as a, open(target, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as b:
-        shutil.copyfileobj(a, b, 1 << 20)
+    """The same content always gives the same file, so that it keeps its name. A folder becomes one tar file."""
+    with open(target, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as b:
+        if os.path.isdir(source):
+            with tarfile.open(fileobj=b, mode="w|", format=tarfile.USTAR_FORMAT) as t:
+                for path in sorted(os.path.join(d, f) for d, _, fs in os.walk(source) for f in fs if not f.startswith(".")):
+                    info = tarfile.TarInfo(os.path.relpath(path, source).replace(os.sep, "/"))
+                    info.size = os.path.getsize(path)
+                    with open(path, "rb") as f:
+                        t.addfile(info, f)
+        else:
+            with open(source, "rb") as a:
+                shutil.copyfileobj(a, b, 1 << 20)
     sha = hashlib.sha256()
     with open(target, "rb") as f:
         for piece in iter(lambda: f.read(1 << 20), b""):
@@ -136,11 +163,11 @@ def pack(source, target):
     return sha.hexdigest()
 
 
-def lock():
+def lock(path=os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), waits=False):
     """Two runs at once would lose one's entry in the list. Another clone of the repository counts too."""
-    f = open(os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), "w")
+    f = open(path, "w")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if waits else fcntl.LOCK_NB))
     except BlockingIOError:
         sys.exit("Another run is publishing maps. Try again when it's done.")
     return f
@@ -156,6 +183,40 @@ def checked(areas, found, source):
             check.report(area, problems, notes)
             good = good and not problems
     return good
+
+
+def publish(folders, place, say=print):
+    """Puts maps up, and then the list. A folder may lack files of the published map that didn't change."""
+    maps = place.read_list()["maps"]
+    with tempfile.TemporaryDirectory() as work:
+        packed = os.path.join(work, "file.gz")
+        for at in folders:
+            info = json.load(open(os.path.join(at, "manifest.json")))
+            # Apps that can't read this format keep the last map in an older one
+            same = lambda m: (m["info"]["id"], m["info"]["format"]) == (info["id"], info["format"])
+            files, new, store = {f["path"]: f for m in maps if same(m) for f in m["files"]}, 0, place.of(info["country"])
+            names = sorted(n for n in os.listdir(at) if not n.startswith("."))
+            wanted = {"manifest.json"} | {check.FILES[part] for part in info["sizes"]}
+            for name in names:
+                path = os.path.join(at, name)
+                sha = pack(path, packed)
+                size = os.path.getsize(packed)
+                if size >= LIMIT:
+                    raise RuntimeError(f"{path} is too big for GitHub, which takes files up to 2 GB. Make the area smaller.")
+                if not store.has(sha + ".gz"):
+                    store.put(packed, sha + ".gz")
+                    new += size
+                files[name] = {"path": name, "url": store.url(sha + ".gz"), "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
+            files = {name: f for name, f in files.items() if name in wanted}
+            if len(files) != len(wanted):
+                raise RuntimeError(f"{info['id']} has no {', '.join(sorted(wanted - set(files)))}")
+            maps = [m for m in maps if not same(m)] + [{"info": info, "files": [files[name] for name in sorted(files)]}]
+            say(f"{info['name']}: {sum(f['download'] for f in files.values()) / 1e6:.0f} MB to download, {new / 1e6:.0f} MB of it new")
+        path = os.path.join(work, LIST)
+        with open(path, "w") as f:
+            json.dump({"maps": sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"]))}, f, ensure_ascii=False, separators=(",", ":"))
+        place.write_list(path)
+    place.clean({f["sha256"] + ".gz" for m in maps for f in m["files"]})
 
 
 def main():
@@ -177,31 +238,7 @@ def main():
     if not a.anyway and not checked(a.areas or found, found, "file://" + quote(os.path.join(os.path.abspath(a.to), LIST)) if a.to else check.LIST):
         sys.exit("Nothing is published. When these changes are meant, run it again with --anyway.")
     place = Folder(a.to) if a.to else GitHub()
-    maps = place.read_list()["maps"]
-    with tempfile.TemporaryDirectory() as work:
-        packed = os.path.join(work, "file.gz")
-        for area in a.areas or found:
-            info = json.load(open(os.path.join(found[area], "manifest.json")))
-            files, new = [], 0
-            for folder, _, names in sorted(os.walk(found[area])):
-                for name in sorted(n for n in names if not n.startswith(".")):
-                    path = os.path.join(folder, name)
-                    sha = pack(path, packed)
-                    size = os.path.getsize(packed)
-                    if size >= LIMIT:
-                        sys.exit(f"{path} is too big for GitHub, which takes files up to 2 GB. Make the area smaller.")
-                    if not place.has(sha + ".gz"):
-                        place.put(packed, sha + ".gz")
-                        new += size
-                    files.append({"path": os.path.relpath(path, found[area]).replace(os.sep, "/"), "url": place.url(sha + ".gz"), "download": size, "sha256": sha})
-            # Apps that can't read this format keep the last map in an older one
-            maps = [m for m in maps if (m["info"]["id"], m["info"]["format"]) != (info["id"], info["format"])] + [{"info": info, "files": files}]
-            print(f"{info['name']}: {sum(f['download'] for f in files) / 1e6:.0f} MB to download, {new / 1e6:.0f} MB of it new", flush=True)
-        path = os.path.join(work, LIST)
-        with open(path, "w") as f:
-            json.dump({"maps": sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"]))}, f, ensure_ascii=False, indent=1)
-        place.write_list(path)
-    place.clean({f["sha256"] + ".gz" for m in maps for f in m["files"]})
+    publish([found[x] for x in a.areas or found], place)
     print("Published", place.url(LIST))
 
 
@@ -209,4 +246,4 @@ if __name__ == "__main__":
     try:
         main()
     except RuntimeError as e:
-        sys.exit(f"GitHub said no: {e}")
+        sys.exit(f"It stopped: {e}")

@@ -214,6 +214,27 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2028-08-02 09:00")).isEmpty)
     }
 
+    @Test func looksBackOnlyToTheFirstDay() throws {
+        let pack = try Packs.bologna.get(), stop = Coordinate(lat: 44.5056, lon: 11.3430), day = 86400.0
+        func leaves(_ t: Timetable, _ time: Date) -> Bool { !t.departures(near: stop, within: 150, after: time).isEmpty }
+        // The first morning with buses
+        let all = try #require(pack.timetable), data = date("\(pack.info.date) 08:00")
+        let first = try #require((0..<60).map { data.addingTimeInterval(Double($0) * day) }.first { leaves(all, $0) })
+        let name = String(ISO8601DateFormatter().string(from: first).prefix(10))
+        // One operator's file ends that day already, and a week before the days after it there is nothing yet
+        let t = try Timetable(folder: pack.folder.appendingPathComponent("timetable"), feeds: [.init(name: "Bus", last: name)], from: name,
+                              timezone: try #require(TimeZone(identifier: pack.info.timezone)))
+        #expect(!t.isPast(first))
+        for days in [1.0, 6, 7, 20] {
+            let time = first.addingTimeInterval(days * day)
+            #expect(t.isPast(time) && leaves(t, time), "\(days) days later")
+        }
+        // One whose last weeks are repeated has no need to look back
+        let on = try Timetable(folder: pack.folder.appendingPathComponent("timetable"), feeds: [.init(name: "Bus", last: name, repeated: "2027-05-31")],
+                               timezone: try #require(TimeZone(identifier: pack.info.timezone)))
+        #expect(on.isPast(first.addingTimeInterval(day)) && leaves(on, first.addingTimeInterval(day)) && on.last == name)
+    }
+
     @Test func rollsOverMidnight() throws {
         check(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5130, 11.3650), "2027-01-13 23:50"), after: "2027-01-13 23:50")
     }

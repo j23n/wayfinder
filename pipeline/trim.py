@@ -11,8 +11,9 @@ import sqlite3
 import sys
 
 import mapbox_vector_tile
+import numpy as np
 from mapbox_vector_tile.encoder import on_invalid_geometry_make_valid
-from shapely import make_valid
+from shapely import clip_by_rect, make_valid, prepare, transform, union_all
 from shapely.geometry import box, shape
 
 # What a tile holds beyond its own edge, at most, as a part of its size
@@ -28,11 +29,28 @@ def frame(z, x, y, bbox):
     return box(across(w), up(s), across(e), up(n_))
 
 
+def on_earth(border):
+    """A border in Mercator's measure of the whole world, from 0 to 1 and up from the south."""
+    return transform(border, lambda a: np.column_stack(((a[:, 0] + 180) / 360, (1 + np.arcsinh(np.tan(np.radians(a[:, 1]))) / math.pi) / 2)))
+
+
+def piece(z, x, y, world):
+    """The part of a border around a tile, in the tile's own measure."""
+    n = 2 ** z
+    south = n - 1 - y
+    part = clip_by_rect(world, (x - BUFFER) / n, (south - BUFFER) / n, (x + 1 + BUFFER) / n, (south + 1 + BUFFER) / n)
+    return transform(part, lambda a: a * n - [x, south])
+
+
 def cut(data, area):
     layers = []
     for name, layer in mapbox_vector_tile.decode(data).items():
         size, features = layer["extent"], []
-        inside = box(*(round(v * size) for v in area.bounds))
+        inside = transform(area, lambda a: np.round(a * size))
+        if not inside.is_valid:
+            # Repairing it can leave lines and points beside the areas
+            inside = make_valid(inside)
+            inside = union_all([p for p in getattr(inside, "geoms", [inside]) if p.geom_type in ("Polygon", "MultiPolygon")])
         for f in layer["features"]:
             g = shape(f["geometry"])
             kind = g.geom_type.replace("Multi", "")
@@ -47,16 +65,24 @@ def cut(data, area):
     return b"".join(layers)
 
 
-def trim(path, bbox):
+def trim(path, bbox, border=None):
     db = sqlite3.connect(path)
-    changed = 0
+    changed, world = 0, on_earth(border) if border else None
+    if border:
+        prepare(world)
     for z, x, row in db.execute("SELECT zoom_level, tile_column, tile_row FROM tiles").fetchall():
-        area = frame(z, x, 2 ** z - 1 - row, bbox)
-        if area.contains(box(-BUFFER, -BUFFER, 1 + BUFFER, 1 + BUFFER)):
-            continue
+        if border:
+            n = 2 ** z
+            if world.contains(box((x - BUFFER) / n, (row - BUFFER) / n, (x + 1 + BUFFER) / n, (row + 1 + BUFFER) / n)):
+                continue
+            area = piece(z, x, n - 1 - row, world)
+        else:
+            area = frame(z, x, 2 ** z - 1 - row, bbox)
+            if area.contains(box(-BUFFER, -BUFFER, 1 + BUFFER, 1 + BUFFER)):
+                continue
         at = (z, x, row)
         data = db.execute("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?", at).fetchone()[0]
-        out = cut(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data, area)
+        out = b"" if area.is_empty else cut(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data, area)
         if out:
             db.execute("UPDATE tiles SET tile_data=? WHERE zoom_level=? AND tile_column=? AND tile_row=?", (gzip.compress(out, mtime=0), *at))
         else:

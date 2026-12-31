@@ -5,6 +5,8 @@
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
     pipeline/build.py gordes --only map places    rebuilds some parts
     pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
+
+The areas are in areas.json and regions.geojson. release.py builds the regions, and finds their timetables.
 """
 import argparse
 import datetime
@@ -21,6 +23,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+FORMAT = 4  # Pack.swift has the newest that the app can read
 PARTS = ["map", "directions", "places", "timetable"]
 FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
 
@@ -49,8 +52,9 @@ def newest(url):
 def fetch(url, path):
     if not os.path.exists(path):
         print("  downloading", url, flush=True)
-        urllib.request.urlretrieve(url, path + ".part")
-        os.rename(path + ".part", path)
+        part = f"{path}.{os.getpid()}.part"  # Several areas may be built at once
+        urllib.request.urlretrieve(url, part)
+        os.rename(part, path)
     return path
 
 
@@ -59,13 +63,48 @@ def feed_file(feed):
     return "".join(c if c.isalnum() else "-" for c in feed["name"]) + (".xml.gz" if feed.get("format") == "netex" else ".zip")
 
 
-def cut(src, area, work, margin, name):
-    w, s, e, n = area["bbox"]
-    out = os.path.join(work, name)
-    if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(src):
-        box = f"{w - margin},{s - margin},{e + margin},{n + margin}"
-        run("osmium", "extract", "-s", "smart", "-S", "types=any", "-b", box, src, "-o", out, "--overwrite", "--no-progress")
-    return out
+def areas():
+    """Everything that has a map."""
+    import regions
+    return json.load(open(os.path.join(HERE, "areas.json"))) + regions.load()
+
+
+def lines(border):
+    """A border as the manifest has it: for each polygon its outer line and then its holes, in the format of Google's
+    polylines with six decimals."""
+    def line(points):
+        out, last = [], (0, 0)
+        for x, y in points:
+            at = (round(y * 1e6), round(x * 1e6))
+            for v in (at[0] - last[0], at[1] - last[1]):
+                v = ~(v << 1) if v < 0 else v << 1
+                while v >= 0x20:
+                    out.append(chr((0x20 | v & 0x1F) + 63))
+                    v >>= 5
+                out.append(chr(v + 63))
+            last = at
+        return "".join(out)
+    return [[line(p.exterior.coords)] + [line(r.coords) for r in p.interiors] for p in border.geoms]
+
+
+def cut(src, wanted, margin=0.03):
+    """Cuts areas out of an OpenStreetMap file. `wanted` has the area for each new file. Directions and outlines need a
+    little more than the area itself."""
+    from shapely.geometry import box, mapping
+    with tempfile.TemporaryDirectory() as work:
+        extracts = []
+        for i, (out, area) in enumerate(wanted.items()):
+            shape = os.path.join(work, f"{i}.geojson")
+            border = area["border"].buffer(margin).simplify(margin / 10) if area.get("border") else box(*area["bbox"]).buffer(margin, join_style="mitre")
+            with open(shape, "w") as f:
+                json.dump({"type": "Feature", "properties": {}, "geometry": mapping(border)}, f)
+            extracts.append({"output": os.path.basename(out) + ".part.osm.pbf", "directory": os.path.dirname(os.path.abspath(out)), "polygon": {"file_name": shape, "file_type": "geojson"}})
+        config = os.path.join(work, "config.json")
+        with open(config, "w") as f:
+            json.dump({"extracts": [{"output": os.path.join(e.pop("directory"), e.pop("output")), **e} for e in extracts]}, f)
+        run("osmium", "extract", "-s", "smart", "-S", "types=any", "-c", config, src, "--overwrite", "--no-progress")
+        for out in wanted:
+            os.replace(out + ".part.osm.pbf", out)
 
 
 def kinds_lua(path):
@@ -85,8 +124,8 @@ def kinds_lua(path):
 
 
 def heights(area, work):
-    """The heights around an area, as files of one degree each."""
-    folder = os.path.join(work, "heights")
+    """The heights around an area, as files of one degree each. All areas share the folder."""
+    folder = os.path.join(os.path.dirname(work), "heights")
     w, s, e, n = area["bbox"]
     m = 0.1
     files = []
@@ -174,7 +213,7 @@ def build_map(osm, area, out, work):
     run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", config,
         "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
     import trim
-    trim.trim(out, area["bbox"])
+    trim.trim(out, area["bbox"], area.get("border"))
 
 
 def build_directions(osm, area, out, work):
@@ -198,24 +237,27 @@ def build_directions(osm, area, out, work):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("area")
-    p.add_argument("--osm")
+    p.add_argument("--osm", help="an OpenStreetMap file to take instead of downloading one")
+    p.add_argument("--is-cut", action="store_true", help="the OpenStreetMap file has only the area already")
     p.add_argument("--date", help="the day the OpenStreetMap file is from, when it doesn't say")
     p.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
-    p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them")
+    p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
     a.out = a.out or (tests if os.path.isdir(os.path.join(tests, a.area)) else os.path.join(ROOT, "Maps"))
-    area = next(x for x in json.load(open(os.path.join(HERE, "areas.json"))) if x["id"] == a.area)
+    area = next(x for x in areas() if x["id"] == a.area)
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)
     os.makedirs(out, exist_ok=True)
     from_osm = set(a.only) != {"timetable"}
     if from_osm:
-        src = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
-        # Directions and outlines need a little more than the area itself.
-        osm = cut(src, area, work, 0.03, "area.osm.pbf")
+        src = osm = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
+        if not a.is_cut:
+            osm = os.path.join(work, "area.osm.pbf")
+            if not os.path.exists(osm) or os.path.getmtime(osm) < os.path.getmtime(src):
+                cut(src, {osm: area})
     path = lambda part: os.path.join(out, FILES[part])
     if "map" in a.only:
         build_map(osm, area, path("map"), work)
@@ -228,12 +270,14 @@ def main():
     if "timetable" in a.only:
         import timetable
         feeds = []
-        for f in area["timetables"]:
+        if a.feeds and os.path.isfile(a.feeds):
+            feeds = json.load(open(a.feeds))
+        for f in area.get("timetables", []):
             if a.feeds:
                 feeds.append(dict(f, path=os.path.join(a.feeds, feed_file(f))))
             else:
                 feeds.append(dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))))
-        ends = timetable.build(feeds, area, path("timetable"), work, run)
+        ends = timetable.build(feeds, area, path("timetable"), work, run) if feeds else []
     old = {}
     manifest = os.path.join(out, "manifest.json")
     if os.path.exists(manifest):
@@ -242,10 +286,10 @@ def main():
     if from_osm:
         stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
         date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
-    info = {"format": 3, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
+    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
             "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
-            "timetables": ends or old.get("timetables", []), "timetables_from": datetime.date.today().isoformat() if ends else old.get("timetables_from", "")}
+            "timetables": old.get("timetables", []) if ends is None else ends, "timetables_from": old.get("timetables_from", "") if ends is None else datetime.date.today().isoformat()}
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")
