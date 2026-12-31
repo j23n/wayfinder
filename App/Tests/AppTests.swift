@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import Testing
+import UIKit
 import WayfinderKit
 @testable import Wayfinder
 

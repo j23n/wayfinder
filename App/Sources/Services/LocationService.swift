@@ -116,5 +116,5 @@ final class LocationRelay: NSObject, @preconcurrency MLNLocationManager {
     }
 
     func send(_ heading: CLHeading) { delegate?.locationManager(self, didUpdate: heading) }
-    func changed() { delegate?.locationManagerDidChangeAuthorization?(self) }
+    func changed() { delegate?.locationManagerDidChangeAuthorization(self) }
 }

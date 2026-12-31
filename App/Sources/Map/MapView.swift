@@ -14,6 +14,8 @@ struct MapView: UIViewRepresentable {
     let insets: UIEdgeInsets
     let follows: Bool
     let isGuiding: Bool
+    /// Without places and house numbers, so that a route stands out.
+    let isPlain: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
 
@@ -44,7 +46,7 @@ struct MapView: UIViewRepresentable {
         map.compassView.isHidden = isGuiding
         let shows = !follows && model.location.fix != nil
         if map.showsUserLocation != shows { map.showsUserLocation = shows }
-        c.show(marks: marks, lines: lines, overlays: overlays)
+        c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain)
         c.move(camera)
     }
 
@@ -55,6 +57,7 @@ struct MapView: UIViewRepresentable {
         var insets = UIEdgeInsets.zero
         private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
         private var shownOverlays: Set<Overlay>?
+        private var isPlain = false
         private var lastMove = -1
         private var waiting: CameraMove?
 
@@ -72,9 +75,10 @@ struct MapView: UIViewRepresentable {
 
         // MARK: Content
 
-        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>) {
+        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool) {
             let changedMarks = marks != self.marks, changedLines = lines != self.lines
             (self.marks, self.lines, self.overlays) = (marks, lines, overlays)
+            if isPlain != self.isPlain { self.isPlain = isPlain; shownOverlays = nil }
             guard let style = map?.style else { return }
             if changedMarks { draw(marks, in: style) }
             if changedLines { draw(lines, in: style) }
@@ -107,6 +111,7 @@ struct MapView: UIViewRepresentable {
             for layer in style.layers where layer.identifier.hasPrefix("overlay-") {
                 layer.isVisible = overlays.contains { layer.identifier.hasPrefix("overlay-\($0.rawValue)-") }
             }
+            for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain }
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {

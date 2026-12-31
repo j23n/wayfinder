@@ -13,9 +13,8 @@ struct DirectionsView: View {
                 OptionsRow().padding(.bottom, 12)
                 switch model.ways[model.settings.mode] {
                 case .found(let trips): found(trips)
-                case .none?: EmptyView()
                 case .looking, nil: ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
-                case .none(let problem): Text(text(problem)).font(.subheadline).foregroundStyle(Theme.muted).padding(.vertical, 16)
+                case .failed(let problem): Text(text(problem)).font(.subheadline).foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }
             }
             .padding(.horizontal, 20)
@@ -85,7 +84,7 @@ struct DirectionsView: View {
     private func time(_ mode: TravelMode) -> String {
         switch model.ways[mode] {
         case .found(let trips): Units.duration(trips.first?.seconds ?? 0)
-        case .none?: "None"
+        case .failed: "None"
         case .looking, nil: "…"
         }
     }

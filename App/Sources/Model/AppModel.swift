@@ -298,7 +298,7 @@ final class AppModel {
     enum Way: Equatable {
         case looking
         case found([Trip])
-        case none(DirectionsProblem)
+        case failed(DirectionsProblem)
     }
 
     private(set) var ways: [TravelMode: Way] = [:]
@@ -362,7 +362,7 @@ final class AppModel {
     }
 
     private func answer(_ question: DirectionsEngine.Question, in area: Pack) async -> Way {
-        do { return .found(try await engine.trips(question, in: area)) } catch let problem as DirectionsProblem { return .none(problem) } catch { return .none(.broken("\(error)")) }
+        do { return .found(try await engine.trips(question, in: area)) } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
     }
 
     private func showTrip() {
