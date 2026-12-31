@@ -366,7 +366,7 @@ def split(path, name, regions, out, today):
             f.close()
 
         # The other tables
-        others = ["agency.txt", "routes.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
+        others = ["agency.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
         if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
@@ -407,6 +407,10 @@ def split(path, name, regions, out, today):
                     w = csv.writer(y, lineterminator="\n")
                     w.writerow(["service_id", "date", "exception_type"])
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
+            with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
+                # Catania's metro is called NULL, and the catalog has numbers such as 8158_#1
+                head, rows = t.rows("routes.txt")
+                csv.writer(y, lineterminator="\n").writerows([head, *([re.sub(r"^NULL$|_#\d+$", "", x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
