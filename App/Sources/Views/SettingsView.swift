@@ -64,9 +64,9 @@ private struct MapsView: View {
             Section {
                 ForEach(model.library.packs) { pack in
                     NavigationLink { MapDetail(pack: pack) } label: {
-                        LabeledContent { Text(size(pack.info.bytes)) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(pack.info.name)
-                            Text("Map data from \(day(pack.info.date))")
+                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date))").font(.subheadline).foregroundStyle(Theme.muted)
                         }
                     }
                 }

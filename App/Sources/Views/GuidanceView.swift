@@ -5,6 +5,8 @@ import WayfinderKit
 struct GuidanceView: View {
     @Environment(AppModel.self) private var model
     let place: Place
+    /// Whether the panel only has room for the time and the options.
+    @State private var isLow = true
 
     var body: some View {
         if let guide = model.guide {
@@ -24,14 +26,15 @@ struct GuidanceView: View {
                         }
                         if !guide.trip.ways.isEmpty { WayBar(trip: guide.trip, at: guide.progress.at) } else { bar(guide) }
                         if guide.trip.mode != .transit { OptionsRow() }
-                        StepList(trip: guide.trip, current: guide.progress.step)
+                        StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
                     }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
                 .padding(.bottom, 40)
             }
-            .scrollDisabled(model.size == .small)
+            .scrollDisabled(isLow)
+            .onGeometryChange(for: Bool.self) { $0.size.height < 220 } action: { isLow = $0 }
         }
     }
 

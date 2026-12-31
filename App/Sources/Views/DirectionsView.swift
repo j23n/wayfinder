@@ -119,7 +119,8 @@ struct DirectionsView: View {
             if trip.mode == .car { out.append(trip.hasToll ? "with tolls" : "parking not included") }
             if trip.hasFerry { out.append("with a ferry") }
         }
-        return out.joined(separator: ", ")
+        // A number stays with its unit
+        return out.map { $0.replacingOccurrences(of: " ", with: "\u{A0}") }.joined(separator: ", ")
     }
 
     @ViewBuilder private func departures(_ trips: [Trip]) -> some View {
@@ -259,6 +260,6 @@ struct StepList: View {
 
     private func measure(_ step: Step) -> String {
         if step.line != nil { return step.stops.count == 2 ? "1 stop" : "\(step.stops.count - 1) stops" }
-        return step.sign == .arrive ? "" : trip.mode == .transit ? Units.duration(step.seconds) : model.settings.units.distance(step.meters)
+        return step.sign == .arrive || step.meters < 5 ? "" : trip.mode == .transit ? Units.duration(step.seconds) : model.settings.units.distance(step.meters)
     }
 }

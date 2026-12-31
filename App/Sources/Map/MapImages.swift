@@ -106,12 +106,12 @@ enum MapImages {
     }
 
     private static func shield(_ fill: UIColor, _ edge: UIColor?) -> UIImage {
-        let image = draw(CGSize(width: 18, height: 14)) { _, r in
+        // About as large as with a number. The map stretches it to fit; with cap insets, it draws it far too large.
+        draw(CGSize(width: 30, height: 15)) { _, r in
             let p = UIBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), cornerRadius: 3)
             fill.setFill()
             p.fill()
             if let edge { edge.setStroke(); p.lineWidth = 1; p.stroke() }
         }
-        return image.resizableImage(withCapInsets: UIEdgeInsets(top: 5, left: 5, bottom: 5, right: 5))
     }
 }

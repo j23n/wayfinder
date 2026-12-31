@@ -40,7 +40,7 @@ final class SyncStore {
     @ObservationIgnored private var isTaking = false
     /// The last hand-over that was started. Each waits for the one before.
     @ObservationIgnored private var handover: Task<Void, any Error>?
-    fileprivate static let log = Logger(subsystem: "com.j23n.wayfinder", category: "sync")
+    nonisolated fileprivate static let log = Logger(subsystem: "com.j23n.wayfinder", category: "sync")
 
     /// - Parameters:
     ///   - folder: everything about sync on this device. It isn't in the device's backups.
