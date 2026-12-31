@@ -63,7 +63,8 @@ final class AppModel {
         area = library.pack(settings.area) ?? library.packs.first
         library.changed = { [weak self] in self?.mapsChanged() }
         location.onFix = { [weak self] in self?.moved($0) }
-        if let area { camera = CameraMove(id: 0, kind: .go(area.info.start.coordinate, zoom: 14.5), animated: false) }
+        // Without any map, the world
+        camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? .go(Coordinate(lat: 30, lon: 10), zoom: 3), animated: false)
     }
 
     // MARK: Where the person is and looks
@@ -123,8 +124,10 @@ final class AppModel {
         if location.isDenied {
             say("Location is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         } else if let c = location.coordinate {
-            if let pack = library.pack(at: c) { change(to: pack) } else { say("You’re outside the offline maps") }
-            move(.go(c, zoom: 15.5))
+            let pack = library.pack(at: c)
+            if let pack { change(to: pack) } else { say("You’re outside the offline maps") }
+            // Closer, there's nothing to see without a map
+            move(.go(c, zoom: pack == nil ? 8 : 15.5))
         } else { knowsWhereToLook = false }
     }
 

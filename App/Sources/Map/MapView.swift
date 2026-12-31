@@ -103,6 +103,7 @@ struct MapView: UIViewRepresentable {
             }
             (style.source(withIdentifier: "maps") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
             // A detailed map has its own names of towns
+            guard !boxes.isEmpty else { return }
             let rings = boxes.map { [[[$0.west, $0.south], [$0.east, $0.south], [$0.east, $0.north], [$0.west, $0.north], [$0.west, $0.south]]] }
             let isTown: [Any] = ["==", ["get", "t"], "city"]
             (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
