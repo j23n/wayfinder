@@ -9,7 +9,7 @@ pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
 ```
 
-It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. The result goes into `App/Maps/<area>`, which is in git.
+It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that comes with the app goes into `App/Maps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
 
 ## What is in a map
 
@@ -32,6 +32,16 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 
 `world.py` makes the plain world around the maps from Natural Earth. It only has to run again when that changes.
 
+## Publishing
+
+`make publish` puts every map in `App/Maps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.
+
+- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
+- Every file is packed with gzip and named by its SHA-256. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
+- A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
+- The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
+- GitHub takes files up to 2 GB and suits a few areas. Whole countries need another host.
+
 ## Timetables
 
 [nigiri](https://github.com/motis-project/nigiri), the engine of MOTIS and Transitous, reads the operators' files and searches in them on the phone. It reads GTFS and NeTEx. Before that, [gtfsclean](https://github.com/public-transport/gtfsclean) mends the GTFS files and keeps the trips that call in the area. It keeps them whole, so a journey can go beyond the map.
@@ -44,10 +54,12 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 | Bologna | TPER | June 5, 2027 |
 | | Marconi Express | December 31, 2027 |
 | | Trenitalia, all of Italy | June 12, 2027 |
+| Rome | Roma Mobilità: Atac and four smaller operators | February 3, 2027 |
+| | Trenitalia, all of Italy | June 12, 2027 |
 
 Their addresses are in `areas.json`. A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
 
-What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Buses that only come when called are left out too, when their file has no real times.
+What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 
