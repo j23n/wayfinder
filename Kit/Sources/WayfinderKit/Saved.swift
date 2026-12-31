@@ -56,26 +56,69 @@ public struct SavedPlace: Codable, Hashable, Sendable, Identifiable {
     public var title: String { ownName.flatMap { $0.isEmpty ? nil : $0 } ?? place.title }
 }
 
-/// Everything a person saved. A place is in one list at a time.
+/// A trail in a list, with its line, so that it stays when the map it's from is deleted.
+public struct SavedTrail: Codable, Hashable, Sendable, Identifiable {
+    public var trail: Trail
+    public var list: String
+    public var added: Date
+    /// The person's own name for the trail, as for a place.
+    public var ownName: String?
+    public var id: String { trail.id }
+
+    public init(trail: Trail, list: String, added: Date, ownName: String? = nil) {
+        (self.trail, self.list, self.added, self.ownName) = (trail, list, added, ownName)
+    }
+
+    public var isRenamed: Bool { ownName?.isEmpty == false }
+    public var title: String { ownName.flatMap { $0.isEmpty ? nil : $0 } ?? trail.title }
+}
+
+/// Everything a person saved. A place or a trail is in one list at a time.
 public struct Saved: Codable, Hashable, Sendable {
     public static let first = SavedList(id: "want-to-go", name: "Want to go", added: Date(timeIntervalSince1970: 0))
 
     public var lists: [SavedList]
     public private(set) var places: [String: SavedPlace]
+    public private(set) var trails: [String: SavedTrail]
 
     public init() {
         lists = [Self.first]
         places = [:]
+        trails = [:]
     }
 
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        lists = try values.decode([SavedList].self, forKey: .lists)
+        places = try values.decode([String: SavedPlace].self, forKey: .places)
+        // Files from before there were trails
+        trails = try values.decodeIfPresent([String: SavedTrail].self, forKey: .trails) ?? [:]
+    }
+
+    /// The list that a place or a trail is in.
     public func list(of id: String) -> SavedList? {
-        guard let saved = places[id] else { return nil }
-        return lists.first { $0.id == saved.list } ?? lists.first
+        guard let list = places[id]?.list ?? trails[id]?.list else { return nil }
+        return lists.first { $0.id == list } ?? lists.first
     }
 
     public func places(in list: SavedList) -> [SavedPlace] {
         places.values.filter { self.list(of: $0.id)?.id == list.id }.sorted { $0.added > $1.added }
     }
+
+    public func trails(in list: SavedList) -> [SavedTrail] {
+        trails.values.filter { self.list(of: $0.id)?.id == list.id }.sorted { $0.added > $1.added }
+    }
+
+    public var isEmpty: Bool { places.isEmpty && trails.isEmpty }
+
+    /// "2 trails, 1 place"
+    public static func count(places: Int, trails: Int) -> String {
+        let trailsText = trails == 1 ? "1 trail" : "\(trails) trails", placesText = places == 1 ? "1 place" : "\(places) places"
+        return trails == 0 ? placesText : places == 0 ? trailsText : trailsText + ", " + placesText
+    }
+
+    /// Newest first.
+    public var allTrails: [SavedTrail] { trails.values.sorted { ($0.added, $0.id) > ($1.added, $1.id) } }
 
     /// Newest first.
     public var all: [SavedPlace] { places.values.sorted { ($0.added, $0.id) > ($1.added, $1.id) } }
@@ -86,14 +129,39 @@ public struct Saved: Codable, Hashable, Sendable {
         places[place.id] = SavedPlace(place: place, list: list.id, added: places[place.id]?.added ?? now, ownName: places[place.id]?.ownName)
     }
 
+    public mutating func save(_ trail: Trail, to list: SavedList? = nil, at now: Date = Date()) {
+        let list = list ?? lists.first ?? Self.first, old = trails[trail.id]
+        if !lists.contains(where: { $0.id == list.id }) { lists.append(list) }
+        trails[trail.id] = SavedTrail(trail: trail, list: list.id, added: old?.added ?? now, ownName: old?.ownName)
+    }
+
+    /// Puts something that is saved into another list.
+    public mutating func move(_ id: String, to list: SavedList) {
+        places[id]?.list = list.id
+        trails[id]?.list = list.id
+    }
+
+    /// What the person calls a trail, or its name on the map.
+    public func title(of trail: Trail) -> String { trails[trail.id].flatMap { $0.isRenamed ? $0.title : nil } ?? trail.title }
+
     /// What the person calls a place, or its name on the map.
     public func title(of place: Place) -> String { places[place.id].flatMap { $0.isRenamed ? $0.title : nil } ?? place.title }
 
-    /// Gives a place the person's own name. An empty one, or the place's own, takes it away.
+    /// Gives a place or a trail the person's own name. An empty one, or its own on the map, takes it away.
     public mutating func rename(_ id: String, to name: String) {
-        guard let saved = places[id] else { return }
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), new = name == saved.place.title ? "" : name
-        if new != saved.ownName ?? "" { places[id]?.ownName = new }
+        guard let title = places[id]?.place.title ?? trails[id]?.trail.title else { return }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), new = name == title ? "" : name
+        if new != places[id]?.ownName ?? trails[id]?.ownName ?? "" { places[id]?.ownName = new; trails[id]?.ownName = new }
+    }
+
+    /// The saved trails that have every word of a text in their name, also when it only begins like that. Newest first.
+    public func trails(matching text: String) -> [SavedTrail] {
+        let asked = Words.split(text)
+        guard !asked.isEmpty else { return [] }
+        return allTrails.filter { saved in
+            let words = Words.split(saved.title + " " + saved.trail.title + " " + (saved.trail.ref ?? ""))
+            return asked.allSatisfy { a in words.contains { $0.hasPrefix(a) } }
+        }
     }
 
     /// The places whose own name has every word of a text, also when it only begins like that. Newest first.
@@ -107,9 +175,10 @@ public struct Saved: Codable, Hashable, Sendable {
         }
     }
 
-    public mutating func remove(_ id: String) { places[id] = nil }
+    public mutating func remove(_ id: String) { places[id] = nil; trails[id] = nil }
 
     public mutating func put(back saved: SavedPlace) { places[saved.id] = saved }
+    public mutating func put(back saved: SavedTrail) { trails[saved.id] = saved }
 
     @discardableResult
     public mutating func add(listNamed name: String) -> SavedList? {
@@ -138,19 +207,19 @@ public struct Saved: Codable, Hashable, Sendable {
         lists[i].name = name
     }
 
-    /// Where places can go when a list is deleted: the first other one.
+    /// Where its places and trails can go when a list is deleted: the first other one.
     public func list(besides list: SavedList) -> SavedList? { lists.first { $0.id != list.id } }
 
     /// Removes a list, and what is in it unless that goes to another list. The last list stays.
     public mutating func remove(_ list: SavedList, movingPlacesTo other: SavedList? = nil) {
         guard lists.count > 1, other?.id != list.id else { return }
-        for saved in places(in: list) { if let other { places[saved.id]?.list = other.id } else { places[saved.id] = nil } }
+        for id in places(in: list).map(\.id) + trails(in: list).map(\.id) { if let other { move(id, to: other) } else { remove(id) } }
         lists.removeAll { $0.id == list.id }
     }
 
     // MARK: Taking places in and out
 
-    /// GeoJSON, which other map apps read too.
+    /// GeoJSON, which other map apps read too. A trail is a line with the facts that its line doesn't say.
     public func geoJSON() throws -> Data {
         let features: [[String: Any]] = all.map { s in
             var p: [String: Any] = ["name": s.title, "list": list(of: s.id)?.name ?? "", "kind": s.place.kindID, "added": ISO8601DateFormatter().string(from: s.added)]
@@ -159,14 +228,28 @@ public struct Saved: Codable, Hashable, Sendable {
             if !s.place.address.isEmpty { p["address"] = s.place.address }
             return ["type": "Feature", "properties": p, "geometry": ["type": "Point", "coordinates": [s.place.coordinate.lon, s.place.coordinate.lat]]]
         }
-        return try JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features], options: [.prettyPrinted, .sortedKeys])
+        let lines: [[String: Any]] = allTrails.map { s in
+            var p: [String: Any] = ["name": s.title, "list": list(of: s.id)?.name ?? "", "trail": s.trail.kind.rawValue, "added": ISO8601DateFormatter().string(from: s.added)]
+            if s.isRenamed { p["original_name"] = s.trail.title }
+            p[s.trail.isFromFile ? "trail_id" : "osm"] = s.id
+            if let heights = s.trail.heights { p["heights"] = heights }
+            if let climb = s.trail.climb, let descent = s.trail.descent { (p["climb"], p["descent"]) = (climb, descent) }
+            return ["type": "Feature", "properties": p, "geometry": ["type": "MultiLineString", "coordinates": s.trail.line.parts.map { $0.points.map { [$0.lon, $0.lat] } }]]
+        }
+        return try JSONSerialization.data(withJSONObject: ["type": "FeatureCollection", "features": features + lines], options: [.prettyPrinted, .sortedKeys])
     }
 
-    /// Reads GeoJSON or KML, from this app or another. Gives the number of places that are new.
+    /// Reads GeoJSON or KML, from this app or another. Gives the number of places and trails that are new.
     public mutating func add(from data: Data, now: Date = Date()) throws -> Int {
-        let found = data.first == UInt8(ascii: "{") ? try Self.readGeoJSON(data) : KMLReader.read(data)?.map { ($0.0, $0.1, "") }
-        guard let found, !found.isEmpty else { throw ReadError.noPlaces }
+        let isJSON = data.first == UInt8(ascii: "{")
+        let found = isJSON ? try Self.readGeoJSON(data) : KMLReader.read(data)?.map { ($0.0, $0.1, "") }, lines = isJSON ? try Self.readTrails(data) : []
+        guard let found, !found.isEmpty || !lines.isEmpty else { throw ReadError.noPlaces }
         var new = 0
+        for (trail, listName, ownName) in lines where trails[trail.id] == nil {
+            save(trail, to: listName.isEmpty ? nil : add(listNamed: listName), at: now)
+            rename(trail.id, to: ownName)
+            new += 1
+        }
         for (place, listName, ownName) in found where places[place.id] == nil {
             save(place, to: listName.isEmpty ? nil : add(listNamed: listName), at: now)
             rename(place.id, to: ownName)
@@ -190,6 +273,31 @@ public struct Saved: Codable, Hashable, Sendable {
             if let osm = p["osm"] as? String { place.id = osm }
             if let kind = p["kind"] as? String { place.kindID = kind }
             return (place, p["list"] as? String ?? "", original == nil ? "" : name)
+        }
+    }
+}
+
+extension Saved {
+    /// The lines in GeoJSON. Those of other apps count as hiking trails.
+    fileprivate static func readTrails(_ data: Data) throws -> [(Trail, String, String)] {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any], let features = root["features"] as? [[String: Any]] else { return [] }
+        return features.compactMap { f in
+            guard let g = f["geometry"] as? [String: Any], let type = g["type"] as? String, ["LineString", "MultiLineString"].contains(type),
+                  let parts = (type == "LineString" ? [g["coordinates"] ?? []] : g["coordinates"]) as? [[[Any]]] else { return nil }
+            let line = TrailLine(parts.map { part in
+                part.compactMap { c in
+                    guard c.count >= 2, let lon = (c[0] as? NSNumber)?.doubleValue, let lat = (c[1] as? NSNumber)?.doubleValue, abs(lat) <= 90, abs(lon) <= 180 else { return nil }
+                    return Coordinate(lat: lat, lon: lon)
+                }
+            })
+            guard line.length > 0 else { return nil }
+            let p = f["properties"] as? [String: Any] ?? [:], name = p["name"] as? String ?? p["title"] as? String ?? "", original = p["original_name"] as? String
+            let osm = (p["osm"] as? String).flatMap { $0.hasPrefix("r") && Int($0.dropFirst()) != nil ? $0 : nil }
+            // A trail from a file has the hash of the file's line, which has more points
+            let own = (p["trail_id"] as? String).flatMap { $0.count == 17 && $0.hasPrefix("g") && $0.dropFirst().allSatisfy(\.isHexDigit) ? $0 : nil }
+            var trail = Trail(id: osm ?? own ?? "g" + TrailLine.hash(line.parts.flatMap(\.points)), name: original ?? name, kind: (p["trail"] as? String).flatMap(Trail.Kind.init) ?? .hiking, line: line)
+            (trail.heights, trail.climb, trail.descent) = (p["heights"] as? [Int], p["climb"] as? Int, p["descent"] as? Int)
+            return (trail, p["list"] as? String ?? "", original == nil ? "" : name)
         }
     }
 }

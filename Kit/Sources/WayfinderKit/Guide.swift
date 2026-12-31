@@ -14,6 +14,8 @@ public struct Guide: Sendable {
         /// On the route, not where the device thinks it is.
         public var place = Coordinate(lat: 0, lon: 0)
         public var isOff = false
+        /// Off a trail: the closest point on it.
+        public var back: Coordinate?
         public var hasArrived = false
         /// The chosen stop where the person is, by its number. The guide waits there.
         public var stop: Int?
@@ -50,7 +52,7 @@ public struct Guide: Sendable {
     private var to: Double { gate.map { trip.steps[$0].at } ?? trip.path.length }
 
     /// Off the route for a few positions in a row: time for a new one.
-    public var needsNewRoute: Bool { offFixes >= 4 && trip.mode != .transit }
+    public var needsNewRoute: Bool { offFixes >= 4 && trip.mode != .transit && !trip.isTrail }
 
     public var next: Step? { trip.steps.indices.contains(progress.step + 1) ? trip.steps[progress.step + 1] : nil }
     public var afterNext: Step? { trip.steps.indices.contains(progress.step + 2) ? trip.steps[progress.step + 2] : nil }
@@ -62,7 +64,7 @@ public struct Guide: Sendable {
         // A route can cross itself, so look near the last position first
         let window = max(150, speed * 12)
         // The device is within its accuracy two times out of three, and within twice that nearly always
-        let allowed = max(trip.mode == .car ? 45 : 30, min(accuracy, 50) * 2)
+        let allowed = max(trip.mode == .car ? 45 : trip.isTrail ? 40 : 30, min(accuracy, 50) * 2)
         if progress.stop != nil {
             // Whoever leaves the stop along the route goes on without saying so
             let leave = to + 60
@@ -70,12 +72,17 @@ public struct Guide: Sendable {
             _ = goOn()
         }
         var hit = trip.path.nearest(to: c, from: max(from, progress.at - 60), to: min(to, progress.at + window))
-        if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c, from: from, to: to), any.off < allowed { hit = any }
+        // Nobody is at the end of a loop right after its start
+        let last = trip.isTrail && progress.at < 100 && to > 600 ? to - 150 : to
+        if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c, from: from, to: last), any.off < allowed || trip.isTrail { hit = any }
         guard let hit else { return nil }
         if hit.off > allowed {
             offFixes += 1
+            let wasOff = progress.isOff
             progress.isOff = offFixes >= 2
-            return nil
+            guard trip.isTrail else { return nil }
+            progress.back = trip.path.point(at: hit.at)
+            return progress.isOff && !wasOff ? "You are off the trail" : nil
         }
         offFixes = 0
         // Standing still jitters backwards

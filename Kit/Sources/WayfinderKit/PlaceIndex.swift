@@ -66,6 +66,15 @@ public final class PlaceIndex: Sendable {
         return (try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN (\(marks))", kinds.map { .text($0) }, Self.place)) ?? []
     }
 
+    /// The places of some kinds next to a trail, in the order that the trail passes them.
+    public func places(ofKinds kinds: [String], along line: TrailLine, within meters: Double) -> [(place: Place, at: Double, off: Double)] {
+        guard let box = line.box?.grown(byMeters: meters) else { return [] }
+        let marks = kinds.map { _ in "?" }.joined(separator: ",")
+        let near = (try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN (\(marks)) AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                                 kinds.map { .text($0) } + [.real(box.south), .real(box.north), .real(box.west), .real(box.east)], Self.place)) ?? []
+        return near.compactMap { p in line.nearest(to: p.coordinate).flatMap { $0.off <= meters ? (p, $0.at, $0.off) : nil } }.sorted { $0.1 < $1.1 }
+    }
+
     // MARK: Reading a question
 
     private static let phrases: [String: [String]] = {

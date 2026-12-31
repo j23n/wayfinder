@@ -109,6 +109,8 @@ public struct Trip: Hashable, Sendable {
     public var climb: Double?
     public var hasToll = false
     public var hasFerry = false
+    /// Whether it follows a trail. Then no other way is as good, and the guide leads back to it.
+    public var isTrail = false
     /// Transit: the parts, to draw each in its line's color.
     public var rides: [Stretch<Journey.Line>] = []
     public var leave: Date?
