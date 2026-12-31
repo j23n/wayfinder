@@ -28,6 +28,10 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 - `hike` comes from OpenStreetMap: `route`, a marked hiking route with its `name` and its `rank` from 1 (crosses countries) to 4 (local), `path`, how `hard` a path is from 1 to 6 by the Swiss Alpine Club's scale, and `pass`.
 - `contour` has a line for every 20 m of height, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
 
+## The coast
+
+The `ground` layer is the area's land and sea (`sea` is 1), from the coast in OpenStreetMap. It covers the coast of the plain world below it, which is kilometers off.
+
 ## The world around the maps
 
 `world.py` makes the plain world around the maps from Natural Earth. It only has to run again when that changes.

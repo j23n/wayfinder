@@ -1,5 +1,6 @@
 {
   "layers": {
+    "ground":   { "minzoom": 6,  "maxzoom": 14, "source": "ground.shp", "source_columns": ["sea"], "simplify_below": 13, "simplify_level": 0.0003, "simplify_ratio": 2.0 },
     "land":     { "minzoom": 7,  "maxzoom": 14, "simplify_below": 14, "simplify_level": 0.00015, "simplify_ratio": 1.6, "filter_below": 14, "filter_area": 0.4, "combine_polygons_below": 13 },
     "area":     { "minzoom": 11, "maxzoom": 14, "simplify_below": 13, "simplify_level": 0.0002 },
     "water":    { "minzoom": 6,  "maxzoom": 14, "simplify_below": 12, "simplify_level": 0.0003, "simplify_ratio": 2.0, "combine_polygons_below": 12 },

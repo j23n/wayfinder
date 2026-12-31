@@ -107,14 +107,61 @@ def contours(area, work):
             at(name + ".shp"), at("contours.shp"))
 
 
+def ground(osm, area, work):
+    """Land and sea in the area's box, from the coast in OpenStreetMap: land is on the left of each line. The world
+    around the maps has a coast too, but it's kilometers off. The usual files with all the world's land are 800 MB."""
+    import osmium
+    import shapefile
+    from shapely.geometry import LineString, Point, box
+    from shapely.ops import polygonize, unary_union
+    w, s, e, n = area["bbox"]
+    frame = box(w - 0.02, s - 0.02, e + 0.02, n + 0.02)
+    coast = []
+    for way in osmium.FileProcessor(osm).with_locations().with_filter(osmium.filter.KeyFilter("natural")):
+        if way.is_way() and way.tags["natural"] == "coastline":
+            points = [(x.location.lon, x.location.lat) for x in way.nodes if x.location.valid()]
+            if len(points) > 1:
+                coast.append(LineString(points))
+    votes = []
+    lines = unary_union(coast + [frame.exterior])
+    faces = [f for f in polygonize(lines) if frame.contains(f.representative_point())]
+    for f in faces:
+        land, sea, near = 0, 0, f.buffer(1e-7)
+        for line in coast:
+            if not line.intersects(near):
+                continue
+            c = list(line.coords)
+            for (x1, y1), (x2, y2) in zip(c, c[1:]):
+                size = math.hypot(x2 - x1, y2 - y1)
+                if size < 1e-6:
+                    continue
+                mx, my, dx, dy = (x1 + x2) / 2, (y1 + y2) / 2, -(y2 - y1) / size * 1e-6, (x2 - x1) / size * 1e-6
+                if f.contains(Point(mx + dx, my + dy)):
+                    land += 1
+                elif f.contains(Point(mx - dx, my - dy)):
+                    sea += 1
+        votes.append((f, "sea" if sea > land else "land"))
+    for end in ("shp", "shx", "dbf"):  # The writer adds to files that are there
+        if os.path.exists(os.path.join(work, "ground." + end)):
+            os.remove(os.path.join(work, "ground." + end))
+    with shapefile.Writer(os.path.join(work, "ground.shp"), shapeType=shapefile.POLYGON) as out:
+        out.field("sea", "N", 1)  # tilemaker loses text
+        for f, kind in votes:
+            # A shapefile's outer rings go clockwise
+            out.poly([list(f.exterior.coords)[::-1 if f.exterior.is_ccw else 1]] + [list(r.coords)[::1 if r.is_ccw else -1] for r in f.interiors])
+            out.record(int(kind == "sea"))
+    print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
+
+
 def build_map(osm, area, out, work):
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
     contours(area, work)
-    # The config names the lines' files, which are in the work folder.
+    ground(osm, area, work)
+    # The config names these files, which are in the work folder.
     config = os.path.join(work, "config.json")
     with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
-        g.write(f.read().replace('"contours-', f'"{work}/contours-'))
+        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
