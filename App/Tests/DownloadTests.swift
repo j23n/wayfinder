@@ -135,6 +135,21 @@ import WayfinderKit
         #expect(m.downloads.states.isEmpty && m.library.pack("bologna")?.info.date == "2027-01-21")
     }
 
+    @Test func deletingAMapStopsItsUpdate() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("bologna", date: "2027-01-21")
+        let m = try model()
+        await m.downloads.load()
+        #expect(m.downloads.countries.map(\.name) == ["France", "Italy"] && m.downloads.updates.map(\.id) == ["bologna"])
+        m.downloads.start(try #require(m.downloads.updates.first))
+        try m.downloads.delete(try #require(m.library.pack("bologna")))
+        try await Task.sleep(for: .seconds(1))
+        #expect(m.downloads.states.isEmpty && m.library.pack("bologna") == nil && m.downloads.updates.isEmpty)
+        // It can be downloaded again, under the same country
+        let italy = try #require(m.downloads.countries.last)
+        #expect(italy.here.isEmpty && italy.others.map(\.id) == ["bologna"])
+    }
+
     @Test func aStoppedDownloadLeavesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try offer("elsewhere", date: "2026-12-21")

@@ -106,14 +106,20 @@ final class Downloads {
     /// The list, and the maps on their way that it doesn't have, such as when it couldn't be loaded.
     private var offered: [Catalog.Map] {
         let listed = maps ?? []
-        return listed + states.keys.sorted().compactMap(map).filter { on in !listed.contains { $0.id == on.id } }
+        return listed + states.keys.sorted().filter { id in !listed.contains { $0.id == id } }.compactMap(map)
     }
+
+    /// The maps on this device and those to download, by their country.
+    var countries: [MapCountry] { MapCountry.all(here: library.packs.map(\.info), others: others) }
 
     /// The map to download that covers a point.
     func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.contains(c) } }
 
     /// The maps that are being downloaded for the first time.
     var onTheWay: [Catalog.Map] { others.filter { states[$0.id] != nil } }
+
+    /// What is newer than the maps on this device.
+    var updates: [Catalog.Map] { offered.filter { map in library.pack(map.id).map { map.isNewer(than: $0.info) } ?? false } }
 
     /// What is newer than a map on this device.
     func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
@@ -158,6 +164,12 @@ final class Downloads {
             received[key] = nil
             task.cancel()
         }
+    }
+
+    /// Deletes a map from this device. An update on its way would bring it back.
+    func delete(_ pack: Pack) throws {
+        stop(pack.id)
+        try library.delete(pack)
     }
 
     /// The person allowed or forbade mobile data. What is on its way starts again with that.

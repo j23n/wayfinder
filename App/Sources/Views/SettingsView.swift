@@ -63,6 +63,7 @@ struct SettingsView: View {
 
 private func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file, spellsOutZero: false)) }
 
+/// The countries with their maps.
 private struct MapsView: View {
     @Environment(AppModel.self) private var model
     @State private var isAdding = false
@@ -71,35 +72,24 @@ private struct MapsView: View {
     var body: some View {
         @Bindable var settings = model.settings
         let downloads = model.downloads
+        let countries = downloads.countries, updates = downloads.updates
+        let here = countries.filter { !$0.here.isEmpty }, more = countries.filter(\.here.isEmpty)
+        let waiting = updates.filter { downloads.states[$0.id] == nil }
         List {
             Section("On this device") {
-                ForEach(model.library.packs.sorted { $0.info.name < $1.info.name }) { pack in
-                    NavigationLink { MapDetail(id: pack.id) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(pack.info.name)
-                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
-                        }
+                ForEach(here) { CountryRow(country: $0, updates: updates) }
+                if here.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted) }
+                if let first = waiting.first {
+                    Button("Update \(waiting.count == 1 ? first.info.name : "\(waiting.count) maps") (\(size(waiting.reduce(0) { $0 + downloads.size(of: $1) })))") {
+                        for map in waiting { downloads.start(map) }
                     }
-                    if let map = downloads.update(of: pack) { DownloadRow(map: map, label: "Update") }
+                    .foregroundStyle(Theme.transit)
                 }
-                if model.library.packs.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted) }
             }
             Section {
-                ForEach(downloads.others) { map in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(map.info.name)
-                        Text("\(map.info.country), map data from \(day(map.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
-                    }
-                    .listRowSeparator(.hidden, edges: .bottom)
-                    DownloadRow(map: map, label: "Download")
-                }
-                if downloads.maps == nil {
-                    if downloads.couldNotLoad {
-                        Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.muted)
-                        Button("Try again") { Task { await downloads.load() } }.foregroundStyle(Theme.transit)
-                    } else { ProgressView().frame(maxWidth: .infinity) }
-                } else if downloads.others.isEmpty { Text("You have all the maps there are.").foregroundStyle(Theme.muted) }
-            } header: { Text("More maps") } footer: { Text(DownloadRow.note) }
+                ForEach(more) { CountryRow(country: $0, updates: updates) }
+                if downloads.maps == nil { MissingList() } else if more.isEmpty { Text("There are no maps of other countries yet.").foregroundStyle(Theme.muted) }
+            } header: { Text(here.isEmpty ? "Countries" : "More countries") } footer: { Text(DownloadRow.note) }
             Section {
                 Toggle("Use mobile data", isOn: $settings.usesMobileData).onChange(of: settings.usesMobileData) { downloads.dataUseChanged() }
             } footer: { Text("When this is off, maps are only downloaded on Wi-Fi.") }
@@ -116,6 +106,131 @@ private struct MapsView: View {
             do { try model.library.add(from: url) } catch Pack.Problem.needsNewerApp { problem = "This map needs a newer version of Wayfinder." } catch { problem = "This folder isn’t a Wayfinder map." }
         }
         .alert(problem, isPresented: .init(get: { !problem.isEmpty }, set: { if !$0 { problem = "" } })) { Button("OK") {} }
+    }
+}
+
+/// Leads to a country's maps, and says how many there are and what happens with them.
+private struct CountryRow: View {
+    @Environment(AppModel.self) private var model
+    let country: MapCountry
+    let updates: [Catalog.Map]
+
+    var body: some View {
+        NavigationLink { CountryView(name: country.name) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(country.name)
+                Text(count).font(.subheadline).foregroundStyle(Theme.muted)
+                if let news { Text(news.text).font(.subheadline).foregroundStyle(news.color) }
+            }
+        }
+    }
+
+    private var count: String {
+        let here = country.here.count, all = here + country.others.count
+        let maps = here == 0 || here == all ? Self.maps(all) : "\(here) of \(Self.maps(all))"
+        return here == 0 ? maps : "\(maps), \(size(country.bytes))"
+    }
+
+    private var news: (text: String, color: Color)? {
+        let ids = Set(country.here.map(\.id) + country.others.map(\.id)), states = ids.compactMap { model.downloads.states[$0] }
+        let stopped = states.count { if case .failed = $0 { true } else { false } }, new = updates.count { ids.contains($0.id) }
+        if stopped > 0 { return (stopped == 1 ? "A download stopped" : "\(stopped) downloads stopped", Theme.red) }
+        if !states.isEmpty { return ("Downloading \(Self.maps(states.count))", Theme.muted) }
+        return new == 0 ? nil : (new == 1 ? "1 update" : "\(new) updates", Theme.accent)
+    }
+
+    private static func maps(_ count: Int) -> String { count == 1 ? "1 map" : "\(count) maps" }
+}
+
+/// One country's maps, to download and delete.
+private struct CountryView: View {
+    @Environment(AppModel.self) private var model
+    let name: String
+
+    var body: some View {
+        let downloads = model.downloads
+        let country = downloads.countries.first { $0.name == name } ?? MapCountry(name: name)
+        List {
+            if !country.here.isEmpty {
+                Section("On this device") {
+                    ForEach(country.here) { info in
+                        if let pack = model.library.pack(info.id) {
+                            PackRow(pack: pack)
+                            if let map = downloads.update(of: pack) { DownloadRow(map: map, label: "Update") }
+                        }
+                    }
+                }
+            }
+            Section {
+                ForEach(country.others) { map in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(map.info.name)
+                                if downloads.states[map.id] == nil { Text(size(downloads.size(of: map))).font(.subheadline).foregroundStyle(Theme.muted) }
+                            }
+                            .accessibilityElement(children: .combine)
+                            Spacer()
+                            if downloads.states[map.id] == nil {
+                                Button("Download") { downloads.start(map) }.buttonStyle(.borderless).foregroundStyle(Theme.transit).accessibilityLabel("Download \(map.info.name)")
+                            }
+                        }
+                        if downloads.states[map.id] != nil { DownloadRow(map: map, label: "Download") }
+                    }
+                }
+                if downloads.maps == nil { MissingList() } else if country.others.isEmpty { Text("You have all the maps of this country.").foregroundStyle(Theme.muted) }
+            } header: { Text(country.here.isEmpty ? "Maps" : "More maps") } footer: { Text(DownloadRow.note) }
+        }
+        .foregroundStyle(Theme.ink)
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { model.showsSettings = false } } }
+    }
+}
+
+/// A map on this device. It leads to its page.
+private struct PackRow: View {
+    let pack: Pack
+
+    var body: some View {
+        NavigationLink { MapDetail(id: pack.id) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pack.info.name)
+                    Text("\(size(pack.info.bytes)), from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                DeleteButton(pack: pack, label: "Delete").buttonStyle(.borderless).accessibilityLabel("Delete \(pack.info.name)")
+            }
+        }
+    }
+}
+
+/// Asks before it deletes a map.
+private struct DeleteButton: View {
+    @Environment(AppModel.self) private var model
+    let pack: Pack
+    let label: String
+    var deleted: () -> Void = {}
+    @State private var isAsking = false
+
+    var body: some View {
+        Button(label) { isAsking = true }.foregroundStyle(Theme.red)
+            .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
+                Button("Delete map", role: .destructive) { try? model.downloads.delete(pack); deleted() }
+            } message: { Text("Saved places and reviews stay.") }
+    }
+}
+
+/// Stands for the list of maps while it isn't there.
+private struct MissingList: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.downloads.couldNotLoad {
+            Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.muted)
+            Button("Try again") { Task { await model.downloads.load() } }.foregroundStyle(Theme.transit)
+        } else { ProgressView().frame(maxWidth: .infinity) }
     }
 }
 
@@ -189,7 +304,6 @@ private struct MapDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let id: String
-    @State private var isAsking = false
 
     private static let parts = [("map", "Map"), ("places", "Search"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable")]
 
@@ -211,10 +325,7 @@ private struct MapDetail: View {
             }
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
-                Button("Delete map") { isAsking = true }.foregroundStyle(Theme.red)
-                    .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
-                        Button("Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
-                    } message: { Text("Saved places and reviews stay.") }
+                DeleteButton(pack: pack, label: "Delete map") { dismiss() }
             }
         }
         .foregroundStyle(Theme.ink)

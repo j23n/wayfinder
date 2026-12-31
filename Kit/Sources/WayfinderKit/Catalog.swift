@@ -62,6 +62,35 @@ public struct Catalog: Codable, Hashable, Sendable {
     }
 }
 
+/// A country's maps, each group by name.
+public struct MapCountry: Hashable, Sendable, Identifiable {
+    public var name: String
+    /// The maps on the device.
+    public var here: [PackInfo]
+    /// The maps that can be downloaded.
+    public var others: [Catalog.Map]
+
+    public var id: String { name }
+    public var bytes: Int { here.reduce(0) { $0 + $1.bytes } }
+
+    public init(name: String, here: [PackInfo] = [], others: [Catalog.Map] = []) { (self.name, self.here, self.others) = (name, here, others) }
+
+    /// The countries of all these maps, by name.
+    public static func all(here: [PackInfo], others: [Catalog.Map]) -> [MapCountry] {
+        var countries: [String: MapCountry] = [:]
+        for info in here { countries[info.country, default: MapCountry(name: info.country)].here.append(info) }
+        for map in others { countries[map.info.country, default: MapCountry(name: map.info.country)].others.append(map) }
+        let isBefore = { (a: String, b: String) in a.localizedStandardCompare(b) == .orderedAscending }
+        return countries.values.map { country in
+            var country = country
+            country.here.sort { isBefore($0.name, $1.name) }
+            country.others.sort { isBefore($0.info.name, $1.info.name) }
+            return country
+        }
+        .sorted { isBefore($0.name, $1.name) }
+    }
+}
+
 extension PackInfo {
     /// Whether its format or its data is newer.
     public func isNewer(than other: PackInfo) -> Bool { (format, date) > (other.format, other.date) }
