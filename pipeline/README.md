@@ -5,7 +5,8 @@
 `pipeline/build.py <area>` makes one area's map from OpenStreetMap and the area's timetables. The areas are in `areas.json`, for the tests and Rome, and in `regions.geojson`.
 
 ```sh
-pip install osmium shapely pyshp pyvalhalla mapbox-vector-tile
+pip install osmium shapely pyshp pyvalhalla
+brew install cmake libosmium geos              # on Linux: apt install cmake libosmium2-dev libgeos-dev libexpat1-dev
 pipeline/build.py gordes                       # downloads the OpenStreetMap extract first
 pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
@@ -18,7 +19,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | File | What it is | Made by |
 | --- | --- | --- |
 | `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 4. A region has its `border` too | `build.py` |
-| `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
+| `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/`, and `trim.py` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
@@ -28,6 +29,13 @@ The `border` has the region's shape: for each polygon its outer line and then it
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
+
+## The tools in C++
+
+`native/` has the two steps that were too slow in Python. The pipeline builds them into `.build/native` by itself, on their first use and after a change. That downloads [Clipper2](https://github.com/AngusJohnson/Clipper2).
+
+- `places.cpp` reads OpenStreetMap for `places.py`, with [libosmium](https://osmcode.org/libosmium/) and [GEOS](https://libgeos.org). It takes what may be a place, a street, an address or a town, and looks at what is around it. What counts as a place, and what goes into the file, is in `places.py` and `kinds.json`.
+- `cut.cpp` cuts the drawn map's tiles at the area's border for `trim.py`, with Clipper2.
 
 ## Releasing every region
 
@@ -88,7 +96,7 @@ The `ground` layer is the area's land and sea (`sea` is 1), from the coast in Op
 - `world.json.gz` has the coasts, borders, rivers, lakes and names from [Natural Earth](https://www.naturalearthdata.com).
 - `heights.mbtiles` has the land in steps of height, as shapes in vector tiles up to zoom 6, from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Settings, About has the credits that they ask for.
 
-The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
+The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`, which uses `native/cut.cpp`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
 
 ## The world's towns
 

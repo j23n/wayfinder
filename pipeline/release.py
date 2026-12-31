@@ -36,6 +36,7 @@ import traceback
 
 import build
 import check
+import native
 import publish
 import regions
 import transit
@@ -348,12 +349,12 @@ def free(folder):
 def missing():
     """What this computer lacks."""
     from importlib.util import find_spec
-    tools = {"osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
+    tools = {"cmake": "cmake", "osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
              "gtfsclean": os.environ.get("GTFSCLEAN", "gtfsclean"), "nigiri-import": os.environ.get("NIGIRI_IMPORT", "nigiri-import")}
     if not os.environ.get("PACKCHECK"):
         tools["swift"] = "swift"
     return [name for name, tool in tools.items() if not shutil.which(tool)] + \
-        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "mapbox_vector_tile", "valhalla") if not find_spec(m)]
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla") if not find_spec(m)]
 
 
 def main():
@@ -377,6 +378,11 @@ def main():
         sys.exit("It needs a core.")
     if missing():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
+    if not a.timetables:
+        try:
+            native.tool("places")  # Now, and not after an hour
+        except RuntimeError as e:
+            sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
     run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory())
     held = publish.lock(run.at("lock"))  # Until the program ends
