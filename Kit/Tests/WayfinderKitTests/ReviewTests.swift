@@ -43,6 +43,7 @@ import Testing
           {"id": "https://evil.example/1/2", "handle": "c", "place": "n42", "text": "No", "date": ""}],
          "mangrove": [
           {"id": "abcdefghijkl", "at": [44.5, 11.3], "name": "Cafe & Co", "within": 30, "stars": 9, "text": "Twice", "handle": "B", "date": "2026-01-02T00:00:00Z", "pictures": ["LACH6giiQLCZRYK5601fBI9b57U-EVQZ_MkfYHmzuI4", "../x"]},
+          {"id": "abcdefghijko", "at": [44.5, 11.3], "name": "Its old name", "within": 30, "place": "n42", "stars": 1, "text": "Twice", "handle": "B", "date": "2025-01-02T00:00:00Z"},
           {"id": "abcdefghijkm", "at": [44.502, 11.3], "name": "Other name", "within": 30, "place": "n42", "stars": 2, "date": "2026-01-01T12:00:00Z"},
           {"id": "abcdefghijkn", "at": [144.5, 11.3], "name": "Nowhere", "within": 30, "stars": 2, "date": "2026-01-01T12:00:00Z"}]}
         """#

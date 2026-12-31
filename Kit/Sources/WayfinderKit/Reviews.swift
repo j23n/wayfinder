@@ -42,12 +42,14 @@ public struct Reviews: Sendable {
         }
     }
 
-    /// The reviews of a place, newest first. One that its author sent to both is there once, with its stars.
+    /// The reviews of a place, newest first. One that its author sent twice is there once.
     public func about(_ place: Place) -> [Review] {
         guard place.isOnOpenStreetMap else { return [] }
         let near = Cell(place.coordinate).around.flatMap { byCell[$0] ?? [] }.filter { $0.isAbout(place) }
+        // The one on Mangrove has the stars
         let others = (byPlace[place.id] ?? []).filter { r in !near.contains { !$0.text.isEmpty && $0.text == r.text.prefix($0.source.longest) } }
-        return (near + others).sorted { $0.date > $1.date }
+        var seen = Set<[String]>()
+        return (near + others).sorted { $0.date > $1.date }.filter { $0.text.isEmpty || seen.insert([$0.handle, $0.text]).inserted }
     }
 
     /// The average of the stars and how many gave some, or nil when nobody did.
