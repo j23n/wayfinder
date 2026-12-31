@@ -204,7 +204,7 @@ struct EditListView: View {
         Button("Delete list") { isDeleting = true }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.red)
-            .frame(minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .confirmationDialog("Delete “\(list.name)”?", isPresented: $isDeleting, titleVisibility: .visible) {
                 if places == 0 { Button("Delete list", role: .destructive) { model.delete(list, movingPlacesTo: nil) } } else {
                     if let other = model.store.saved.list(besides: list) { Button("Keep the places in \(other.name)") { model.delete(list, movingPlacesTo: other) } }

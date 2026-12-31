@@ -105,6 +105,12 @@ final class TourTests: XCTestCase {
         tap("Map layers")
         XCTAssertTrue(app.switches["Coffee"].waitForExistence(timeout: 5))
         picture("08-layers")
+        // The lists are below the layers
+        app.staticTexts["Map layers"].firstMatch.swipeUp()
+        if !app.switches["Coffee"].isHittable { app.swipeUp() }
+        XCTAssertEqual(app.switches["Want to go"].value as? String, "0")
+        XCTAssertEqual(app.switches["Coffee"].value as? String, "1")
+        picture("08-layers-lists")
         tap("Back")
         app.textFields["Search"].tap()
         button(startingWith: "Coffee").tap()
