@@ -42,7 +42,8 @@ SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
 ONCE = 50  # Stops to look for doubles at
-UNLIKE = 0.15  # Of what operators have by one kind on one weekday. Two versions of a timetable differ a little
+UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
+UNLIKE = 0.15  # The same for all files together. Two versions of a timetable differ a little
 
 
 # The published map
@@ -239,17 +240,19 @@ def unserved(all_stops, served, folder):
 
 
 def unlike(like, found, zone):
-    """The kinds of transport that are missing on some weekday, or have another name, though an operator's file has them."""
+    """The kinds of transport that are missing on some weekday, or have another name, though an operator's file has them.
+    It takes less of all files together to be a problem than of a single one, which may be a small or an old one."""
     count = collections.defaultdict(lambda: [0, 0, None])
     for (lat, lon, time, mode, feed), ok in zip(like, found):
-        c = count[mode, datetime.datetime.fromtimestamp(time, zone).strftime("%A")]
-        c[0] += 1
-        if not ok:
-            c[1] += 1
-            c[2] = c[2] or f"at {lat:.4f}, {lon:.4f} ({feed})"
+        for whose in ("", feed):
+            c = count[whose, mode, datetime.datetime.fromtimestamp(time, zone).strftime("%A")]
+            c[0] += 1
+            if not ok:
+                c[1] += 1
+                c[2] = c[2] or f"at {lat:.4f}, {lon:.4f} ({feed})"
     names = ["buses", "trams", "metros", "funiculars", "trains", "ferries"]
-    return [f"public transport: of {n} departures of {names[mode]} on a {day} in any operator's file, {lost} have none like them in the map, such as {where}"
-            for (mode, day), (n, lost, where) in sorted(count.items()) if n >= 10 and lost > UNLIKE * n]
+    return [f"public transport: of {n} departures of {names[mode]} on a {day} in {whose or 'all files'}, {lost} have none like them in the map, such as {where}"
+            for (whose, mode, day), (n, lost, where) in count.items() if n >= 10 and lost > (UNLIKE_ONE if whose else UNLIKE) * n]
 
 
 def compare_app(new, old, tool, today, expected=(), like=()):
