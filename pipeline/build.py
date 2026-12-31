@@ -198,7 +198,7 @@ def ground(osm, area, work):
     print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
 
 
-def build_map(osm, area, out, work):
+def build_map(osm, area, out, work, cores):
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
     contours(area, work)
@@ -210,18 +210,18 @@ def build_map(osm, area, out, work):
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
-    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", config,
+    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--threads", cores, "--bbox", box, "--config", config,
         "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
     import trim
     trim.trim(out, area["bbox"], area.get("border"))
 
 
-def build_directions(osm, area, out, work):
+def build_directions(osm, area, out, work, cores):
     tiles = os.path.join(work, "valhalla")
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
     config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights(area, work)[0],
-                                        "--mjolnir-concurrency", str(os.cpu_count())], check=True, capture_output=True, text=True).stdout)
+                                        "--mjolnir-concurrency", str(cores)], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
     path = os.path.join(work, "valhalla.json")
@@ -244,6 +244,7 @@ def main():
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
+    p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
     a.out = a.out or (tests if os.path.isdir(os.path.join(tests, a.area)) else os.path.join(ROOT, "Maps"))
@@ -260,9 +261,9 @@ def main():
                 cut(src, {osm: area})
     path = lambda part: os.path.join(out, FILES[part])
     if "map" in a.only:
-        build_map(osm, area, path("map"), work)
+        build_map(osm, area, path("map"), work, a.cores)
     if "directions" in a.only:
-        build_directions(osm, area, path("directions"), work)
+        build_directions(osm, area, path("directions"), work, a.cores)
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))

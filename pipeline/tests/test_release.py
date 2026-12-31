@@ -439,6 +439,18 @@ class Release(Case):
         # It isn't built again to be published
         self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
 
+    def test_builds_as_many_at_once_as_the_cores_and_the_memory_carry(self):
+        GB = 10 ** 9
+        self.assertEqual([release.at_once(cores, 32 * GB) for cores in (1, 2, 5, 10)], [1, 2, 5, 6])
+        self.assertEqual([release.at_once(10, n * GB) for n in (4, 16)], [1, 3])
+        given = []
+        def build(args, **more):
+            given.append(args[args.index("--cores") + 1])
+            return self.build(args, **more)
+        release.subprocess.run = build
+        self.run_it(cores=10, memory=32 * GB)
+        self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
+
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
         self.version = "2"  # Meanwhile an operator has a new file
