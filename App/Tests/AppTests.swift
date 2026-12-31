@@ -35,6 +35,18 @@ import WayfinderKit
         #expect(m.size == .middle)
     }
 
+    @Test func measuresFromThePerson() throws {
+        let m = try model()
+        let cafe = Place.point(m.center.moved(420, bearing: 90), name: "Café")
+        // Where the person is isn't known, and the middle of the map isn't where they are
+        #expect(m.away(cafe) == nil)
+        stand(m, at: m.center)
+        #expect(m.away(cafe) == "7 min walk")
+        // Outside the map, it's still the way from the person
+        stand(m, at: m.center.moved(600_000, bearing: 270))
+        #expect(m.away(cafe) == "600 km" && m.here == nil)
+    }
+
     @Test func opensMaps() throws {
         let m = try model()
         #expect(Set(m.library.packs.map(\.id)) == ["gordes", "bologna"] && m.size == .bar)

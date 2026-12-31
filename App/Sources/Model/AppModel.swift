@@ -112,7 +112,8 @@ final class AppModel {
     var zone: TimeZone { area.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current }
     /// The person's own position, if it's in the area.
     var here: Coordinate? { location.coordinate.flatMap { c in area?.info.box.contains(c) == true ? c : nil } }
-    /// Where distances are measured from. Without an offline map and the person's position there is no such place.
+    /// What search puts first is near here. Without an offline map and the person's position there is no such place.
+    /// It can be the middle of the map, so never show a distance from it.
     var origin: Coordinate? { here ?? area?.info.start.coordinate ?? location.coordinate }
     var center: Coordinate { origin ?? Coordinate(lat: 0, lon: 0) }
 
@@ -122,13 +123,13 @@ final class AppModel {
     /// Without an offline map there are only borders and large cities to see, so the map stays far away.
     private func zoom(at c: Coordinate) -> Double? { hasMap(at: c) ? nil : 6 }
 
-    /// "10 min walk", or the distance when that's a long walk.
-    func away(_ meters: Double) -> String {
+    /// How far a place is from the person: "10 min walk", or the distance when that's a long walk. Nil when it isn't
+    /// known where the person is.
+    func away(_ place: Place) -> String? {
+        guard let meters = location.coordinate?.distance(to: place.coordinate) else { return nil }
         let minutes = max(1, Int((meters * 1.3 / 80).rounded()))
         return minutes <= 45 ? "\(minutes) min walk" : settings.units.distance(meters)
     }
-
-    func away(_ place: Place) -> String { away(center.distance(to: place.coordinate)) }
 
     func look(at pack: Pack) {
         change(to: pack)
@@ -558,7 +559,7 @@ final class AppModel {
 
     /// "Café, 90 m from your route" for a stop, and how far it is for an end.
     func offRoute(_ place: Place) -> String {
-        guard case .choose(let spot) = screen, spot.isStop, let path = trip?.path, let off = path.nearest(to: place.coordinate)?.off else { return away(place) }
+        guard case .choose(let spot) = screen, spot.isStop, let path = trip?.path, let off = path.nearest(to: place.coordinate)?.off else { return away(place) ?? "" }
         return off < 30 ? "on your route" : settings.units.distance(off) + " from your route"
     }
 

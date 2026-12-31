@@ -72,7 +72,7 @@ final class TourTests: XCTestCase {
         picture("03-restaurants", after: 3)
         tap("Clear search")
         search("Quiet café with a terrace")
-        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'min walk'")).firstMatch
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         picture("04-results", after: 3)
         first.tap()
