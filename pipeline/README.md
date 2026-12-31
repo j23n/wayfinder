@@ -59,6 +59,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 - A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
 - A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
 - Trips are kept whole, so a journey can go beyond the map.
+- After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `split.json` in `.build/release`. They are only made again for files that changed.
 - An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 80% of its departures on a Tuesday are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. nigiri joins the other doubles.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
 - Planes are left out.

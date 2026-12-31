@@ -138,14 +138,22 @@ class Netex(Case):
 <Line id="7"><Name>Long</Name><PublicCode>7</PublicCode><TransportMode>tram</TransportMode><OperatorRef ref="o"/></Line>{stop(1)}{stop(2)}
 <ServiceLink id="l1"><gml:LineString><gml:posList>0.1 45 0.15 45.1 0.2 45</gml:posList></gml:LineString></ServiceLink>
 <ServiceJourneyPattern id="j"><RouteView><LineRef ref="7"/></RouteView><pointsInSequence>{point(1)}{point(2, "<ForBoarding>false</ForBoarding>")}</pointsInSequence></ServiceJourneyPattern>
-<ServiceJourney id="t"><dayTypes><DayTypeRef ref="d"/></dayTypes><ServiceJourneyPatternRef ref="j"/><passingTimes>{time(1, "23:55:00")}{time(2, "00:05:00")}</passingTimes></ServiceJourney></a>""")
+<ServiceJourney id="t"><dayTypes><DayTypeRef ref="d"/></dayTypes><ServiceJourneyPatternRef ref="j"/><passingTimes>{time(1, "23:55:00")}{time(2, "00:05:00")}</passingTimes></ServiceJourney>
+<ServiceCalendar id="calendar:c"><dayTypes><DayType id="d"/></dayTypes></ServiceCalendar>
+<ServiceJourney id="t2"><dayTypes><DayTypeRef ref="day:c"/></dayTypes><ServiceJourneyPatternRef ref="j"/><passingTimes>{time(1, "08:00:00")}{time(2, "08:10:00")}</passingTimes></ServiceJourney></a>""")
         netex.to_gtfs(self.at("a.xml"), self.at("a.zip"))
         table = lambda name: self.read("a.zip", name + ".txt")[1:]
-        self.assertEqual(table("stop_times"), ["t,23:55:00,23:55:00,s1,0,0,0", "t,24:05:00,24:05:00,s2,1,1,0"])
+        self.assertEqual(table("stop_times"), ["t,23:55:00,23:55:00,s1,0,0,0", "t,24:05:00,24:05:00,s2,1,1,0", "t2,08:00:00,08:00:00,s1,0,0,0", "t2,08:10:00,08:10:00,s2,1,1,0"])
         self.assertEqual(table("routes"), ["7,o,7,Long,0"])
-        self.assertEqual(table("calendar_dates"), ["s0,20261231,1", "s0,20270102,1", "s0,20270103,1"])
+        self.assertEqual(table("calendar_dates"), [f"{s},{day},1" for s in ("s0", "s1") for day in ("20261231", "20270102", "20270103")])
         self.assertEqual(table("shapes")[1], "j,45.1,0.15,1")
-        self.assertEqual(transit.busy(self.at("a.zip"), TODAY), 3)
+        self.assertEqual(transit.busy(self.at("a.zip"), TODAY), 6)
+
+    def test_takes_the_part_of_a_line_between_two_stops(self):
+        whole = [(45, 9 + i / 100) for i in range(11)]
+        self.assertEqual(netex.between(whole, (45, 9.02), (45, 9.05)), whole[2:6])
+        self.assertEqual(netex.between([p[::-1] for p in whole], (45, 9), (45, 9.1)), whole)
+        self.assertEqual(netex.between(whole, (45, 9.05), (45, 9.02)), [(45, 9.05), (45, 9.02)])  # The line goes the other way
 
 
 class Border(unittest.TestCase):

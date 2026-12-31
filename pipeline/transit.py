@@ -197,8 +197,8 @@ def split(path, name, regions, out, today):
     import numpy as np
     import shapely
     t = Tables(path)
-    tuesday = today + datetime.timedelta(days=(1 - today.weekday()) % 7 or 7)
-    test = (tuesday - today).days
+    # A Tuesday that isn't between the years on December 31. School buses stop on such days
+    test = (1 - today.weekday()) % 7 + 14
 
     # Where the stops are
     head, rows = t.rows("stops.txt")
@@ -261,7 +261,7 @@ def split(path, name, regions, out, today):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow(time_head)
-        # And the departures on a Tuesday, with the next stop, and some of any day that the timetable has to have
+        # And the departures on that Tuesday, with the next stop, and some of any day that the timetable has to have
         go, pick, order = (time_head.index(x) if x in time_head else None for x in ("departure_time", "pickup_type", "stop_sequence"))
         tests, samples, seen, dice, last = {k: [] for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
         soon = (1 << 14) - 2

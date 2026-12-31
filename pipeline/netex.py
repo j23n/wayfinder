@@ -55,7 +55,7 @@ def to_gtfs(source, target):
     """Reads the parts that a timetable needs: a journey has times at the points of a pattern, and each point is a stop."""
     text = lambda e, name: next((x.text.strip() for x in e if x.tag.rpartition("}")[2] == name and x.text), "")
     ref = lambda e, name: next((x.get("ref") for x in e.iter() if x.tag.rpartition("}")[2] == name), "")
-    operators, lines, stops, patterns, points, links, periods, types, trips = {}, {}, {}, {}, {}, {}, {}, {}, 0
+    operators, lines, stops, patterns, points, links, periods, types, calendars, trips = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
     with open(source, "rb") as f:
         packed = f.read(2) == b"\x1f\x8b"
     with (gzip.open if packed else open)(source, "rb") as f, tempfile.TemporaryFile("w+", encoding="utf-8") as later, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -92,6 +92,8 @@ def to_gtfs(source, target):
                 periods[id_] = (text(e, "FromDate")[:10], text(e, "ValidDayBits"))
             elif tag == "DayTypeAssignment":
                 types.setdefault(ref(e, "DayTypeRef"), []).append(ref(e, "OperatingPeriodRef") or ref(e, "UicOperatingPeriodRef"))
+            elif tag == "ServiceCalendar":
+                calendars[id_.rpartition(":")[2]] = [x.get("id") for x in e.iter() if x.tag.endswith("}DayType")]
             elif tag == "ServiceJourney":
                 row = [(ref(x, "StopPointInJourneyPatternRef"), text(x, "ArrivalTime"), text(x, "DepartureTime")) for x in e.iter() if x.tag.endswith("}TimetabledPassingTime")]
                 journeys.append((id_, ref(e, "ServiceJourneyPatternRef"), tuple(sorted({x.get("ref") for x in e.iter() if x.tag.endswith("}DayTypeRef")})), text(e, "TransportMode"), ref(e, "OperatorRef")))
@@ -132,6 +134,8 @@ def to_gtfs(source, target):
         dates = []
         for days, service in services.items():
             on = set()
+            # In Marche a journey names its calendar where its days should be
+            days = [x for d in days for x in ([d] if d in types else calendars.get(d.rpartition(":")[2], []))]
             for period in {p for d in days for p in types.get(d, [])}:
                 first, bits = periods.get(period, ("", ""))
                 if first:
