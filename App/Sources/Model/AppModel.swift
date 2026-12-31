@@ -105,8 +105,9 @@ final class AppModel {
     var zone: TimeZone { area.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current }
     /// The person's own position, if it's in the area.
     var here: Coordinate? { location.coordinate.flatMap { c in area?.info.box.contains(c) == true ? c : nil } }
-    /// Where distances are measured from.
-    var center: Coordinate { here ?? area?.info.start.coordinate ?? Coordinate(lat: 0, lon: 0) }
+    /// Where distances are measured from. Without an offline map and the person's position there is no such place.
+    var origin: Coordinate? { here ?? area?.info.start.coordinate ?? location.coordinate }
+    var center: Coordinate { origin ?? Coordinate(lat: 0, lon: 0) }
 
     /// Whether an offline map covers a point. Search also finds towns that none covers.
     func hasMap(at c: Coordinate) -> Bool { library.pack(at: c) != nil }
@@ -279,7 +280,9 @@ final class AppModel {
         switch screen {
         case .home:
             size = query.isEmpty ? .bar : .middle
-            if was != .layers { query.isEmpty ? move(.go(was.place.map(\.coordinate).flatMap { hasMap(at: $0) ? $0 : nil } ?? center, zoom: nil)) : showResults() }
+            if was != .layers {
+                if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
+            }
         case .directions:
             size = .middle
             showTrip()
@@ -339,13 +342,14 @@ final class AppModel {
     private func search() {
         searching?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, let area else { hits = []; openOnly = false; isSearching = false; return }
+        guard !text.isEmpty else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = center, places = area.places, zone = zone, others = library.packs.filter { $0.id != area.id }.map(\.places), maps = library.packs.map(\.info.box)
+        let origin = origin, places = area?.places, zone = zone, others = library.packs.filter { $0.id != area?.id }.map(\.places), maps = library.packs.map(\.info.box)
         searching = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
             let found = await Task.detached(priority: .userInitiated) {
+                guard let origin, let places else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: origin, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
                 // Another map can have the town of that name, or the only place that fits
                 let away = others.map { $0.search(text, from: origin, zone: zone) }
@@ -363,7 +367,7 @@ final class AppModel {
     private func showResults() {
         guard screen == .home, !shown.isEmpty else { return }
         // The first few: one far away shouldn't zoom the map out
-        if let one = shown.first, one.distance > 50000 { move(.go(one.place.coordinate, zoom: zoom(at: one.place.coordinate) ?? 13)); return }
+        if let one = shown.first, one.distance > 50000 || !hasMap(at: one.place.coordinate) { move(.go(one.place.coordinate, zoom: zoom(at: one.place.coordinate) ?? 13)); return }
         let first = shown.prefix(8), near = first.filter { $0.distance < max(1500, (first.first?.distance ?? 0) * 3) }
         move(.show((near.isEmpty ? Array(first) : Array(near)).map(\.place.coordinate), maxZoom: 16))
     }

@@ -175,7 +175,7 @@ private struct ResultRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(hit.place.title).font(.body.weight(.semibold)).lineLimit(2)
                     Spacer(minLength: 8)
-                    Text(model.away(hit.distance)).font(.subheadline).foregroundStyle(Theme.ink)
+                    if model.origin != nil { Text(model.away(hit.distance)).font(.subheadline).foregroundStyle(Theme.ink) }
                 }
                 Text(detail).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
                 if !hit.why.isEmpty { Text(hit.why).font(.subheadline) }

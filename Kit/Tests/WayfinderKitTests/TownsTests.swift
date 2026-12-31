@@ -32,6 +32,12 @@ import Testing
         #expect(ask("San Pietro").first?.place.name == "San Pietro")
     }
 
+    @Test func worksWithoutAnyMap() {
+        let find = { (text: String) in towns.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: []).map(\.place.name) }
+        #expect(find("florence").first == "Firenze" && find("Paris").first == "Paris" && find("restaurant in Florence").first == "Firenze")
+        #expect(find("Bologna").first == "Bologna" && find("restaurants").isEmpty && !find("flor").isEmpty)
+    }
+
     @Test func saysWhichNameItFound() {
         #expect(ask("florence").first?.why == "Also called Florence")
         #expect(ask("Firenze").first?.why == "")
