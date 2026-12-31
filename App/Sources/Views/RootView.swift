@@ -24,6 +24,11 @@ struct RootView: View {
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                 }
+                // Keeps the time readable over the map
+                LinearGradient(colors: [.white.opacity(0.9), .white.opacity(0.7), .white.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: g.safeAreaInsets.top + 6)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
                 if isWide { side(g) }
                 overMap(g)
             }

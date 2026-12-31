@@ -139,5 +139,6 @@ struct ListPicker: View {
             }
         }
         .presentationDetents([.medium])
+        .presentationBackground(Color(.systemGroupedBackground))
     }
 }

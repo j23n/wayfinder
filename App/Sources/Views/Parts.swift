@@ -70,7 +70,7 @@ struct BoxButton: ButtonStyle {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .foregroundStyle(ink)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, isWide ? 8 : 14)
             .frame(maxWidth: isWide ? .infinity : nil, minHeight: 46)
             .background(fill, in: .rect(cornerRadius: 12))
             .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.7 : 1)

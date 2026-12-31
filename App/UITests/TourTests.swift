@@ -68,7 +68,8 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor func testGordesLayersAndSettings() {
-        tap("Gordes and the Luberon")
+        // It's the map that shows first, so its row also says so.
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes and the Luberon'")).firstMatch.tap()
         picture("20-gordes", after: 4)
         tap("Map layers")
         app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Cycling'")).firstMatch.switches.firstMatch.tap()

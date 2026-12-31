@@ -112,6 +112,10 @@ struct MapView: UIViewRepresentable {
                 layer.isVisible = overlays.contains { layer.identifier.hasPrefix("overlay-\($0.rawValue)-") }
             }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain }
+            // Next to its street, a name leaves the route in one piece
+            for id in ["street-name", "path-name"] {
+                (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: isPlain ? 1.25 : 0)))
+            }
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
@@ -146,7 +150,10 @@ struct MapView: UIViewRepresentable {
             case .go(let c, let zoom): go(c, zoom: zoom ?? max(map.zoomLevel, 15.5), seconds: 0.5, insets: insets)
             case .show(let points, let maxZoom):
                 guard let box = Box(points) else { return }
-                let width = max(60, size.width - insets.left - insets.right - 80), height = max(60, size.height - insets.top - insets.bottom - 90)
+                // Not under the buttons
+                var insets = insets
+                insets.right += 48
+                let width = max(60, size.width - insets.left - insets.right - 64), height = max(60, size.height - insets.top - insets.bottom - 90)
                 let y = { (lat: Double) in log(tan(.pi / 4 + lat * .pi / 360)) / (2 * .pi) }
                 let zoom = min(log2(width / 512 / max(1e-9, (box.east - box.west) / 360)), log2(height / 512 / max(1e-9, y(box.north) - y(box.south))))
                 go(box.center, zoom: min(maxZoom, zoom), seconds: 0.6, insets: insets)

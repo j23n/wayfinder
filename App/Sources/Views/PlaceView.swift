@@ -48,7 +48,7 @@ struct PlaceView: View {
     private var buttons: some View {
         let isSaved = model.store.saved.list(of: place.id) != nil
         return HStack(spacing: 8) {
-            Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main)
+            Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main).frame(minWidth: 132)
             Button { model.toggleSaved(place) } label: { Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark") }
                 .buttonStyle(BoxButton(ink: isSaved ? Theme.accent : Theme.ink))
             if place.isOnOpenStreetMap, place.kind.group != "place" { Button { model.review(place) } label: { Label("Review", systemImage: "square.and.pencil") }.buttonStyle(BoxButton()) }
