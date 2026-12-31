@@ -103,7 +103,8 @@ class Run:
         shutil.copytree(old, new)
         run(os.path.join(HERE, "build.py"), name, "--only", "timetable", "--out", self.maps, "--feeds", chosen, "--work", os.path.join(self.work, "build"))
         info, before = (json.load(open(os.path.join(x, "manifest.json"))) for x in (new, old))
-        if any(info[k] != before[k] for k in ("format", "bbox")):
+        # Format 4 only differs from 3 in how it's published
+        if info["bbox"] != before["bbox"] or before["format"] < 3:
             self.say(f"{name}: not published, because its box or format changed. Build the whole map again.", look=True)
             return False
         problems, notes = check.check(new, old, today=self.today)
