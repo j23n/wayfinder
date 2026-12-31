@@ -4,6 +4,7 @@
     pipeline/build.py gordes                      downloads the OpenStreetMap extract first
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
     pipeline/build.py gordes --only map places    rebuilds some parts
+    pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
 """
 import argparse
 import datetime
@@ -51,6 +52,11 @@ def fetch(url, path):
         urllib.request.urlretrieve(url, path + ".part")
         os.rename(path + ".part", path)
     return path
+
+
+def feed_file(feed):
+    """What an operator's file is called on this computer."""
+    return "".join(c if c.isalnum() else "-" for c in feed["name"]) + (".xml.gz" if feed.get("format") == "netex" else ".zip")
 
 
 def cut(src, area, work, margin, name):
@@ -197,6 +203,7 @@ def main():
     p.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
+    p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
     a.out = a.out or (tests if os.path.isdir(os.path.join(tests, a.area)) else os.path.join(ROOT, "Maps"))
@@ -204,9 +211,11 @@ def main():
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)
     os.makedirs(out, exist_ok=True)
-    src = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
-    # Directions and outlines need a little more than the area itself.
-    osm = cut(src, area, work, 0.03, "area.osm.pbf")
+    from_osm = set(a.only) != {"timetable"}
+    if from_osm:
+        src = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
+        # Directions and outlines need a little more than the area itself.
+        osm = cut(src, area, work, 0.03, "area.osm.pbf")
     path = lambda part: os.path.join(out, FILES[part])
     if "map" in a.only:
         build_map(osm, area, path("map"), work)
@@ -220,20 +229,23 @@ def main():
         import timetable
         feeds = []
         for f in area["timetables"]:
-            name = "".join(c if c.isalnum() else "-" for c in f["name"]) + (".xml.gz" if f.get("format") == "netex" else ".zip")
-            path_ = os.path.join(work, datetime.date.today().isoformat() + "-" + name)
-            feeds.append(dict(f, path=fetch(newest(f["url"]), path_)))
+            if a.feeds:
+                feeds.append(dict(f, path=os.path.join(a.feeds, feed_file(f))))
+            else:
+                feeds.append(dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))))
         ends = timetable.build(feeds, area, path("timetable"), work, run)
-    stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
-    date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
     old = {}
     manifest = os.path.join(out, "manifest.json")
     if os.path.exists(manifest):
         old = json.load(open(manifest))
+    date = old.get("date", datetime.date.today().isoformat())
+    if from_osm:
+        stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
+        date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
     info = {"format": 3, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
-            "timezone": area["timezone"], "date": date if set(a.only) & {"map", "places", "directions"} else old.get("date", date),
+            "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
-            "timetables": ends or old.get("timetables", [])}
+            "timetables": ends or old.get("timetables", []), "timetables_from": datetime.date.today().isoformat() if ends else old.get("timetables_from", "")}
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")

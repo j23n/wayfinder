@@ -5,7 +5,7 @@
   "application_type": "native",
   "grant_types": ["authorization_code", "refresh_token"],
   "response_types": ["code"],
-  "scope": "atproto repo:com.j23n.wayfinder.review",
+  "scope": "atproto repo:app.cartes.comment",
   "redirect_uris": ["io.github.j23n:/callback"],
   "token_endpoint_auth_method": "none",
   "dpop_bound_access_tokens": true

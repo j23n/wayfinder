@@ -1,21 +1,6 @@
 import SwiftUI
 import WayfinderKit
 
-struct Stars: View {
-    let rating: Double
-    var size: CGFloat = 13
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(1 ... 5, id: \.self) { i in
-                Image(systemName: "star.fill").font(.system(size: size)).foregroundStyle(Double(i) <= rating + 0.25 ? Theme.star : Color(hex: "D5D2CA"))
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel("\(rating.formatted(.number.precision(.fractionLength(0 ... 1)))) of 5 stars")
-    }
-}
-
 /// The reviews on a place's page.
 struct ReviewList: View {
     @Environment(AppModel.self) private var model
@@ -24,19 +9,11 @@ struct ReviewList: View {
     var body: some View {
         let all = model.community.reviews(of: place)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 5) {
-                SectionTitle("Reviews")
-                Spacer()
-                if !all.isEmpty {
-                    Image(systemName: "star.fill").font(.footnote).foregroundStyle(Theme.star).accessibilityHidden(true)
-                    Text((Double(all.reduce(0) { $0 + $1.rating }) / Double(all.count)).formatted(.number.precision(.fractionLength(1)))).font(.subheadline.bold())
-                    Text("from \(all.count)").font(.subheadline).foregroundStyle(Theme.muted)
-                }
-            }
+            SectionTitle(all.count > 1 ? "\(all.count) reviews" : "Reviews")
             if all.isEmpty { Text("No reviews yet.").font(.subheadline).foregroundStyle(Theme.muted) }
             ForEach(all, id: \.self) { ReviewRow(review: $0) }
         }
-        .task(id: place.id) { await model.community.refresh(place) }
+        .task { await model.community.refresh() }
     }
 }
 
@@ -60,8 +37,7 @@ private struct ReviewRow: View {
                         .accessibilityLabel("More")
                 }
             }
-            Stars(rating: Double(review.rating))
-            if !review.text.isEmpty { Text(review.text).font(.subheadline).textSelection(.enabled) }
+            Text(review.text).font(.subheadline).textSelection(.enabled)
         }
         .padding(.vertical, 12)
     }
@@ -71,7 +47,6 @@ private struct ReviewRow: View {
 struct ReviewView: View {
     @Environment(AppModel.self) private var model
     let place: Place
-    @State private var rating = 0
     @State private var text = ""
     @State private var isPosting = false
     @State private var isSigningIn = false
@@ -80,15 +55,6 @@ struct ReviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PanelHeader(title: "Review \(place.title)") { model.back() }
-                HStack(spacing: 6) {
-                    ForEach(1 ... 5, id: \.self) { i in
-                        Button { rating = i } label: { Image(systemName: "star.fill").font(.system(size: 30)).foregroundStyle(i <= rating ? Theme.star : Color(hex: "D5D2CA")).frame(width: 46, height: 46) }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(i == 1 ? "1 star" : "\(i) stars")
-                            .accessibilityAddTraits(i == rating ? .isSelected : [])
-                    }
-                }
-                .padding(.leading, -6)
                 TextField("What was it like?", text: $text, axis: .vertical)
                     .lineLimit(5 ... 12)
                     .padding(14)
@@ -100,17 +66,17 @@ struct ReviewView: View {
                         Button("@" + handle) { model.showsSettings = true }.buttonStyle(.plain).underline().foregroundStyle(Theme.transit)
                     }
                     .font(.subheadline)
-                    .padding(.bottom, 14)
+                    Text("Anyone can read and reuse your review, under the Open Database License.").font(.footnote).foregroundStyle(Theme.muted).padding(.top, 4).padding(.bottom, 14)
                     Button("Post review") {
                         isPosting = true
                         Task {
-                            let isOut = await model.community.post(rating, text, about: place)
+                            let isOut = await model.community.post(text, about: place)
                             model.back()
                             model.say(isOut ? "Review posted" : "Saved, sends when online")
                         }
                     }
                     .buttonStyle(BoxButton.main)
-                    .disabled(rating == 0 || isPosting)
+                    .disabled(text.allSatisfy(\.isWhitespace) || text.count > Review.longest || isPosting)
                 } else {
                     Button("Sign in to post") { isSigningIn = true }.buttonStyle(BoxButton.main)
                 }
@@ -269,9 +235,11 @@ struct AccountView: View {
                 Section("Your reviews") {
                     if model.community.ownReviews.isEmpty { Text("None yet").foregroundStyle(Theme.muted) }
                     ForEach(model.community.ownReviews, id: \.self) { r in
-                        LabeledContent { Stars(rating: Double(r.rating)) } label: {
-                            Text(r.placeName)
+                        LabeledContent {
                             Text(model.community.isWaiting(r) ? "Waiting to send" : r.date.formatted(date: .abbreviated, time: .omitted))
+                        } label: {
+                            Text(model.name(of: r))
+                            Text(r.text).lineLimit(2)
                         }
                     }
                 }

@@ -11,19 +11,24 @@ SWIFT_PACKAGES := Kit
 
 include .apple-ci/apple.mk
 
-.PHONY: help bootstrap test maps publish screenshots ci-linux ci-macos clean
+.PHONY: help bootstrap test test-pipeline maps publish timetables screenshots ci-linux ci-macos clean
 
 help:
 	@echo "make test          the package's tests (macOS and Linux)"
+	@echo "make test-pipeline the tests of what checks new maps and timetables"
 	@echo "make build         the app for the iOS Simulator, unsigned"
 	@echo "make test-app      the app's tests in the iOS Simulator, and pictures of it in screenshots/"
 	@echo "make maps          builds the maps in TestMaps again from OpenStreetMap (pipeline/README.md)"
 	@echo "make publish       puts the maps in TestMaps and Maps where the app downloads them (pipeline/README.md)"
+	@echo "make timetables    brings the published maps' timetables up to date (pipeline/README.md)"
 	@echo "make ci-linux | ci-macos   what CI runs"
 
 bootstrap: tools project
 
 test: swift-test
+
+test-pipeline:
+	python3 -W ignore::ResourceWarning -m unittest discover -s pipeline/tests
 
 maps:
 	pipeline/build.py gordes
@@ -33,12 +38,15 @@ maps:
 publish:
 	pipeline/publish.py
 
+timetables:
+	pipeline/weekly.py
+
 # The pictures that App/UITests took on its way through the app.
 screenshots:
 	@rm -rf screenshots && mkdir -p screenshots
 	@xcrun xcresulttool export attachments --path '$(TEST_RESULTS)/ios.xcresult' --output-path screenshots >/dev/null || true
 
-ci-linux: test
+ci-linux: test test-pipeline
 
 ci-macos:
 	@status=0; $(MAKE) --no-print-directory test-app || status=$$?; $(MAKE) --no-print-directory screenshots; exit $$status

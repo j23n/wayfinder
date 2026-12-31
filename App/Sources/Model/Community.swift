@@ -14,9 +14,10 @@ final class Community {
     private struct File: Codable {
         var drafts: [Review] = []
         var fixes: [Fix] = []
-        var known: [String: [Review]] = [:]
         var own: [Review] = []
         var rejected: [Rejected] = []
+        /// Reviews that the person deleted, which everyone's list can still have for a day.
+        var deleted: Set<String>?
     }
 
     private(set) var handle: String?
@@ -24,8 +25,12 @@ final class Community {
     private(set) var mapper: String?
     private var file: File { didSet { write() } }
     private var isSending = false
+    /// Everyone's reviews, by place.
+    private var everyones: [String: [Review]] = [:]
 
     @ObservationIgnored private let url: URL
+    /// Everyone's reviews, as they came. It has the time when they did.
+    @ObservationIgnored private let list: URL
     @ObservationIgnored private let atproto: ATProto
     @ObservationIgnored private let osm: OpenStreetMap
     @ObservationIgnored private let window = SignInWindow()
@@ -34,9 +39,11 @@ final class Community {
 
     init(file url: URL, atproto: ATProto = ATProto(), osm: OpenStreetMap = OpenStreetMap()) {
         self.url = url
+        list = url.deletingLastPathComponent().appending(path: "reviews.json")
         self.atproto = atproto
         self.osm = osm
         file = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(File.self, from: $0) } ?? File()
+        everyones = (try? Data(contentsOf: list)).flatMap { try? Review.all(in: $0) } ?? [:]
         Task { await readAccounts() }
         network.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -109,20 +116,20 @@ final class Community {
 
     /// Newest first, the person's own on top.
     func reviews(of place: Place) -> [Review] {
-        var seen: Set<String> = []
         let mine = ownReviews.filter { $0.place == place.id }
-        return mine + (file.known[place.id] ?? []).sorted { $0.date > $1.date }.filter { r in !mine.contains { $0.id == r.id } && seen.insert(r.id).inserted }
+        return mine + (everyones[place.id] ?? []).filter { r in !mine.contains { $0.id == r.id } && file.deleted?.contains(r.id) != true }
     }
 
-    func refresh(_ place: Place) async {
-        guard place.isOnOpenStreetMap, let found = try? await atproto.reviews(of: place.id) else { return }
-        guard file.known[place.id] != found else { return }
-        if file.known.count > 500 { file.known = [:] }
-        file.known[place.id] = found
+    /// Gets everyone's reviews again when they are a day old.
+    func refresh() async {
+        let age = (try? FileManager.default.attributesOfItem(atPath: list.path)[.modificationDate] as? Date).map { Date().timeIntervalSince($0) } ?? .infinity
+        guard age > 86400 || age < 0, let new = try? await atproto.everyonesReviews(), let all = try? Review.all(in: new) else { return }
+        everyones = all
+        do { try new.write(to: list, options: .atomic) } catch { Self.log.error("Reviews can't be kept: \(error.localizedDescription, privacy: .public)") }
     }
 
-    func post(_ rating: Int, _ text: String, about place: Place) async -> Bool {
-        file.drafts.append(Review(author: "", handle: handle ?? "", place: place, rating: rating, text: text.trimmingCharacters(in: .whitespacesAndNewlines)))
+    func post(_ text: String, about place: Place) async -> Bool {
+        file.drafts.append(Review(handle: handle ?? "", place: place, text: text))
         await send()
         return !file.drafts.contains { $0.place == place.id }
     }
@@ -131,7 +138,7 @@ final class Community {
         if isWaiting(review) { file.drafts.removeAll { $0 == review }; return true }
         do { try await atproto.delete(review) } catch { return false }
         file.own.removeAll { $0.id == review.id }
-        file.known[review.place]?.removeAll { $0.id == review.id }
+        file.deleted = (file.deleted ?? []).union([review.id])
         return true
     }
 

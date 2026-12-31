@@ -48,6 +48,17 @@ import WayfinderKit
         #expect(m.away(cafe) == "600 km" && m.here == nil)
     }
 
+    @Test func showsEveryonesReviews() throws {
+        let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let list = #"{"reviews": [{"id": "at://did:plc:a/app.cartes.comment/1", "handle": "a.example", "place": "n1", "text": "Quiet", "date": "2026-01-01T00:00:00Z"}]}"#
+        try Data(list.utf8).write(to: support.appending(path: "reviews.json"))
+        let community = Community(file: support.appending(path: "community.json"))
+        let cafe = Place(id: "n1", name: "Café", kind: "cafe", coordinate: Coordinate(lat: 1, lon: 1))
+        #expect(community.reviews(of: cafe).map(\.text) == ["Quiet"])
+        #expect(community.reviews(of: .point(cafe.coordinate, name: "Café")).isEmpty)
+    }
+
     @Test func opensMaps() throws {
         let m = try model()
         #expect(Set(m.library.packs.map(\.id)) == ["gordes", "bologna"] && m.size == .bar)

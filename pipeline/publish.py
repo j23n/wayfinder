@@ -4,6 +4,10 @@
     pipeline/publish.py                 every map in TestMaps and Maps
     pipeline/publish.py bologna         only this one
     pipeline/publish.py --to /tmp/web   into a folder instead, to try it out
+    pipeline/publish.py --from /tmp/new maps in another folder
+
+check.py compares each map with the published one first. When it finds a problem, nothing is published. Look at it, and
+publish with --anyway when it's meant to be that way.
 
 It needs GitHub's command line tool, gh, signed in to an account that may write to the repository. Each file goes up
 once, packed with gzip and named by its SHA-256, so an update only uploads and downloads what changed. The list of
@@ -11,6 +15,7 @@ maps, maps.json, goes last. Until then the app sees the old one.
 """
 import argparse
 import datetime
+import fcntl
 import gzip
 import hashlib
 import json
@@ -20,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import quote
+
+import check
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
@@ -129,19 +136,46 @@ def pack(source, target):
     return sha.hexdigest()
 
 
+def lock():
+    """Two runs at once would lose one's entry in the list. Another clone of the repository counts too."""
+    f = open(os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another run is publishing maps. Try again when it's done.")
+    return f
+
+
+def checked(areas, found, source):
+    """Whether every map is as good as the published one."""
+    good = True
+    with tempfile.TemporaryDirectory() as work:
+        for area in areas:
+            old = check.published(area, os.path.join(work, area), os.path.join(ROOT, ".build/published"), source)
+            problems, notes = check.check(found[area], old)
+            check.report(area, problems, notes)
+            good = good and not problems
+    return good
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("areas", nargs="*")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
+    p.add_argument("--from", dest="source", metavar="FOLDER", help="the folder with the maps, instead of TestMaps and Maps")
+    p.add_argument("--anyway", action="store_true", help="publish also when check.py would find a problem")
     a = p.parse_args()
     found = {}
-    for folder in FOLDERS:
+    for folder in [a.source] if a.source else FOLDERS:
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if os.path.exists(os.path.join(folder, name, "manifest.json")):
                 found[name] = os.path.join(folder, name)
     missing = [x for x in a.areas if x not in found]
     if missing or not found:
         sys.exit(f"There is no map of {', '.join(missing) or 'anything'}. Build it with pipeline/build.py first.")
+    held = lock()  # Until the program ends
+    if not a.anyway and not checked(a.areas or found, found, "file://" + quote(os.path.join(os.path.abspath(a.to), LIST)) if a.to else check.LIST):
+        sys.exit("Nothing is published. When these changes are meant, run it again with --anyway.")
     place = Folder(a.to) if a.to else GitHub()
     maps = place.read_list()["maps"]
     with tempfile.TemporaryDirectory() as work:
