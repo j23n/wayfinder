@@ -33,26 +33,47 @@ final class TourTests: XCTestCase {
         field.typeText(text + "\n")
     }
 
+    /// Shows another map, from the settings.
+    @MainActor private func look(at map: String) {
+        tap("Settings")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", map)).firstMatch.tap()
+        tap("Show on the map")
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func button(startingWith label: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch }
+
     @MainActor func testSearchSaveAndPlace() {
-        tap("Bologna")
-        picture("01-home", after: 4)
+        look(at: "Bologna")
+        picture("01-home", after: 3)
+        app.textFields["Search"].tap()
+        picture("02-categories")
+        tap("Restaurants")
+        picture("03-restaurants", after: 3)
+        tap("Clear search")
         search("Quiet café with a terrace")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'min walk'")).firstMatch.waitForExistence(timeout: 10))
-        picture("02-results", after: 3)
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'min walk'")).firstMatch.tap()
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'min walk'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        picture("04-results", after: 3)
+        first.tap()
         XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
         tap("Save")
-        picture("03-place")
+        picture("05-place")
         tap("Change")
-        picture("04-lists")
+        picture("06-lists")
         tap("Cancel")
         tap("Close")
         tap("Clear search")
-        picture("05-home-saved")
+        app.textFields["Search"].tap()
+        XCTAssertTrue(app.buttons["Quiet café with a terrace"].waitForExistence(timeout: 5))
+        picture("07-recent-and-saved")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testDirections() {
-        tap("Bologna")
+        look(at: "Bologna")
         search("Giardini Margherita")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
         tap("Directions")
@@ -70,35 +91,78 @@ final class TourTests: XCTestCase {
 
     /// Out to the world and around the maps, and in again where there's no map.
     @MainActor func testWorld() {
-        tap("Bologna")
-        picture("30-map", after: 3)
+        look(at: "Bologna")
+        picture("40-map", after: 3)
         for (i, times) in [5, 1, 1, 1, 1, 1].enumerated() {
             for _ in 0 ..< times { tap("Zoom out"); Thread.sleep(forTimeInterval: 0.4) }
-            picture("31-out-\(i)")
+            picture("41-out-\(i)")
         }
         let map = app.windows.firstMatch
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-        picture("32-north")
-        for i in 0 ..< 6 { tap("Zoom in"); picture("33-in-\(i)", after: 1.5) }
+        picture("42-north")
+        for i in 0 ..< 6 { tap("Zoom in"); picture("43-in-\(i)", after: 1.5) }
         tap("Get maps")
         XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
-        picture("34-get-maps", after: 1)
+        picture("44-get-maps", after: 1)
     }
 
-    @MainActor func testGordesLayersAndSettings() {
-        // It's the map that shows first, so its row also says so.
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes and the Luberon'")).firstMatch.tap()
-        picture("20-gordes", after: 4)
+    @MainActor func testStops() {
+        look(at: "Bologna")
+        search("Giardini Margherita")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
+        tap("Directions")
+        button(startingWith: "From: ").tap()
+        picture("30-from")
+        tap("Choose on the map")
+        picture("31-on-the-map", after: 3)
+        tap("Start here")
+        tap("Add stop")
+        picture("32-add-stop")
+        button(startingWith: "☕️").tap()
+        let near = app.buttons.matching(NSPredicate(format: "label CONTAINS 'your route'")).firstMatch
+        XCTAssertTrue(near.waitForExistence(timeout: 10))
+        picture("33-cafes-on-the-way")
+        near.tap()
+        XCTAssertTrue(button(startingWith: "Stop 1: ").waitForExistence(timeout: 5))
+        tap("Add stop")
+        app.textFields["Add a stop"].typeText("Basilica di San Domenico\n")
+        XCTAssertTrue(near.waitForExistence(timeout: 10))
+        XCTAssertTrue(near.label.hasPrefix("Basilica di San Domenico"), near.label)
+        near.tap()
+        XCTAssertTrue(button(startingWith: "Stop 2: ").waitForExistence(timeout: 5))
+        picture("34-two-stops", after: 4)
+        let first = button(startingWith: "Stop 1: ").label
+        button(startingWith: "Reorder Stop 1").press(forDuration: 0.6, thenDragTo: button(startingWith: "Reorder Stop 2"))
+        picture("35-other-order", after: 3)
+        XCTAssertNotEqual(first, button(startingWith: "Stop 1: ").label)
+        app.swipeUp()
+        picture("36-steps")
+        app.swipeDown()
+        tap("Preview")
+        for _ in 0 ..< 40 where !app.buttons["Go on"].exists { app.buttons["Skip to the next step"].firstMatch.tap() }
+        picture("37-at-stop")
+        tap("Go on")
+        picture("38-going-on", after: 3)
+        tap("End")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove '")).element(boundBy: 1).tap()
+        picture("39-one-stop", after: 3)
+    }
+
+    @MainActor func testLayersAndSettings() {
+        look(at: "Gordes")
+        picture("20-gordes", after: 3)
         tap("Map layers")
-        app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Cycling'")).firstMatch.switches.firstMatch.tap()
+        app.switches["Cycling"].firstMatch.tap()
+        app.switches["Hiking"].firstMatch.tap()
         picture("21-layers", after: 3)
         tap("Back")
+        picture("22-hiking", after: 3)
         tap("Settings")
-        picture("22-settings")
+        picture("23-settings")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
-        picture("23-maps", after: 1)
+        picture("24-maps", after: 1)
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap()
-        picture("24-sync", after: 1)
+        picture("25-sync", after: 1)
     }
 }

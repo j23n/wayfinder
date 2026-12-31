@@ -304,6 +304,7 @@ private struct AboutView: View {
             Section("Map data") {
                 if let url = URL(string: "https://www.openstreetmap.org/copyright") { Link("© OpenStreetMap contributors", destination: url) }
                 LabeledContent("License", value: "ODbL 1.0")
+                if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }
             Section {
                 Text("ArcticDEM: made from DigitalGlobe imagery, funded under National Science Foundation awards 1043681, 1559691 and 1542736")

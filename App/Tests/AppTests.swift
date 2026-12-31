@@ -80,6 +80,103 @@ import WayfinderKit
         #expect(m.guide == nil && m.screen == .home)
     }
 
+    private func place(_ m: AppModel, _ name: String, _ meters: Double, _ bearing: Double) -> Place { .point(m.center.moved(meters, bearing: bearing), name: name) }
+
+    @Test func goesThroughStops() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.settings.mode = .walk
+        let a = place(m, "A", 500, 100), b = place(m, "B", 900, 80), end = place(m, "End", 1300, 100)
+        m.directions(to: end)
+        m.set(.newStop, to: .place(b))
+        m.set(.newStop, to: .place(a))
+        #expect(m.ends == [.here, .place(b), .place(a), .place(end)] && m.screen == .directions)
+        m.moveEnd(from: 2, to: 1)
+        #expect(m.ends == [.here, .place(a), .place(b), .place(end)])
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != nil && m.ways[$0] != .looking } }
+        for mode in [TravelMode.walk, .bike, .car] {
+            guard case .found(let trips)? = m.ways[mode], let trip = trips.first else { Issue.record("no way for \(mode)"); continue }
+            #expect(trip.stops.map(\.step.text) == ["A", "B"] && trip.stops.map(\.number) == [1, 2])
+        }
+        m.startGuiding()
+        for n in 1 ... 2 {
+            for _ in 0 ..< 60 where m.guide?.progress.stop == nil { m.skipStep() }
+            #expect(m.guide?.progress.stop == n)
+            m.goOn()
+            #expect(m.guide?.progress.stop == nil)
+        }
+        for _ in 0 ..< 60 { m.skipStep() }
+        #expect(m.guide?.progress.hasArrived == true)
+        m.endGuiding()
+        m.removeEnd(at: 1)
+        #expect(m.ends == [.here, .place(b), .place(end)])
+    }
+
+    @Test func ridesThroughAStop() async throws {
+        let pack = try #require(try model().library.pack("bologna")), leaving = Date(timeIntervalSince1970: 1_799_827_200)  // January 13, 2027, 9:00
+        var q = DirectionsEngine.Question(from: Coordinate(lat: 44.49381, lon: 11.34293), to: Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport", mode: .transit)
+        q.stops = [DirectionsEngine.Stop(coordinate: Coordinate(lat: 44.5059, lon: 11.3431), name: "Station")]
+        q.leaving = leaving
+        let trip = try #require(try await DirectionsEngine().trips(q, in: pack).first)
+        #expect(trip.stops.map(\.step.text) == ["Station"] && trip.rides.contains { $0.value.mode == "tram" })
+        #expect(try #require(trip.arrive) > leaving.addingTimeInterval(600))
+    }
+
+    @Test func leadsFromOnePlaceToAnother() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let a = place(m, "A", 800, 100), b = place(m, "B", 900, 280)
+        m.open(a)
+        m.directions(from: a)
+        #expect(m.screen == .choose(.to) && m.ends == [.place(a)])
+        m.set(.to, to: .place(b))
+        #expect(m.screen == .directions && m.ends == [.place(a), .place(b)])
+        try await wait { m.trip != nil }
+        m.swapEnds()
+        #expect(m.ends == [.place(b), .place(a)])
+        try await wait { m.trip != nil }
+        #expect(try #require(m.trip?.path.points.first).distance(to: b.coordinate) < 100)
+        m.choose(.from)
+        m.pickOnMap(.from)
+        #expect(m.pickedPlace != nil && m.size == .button)
+        m.set(.from, to: .here)
+        #expect(m.ends == [.here, .place(a)] && m.screen == .directions)
+        m.back()
+        #expect(m.screen == .place(a))
+        #expect(m.settings.recents.places.map(\.name) == ["B", "A"])
+    }
+
+    @Test func remembersSearchesThatFoundSomething() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.search(for: "quiet café")
+        try await wait { !m.hits.isEmpty }
+        m.openResult(try #require(m.hits.first).place)
+        #expect(m.settings.recents.searches == ["quiet café"])
+        m.goHome()
+        #expect(m.size == .bar && m.query.isEmpty)
+    }
+
+    @Test func findsATownOnAnotherMap() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.query = "Gordes"
+        try await wait { !m.hits.isEmpty }
+        m.openResult(try #require(m.hits.first).place)
+        #expect(m.area?.id == "gordes")
+    }
+
+    @Test func everyLayerIsInTheStyleAndHasAPicture() throws {
+        let url = try #require(Bundle.main.url(forResource: "style", withExtension: "json", subdirectory: "Style"))
+        let style = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]), layers = try #require(style["layers"] as? [[String: Any]])
+        let ids = layers.compactMap { $0["id"] as? String }
+        for overlay in Overlay.allCases {
+            #expect(ids.contains { $0.hasPrefix("overlay-\(overlay.rawValue)-") } && !overlay.detail.isEmpty)
+            #expect(UIImage(named: "layer-" + overlay.rawValue) != nil)
+        }
+        #expect(UIImage(named: "layer-saved") != nil)
+    }
+
     @Test func savesAndUndoes() throws {
         let m = try model()
         let p = Place(id: "n1", name: "Café", kind: "cafe", coordinate: m.center)
@@ -105,7 +202,7 @@ import WayfinderKit
     }
 
     @Test func everySignHasAPicture() {
-        let signs: [Sign] = [.straight, .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn, .merge, .ferry, .start, .arrive, .roundabout(exit: 2)]
+        let signs: [Sign] = [.straight, .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn, .merge, .ferry, .start, .arrive, .roundabout(exit: 2), .stop(1), .stop(8)]
         for s in signs + ["bus", "tram", "train", "ferry", "cable"].map(Sign.ride) { #expect(UIImage(systemName: s.symbol) != nil, "\(s.symbol)") }
         for a in Lane.Arrow.allCases { #expect(UIImage(systemName: a.symbol) != nil) }
     }

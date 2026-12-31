@@ -29,6 +29,8 @@ public enum Sign: Hashable, Sendable {
     case straight, slightLeft, left, sharpLeft, slightRight, right, sharpRight, uTurn, merge, ferry, start, arrive
     case roundabout(exit: Int)
     case ride(mode: String)
+    /// A stop on the way that the person chose, by its number.
+    case stop(Int)
 }
 
 /// One lane before a turn, with the arrows painted on it.
@@ -61,7 +63,10 @@ public struct Step: Hashable, Sendable, Identifiable {
     public var lanes: [Lane] = []
     public var line: Journey.Line?
     public var stops: [Journey.Stop] = []
-    public var id: Double { at + Double(text.count) / 10000 }
+    public var id: Double {
+        if case .stop = sign { return at + 0.00005 }
+        return at + Double(text.count) / 10000
+    }
 }
 
 /// What a stretch of a bike route is like.
@@ -123,6 +128,8 @@ public enum DirectionsProblem: Error, Equatable, Sendable {
     /// One of the ends isn't on the map.
     case outside
     case noWay
+    /// Buses and trains go there, but later than someone on foot.
+    case walkingIsFaster
     case broken(String)
 }
 
@@ -336,6 +343,51 @@ public enum Directions {
 }
 
 extension Trip {
+    /// Ways from one stop to the next, as one trip.
+    /// - Parameters:
+    ///   - names: the stops between the legs.
+    ///   - number: the first stop's number. It isn't 1 when a new route starts after a few stops.
+    public init?(_ legs: [Trip], stops names: [String], from number: Int = 1) {
+        guard var all = legs.first, names.count == legs.count - 1 else { return nil }
+        for (i, leg) in legs.enumerated().dropFirst() {
+            let end = all.path.length, isSame = all.path.points.last == leg.path.points.first
+            let path = Path(all.path.points + leg.path.points.dropFirst(isSame ? 1 : 0))
+            let start = path.meters[all.path.points.count - (isSame ? 1 : 0)]
+            func moved<V>(_ s: [Stretch<V>]) -> [Stretch<V>] { s.map { Stretch(from: $0.from + start, to: $0.to + start, value: $0.value) } }
+            let last = all.steps.last?.sign == .arrive ? all.steps.removeLast() : nil
+            var stop = Step(sign: .stop(number + i - 1), text: names[i - 1], at: end, meters: start - end, seconds: 0)
+            if let last, !last.early.isEmpty { stop.early = "You will arrive at " + names[i - 1] }
+            // The next bus may leave some time after the last one came
+            if let came = all.arrive, let leaves = leg.leave { stop.seconds = max(0, leaves.timeIntervalSince(came)) }
+            all.steps.append(stop)
+            all.steps += leg.steps.map { step in
+                var step = step
+                step.at += start
+                return step
+            }
+            all.path = path
+            all.seconds += stop.seconds + leg.seconds
+            all.ways += moved(leg.ways)
+            all.limits += moved(leg.limits)
+            all.rides += moved(leg.rides)
+            all.climb = all.climb.flatMap { a in leg.climb.map { a + $0 } }
+            all.hasToll = all.hasToll || leg.hasToll
+            all.hasFerry = all.hasFerry || leg.hasFerry
+            all.arrive = leg.arrive
+        }
+        self = all
+    }
+
+    /// The chosen stops, with when the person gets to each, in seconds from the start.
+    public var stops: [(number: Int, step: Step, after: TimeInterval)] {
+        var after = 0.0, out: [(Int, Step, TimeInterval)] = []
+        for step in steps {
+            if case .stop(let n) = step.sign { out.append((n, step, after)) }
+            after += step.seconds
+        }
+        return out
+    }
+
     /// A journey as one trip, with the walks along real streets where those are known.
     public init(_ journey: Journey, to name: String, walks: [Int: Trip] = [:], zone: TimeZone) {
         var points: [Coordinate] = [], steps: [Step] = [], rides: [Stretch<Journey.Line>] = [], length = 0.0
