@@ -491,7 +491,8 @@ final class AppModel {
         settings.shownLists.forget(list)
         stack = [.home]
         size = .large
-        say("Deleted " + list.name)
+        // Its pins go from the map when the other list is hidden
+        if let other, !settings.shownLists.shows(other) { say("Its places are now in \(other.name), which is hidden on the map") } else { say("Deleted " + list.name) }
     }
 
     // MARK: Directions

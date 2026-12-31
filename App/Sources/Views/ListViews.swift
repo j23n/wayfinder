@@ -73,7 +73,7 @@ struct ListView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PanelHeader(title: list.name, pin: list.pin) { model.back() }
-                Button("Edit") { model.edit(list) }.buttonStyle(BoxButton(isWide: false)).fixedSize().accessibilityLabel("Edit list")
+                Button("Edit") { model.edit(list) }.buttonStyle(BoxButton(isWide: false)).fixedSize().padding(.top, 8).accessibilityLabel("Edit list")
             }
             .padding(.horizontal, 20)
             ScrollView {
@@ -168,7 +168,7 @@ struct EditListView: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PanelHeader(title: id == nil ? "New list" : "Edit list") { rename(); model.back() }
-                Button("Done", action: done).buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false)).fixedSize().disabled(!isNamed)
+                Button("Done", action: done).buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false)).fixedSize().padding(.top, 8).disabled(!isNamed)
             }
             .padding(.horizontal, 20)
             ScrollView {
@@ -204,7 +204,7 @@ struct EditListView: View {
         Button("Delete list") { isDeleting = true }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.red)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .frame(minHeight: 52)
             .confirmationDialog("Delete “\(list.name)”?", isPresented: $isDeleting, titleVisibility: .visible) {
                 if places == 0 { Button("Delete list", role: .destructive) { model.delete(list, movingPlacesTo: nil) } } else {
                     if let other = model.store.saved.list(besides: list) { Button("Keep the places in \(other.name)") { model.delete(list, movingPlacesTo: other) } }
@@ -350,7 +350,7 @@ struct SavedPlaceView: View {
     @ViewBuilder private var newList: some View {
         HStack(spacing: 12) {
             PanelHeader(title: "New list") { isAdding = false }
-            Button("Done", action: add).buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false)).fixedSize().disabled(!isListNamed)
+            Button("Done", action: add).buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false)).fixedSize().padding(.top, 8).disabled(!isListNamed)
         }
         ListForm(name: $listName, color: $color, isShown: $isShown, isNew: true, done: add)
     }

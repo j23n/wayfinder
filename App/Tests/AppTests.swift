@@ -170,6 +170,7 @@ import WayfinderKit
         m.edit(coffee)
         m.delete(coffee, movingPlacesTo: first)
         #expect(m.screen == .home && m.marks.isEmpty && m.store.saved.places(in: first).count == 2)
+        #expect(m.notice?.text == "Its places are now in Want to go, which is hidden on the map")
         m.unsave([one.id, two.id])
         #expect(m.store.saved.all.isEmpty)
         m.noticeTapped()
