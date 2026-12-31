@@ -4,6 +4,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 
 - **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
+- **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places** in lists, which stay the same on all your devices once you turn on sync.
 - **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.

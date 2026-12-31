@@ -17,7 +17,7 @@ let package = Package(
                 .target(name: "COpeningHours", condition: .when(platforms: [.iOS, .macOS])),
                 .target(name: "COpeningHoursLinux", condition: .when(platforms: [.linux])),
             ],
-            resources: [.copy("Resources/kinds.json")]
+            resources: [.copy("Resources/kinds.json"), .copy("Resources/towns.sqlite")]
         ),
         .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
         .systemLibrary(name: "CWayfinderZlib", providers: [.apt(["zlib1g-dev"])]),

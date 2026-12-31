@@ -36,6 +36,10 @@ The `ground` layer is the area's land and sea (`sea` is 1), from the coast in Op
 
 `world.py` makes the plain world around the maps from Natural Earth. It only has to run again when that changes.
 
+## The world's towns
+
+`towns.py` makes `towns.sqlite` in the Kit's resources, the index that search uses for places outside the maps. It has 139,000 cities and towns with their region, country and population, and their names in up to 13 languages. They come from [Overture Maps' divisions](https://docs.overturemaps.org/guides/divisions/), which are mostly OpenStreetMap's places. It needs `pip install duckdb`, and only has to run again for newer towns.
+
 ## Publishing
 
 `make publish` puts every map in `App/Maps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.

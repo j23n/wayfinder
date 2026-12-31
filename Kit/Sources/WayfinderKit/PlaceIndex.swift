@@ -86,7 +86,10 @@ public final class PlaceIndex: Sendable {
         return out
     }
 
-    public func read(_ text: String) -> Reading {
+    public func read(_ text: String) -> Reading { Self.read(text, town: town) }
+
+    /// Reads a question, also without a map. Then it can't know the town.
+    public static func read(_ text: String, town: (String) -> Place? = { _ in nil }) -> Reading {
         let words = Words.split(text)
         var out = Reading(), i = 0
         while i < words.count {

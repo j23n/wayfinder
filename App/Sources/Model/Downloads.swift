@@ -109,6 +109,9 @@ final class Downloads {
         return listed + states.keys.sorted().compactMap(map).filter { on in !listed.contains { $0.id == on.id } }
     }
 
+    /// The map to download that covers a point.
+    func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.box.contains(c) } }
+
     /// What is newer than a map on this device.
     func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
 

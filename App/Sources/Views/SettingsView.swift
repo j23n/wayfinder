@@ -90,7 +90,7 @@ private struct MapsView: View {
                         Button("Try again") { Task { await downloads.load() } }.foregroundStyle(Theme.transit)
                     } else { ProgressView().frame(maxWidth: .infinity) }
                 } else if downloads.others.isEmpty { Text("You have all the maps there are.").foregroundStyle(Theme.muted) }
-            } header: { Text("More maps") } footer: { Text("Maps come from GitHub, which sees your internet address and which map you download. Nothing else is sent for this.") }
+            } header: { Text("More maps") } footer: { Text(DownloadRow.note) }
             Section {
                 Toggle("Use mobile data", isOn: $settings.usesMobileData).onChange(of: settings.usesMobileData) { downloads.dataUseChanged() }
             } footer: { Text("When this is off, maps are only downloaded on Wi-Fi.") }
@@ -110,7 +110,9 @@ private struct MapsView: View {
 }
 
 /// Starts a map's download, and shows how far it is.
-private struct DownloadRow: View {
+struct DownloadRow: View {
+    static let note = "Maps come from GitHub, which sees your internet address and which map you download. Nothing else is sent for this."
+
     @Environment(AppModel.self) private var model
     let map: Catalog.Map
     let label: String
@@ -296,6 +298,7 @@ private struct AboutView: View {
             Section("Map data") {
                 if let url = URL(string: "https://www.openstreetmap.org/copyright") { Link("© OpenStreetMap contributors", destination: url) }
                 LabeledContent("License", value: "ODbL 1.0")
+                if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with data from Microsoft, ODbL 1.0, and Esri Community Maps, LINZ and geoBoundaries, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }
             Section("Timetables") {
