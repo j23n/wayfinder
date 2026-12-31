@@ -167,6 +167,8 @@ def build_map(osm, area, out, work):
         os.remove(out)
     run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", config,
         "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
+    import trim
+    trim.trim(out, area["bbox"])
 
 
 def build_directions(osm, area, out, work):
