@@ -21,6 +21,7 @@ from xml.etree.ElementTree import iterparse
 CATALOG = "https://www.cciss.it/nap/mmtis/public/catalog/Dataset"
 ASSET = "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/{}/checkedResource"
 TYPES = {"tram": 0, "metro": 1, "rail": 2, "bus": 3, "coach": 3, "trolleyBus": 3, "water": 4, "ferry": 4, "cableway": 6, "funicular": 7}
+OTHERS = ["METRO LINEA L2"]  # In the file of Naples' buses, but Trenitalia runs it, at other times
 NEAR = 100  # Meters from a stop to the line that goes there
 MOST = 366  # Days since an operator last sent its file. An older one may still claim to be valid
 
@@ -124,6 +125,8 @@ def to_gtfs(source, target):
         used, services, rows = {}, {}, []
         for id_, pattern, days, mode, operator in journeys:
             line = patterns.get(pattern, ("",))[0]
+            if lines.get(line, ("", ""))[1] in OTHERS:
+                continue
             used.setdefault(line, (mode, operator))
             rows.append([line, services.setdefault(days, f"s{len(services)}"), id_, pattern])
         table("trips", ["route_id", "service_id", "trip_id", "shape_id"], rows)
@@ -131,7 +134,10 @@ def to_gtfs(source, target):
         for line, (mode, operator) in used.items():
             short, long, kind, who = lines.get(line, ("", "", "", ""))
             who = who or operator
-            routes.append([line, who if who in operators else next(iter(operators), ""), short, long, TYPES.get(kind or mode, 3)])
+            who = who if who in operators else next(iter(operators), "")
+            # Naples' Line 2 is a train in Trenitalia's own file
+            kind = "rail" if operators.get(who) == "TRENITALIA" and (kind or mode) == "metro" else kind or mode
+            routes.append([line, who, short, long, TYPES.get(kind, 3)])
         table("routes", ["route_id", "agency_id", "route_short_name", "route_long_name", "route_type"], routes)
         dates = []
         for days, service in services.items():
