@@ -161,7 +161,7 @@ private struct DownloadRow: View {
     private func text(_ problem: Downloads.Problem) -> String {
         switch problem {
         case .connection: "The download stopped. Check your connection."
-        case .missing: "This map can’t be downloaded right now. Try again later."
+        case .missing: "This map isn’t available right now."
         case .damaged: "The map didn’t arrive in one piece."
         case .needsNewerApp: "This map needs a newer version of Wayfinder."
         case .space(let bytes): "There isn’t enough space. This map needs \(size(bytes)) while it’s being downloaded."
