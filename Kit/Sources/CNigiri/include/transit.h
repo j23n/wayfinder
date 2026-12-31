@@ -1,0 +1,60 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Wayfinder's small C interface to nigiri, for Swift. Times are seconds since 1970, UTC.
+
+/// Text that belongs to the timetable or to a result. It has no zero at its end.
+typedef struct { const char* _Nullable bytes; int32_t count; } wt_text;
+
+typedef struct { uint32_t stop; int32_t minutes; } wt_walk;
+typedef struct { uint32_t stop; wt_text name; double lat, lon; } wt_place;
+typedef struct { wt_text name; double lat, lon; int64_t arrive, leave; } wt_call;
+typedef struct { double lat, lon; } wt_point;
+
+typedef struct {
+  bool is_ride;
+  uint32_t from, to;
+  int64_t leave, arrive;
+  double from_lat, from_lon, to_lat, to_lon;
+  wt_text to_name;
+  wt_text line, line_name, headsign;
+  /// nigiri's class of vehicle
+  int32_t kind;
+  /// 0xRRGGBB, or -1
+  int32_t color;
+  int32_t first_call, calls, first_point, points;
+} wt_leg;
+
+typedef struct { int64_t leave, arrive; int32_t rides, first_leg, legs; } wt_journey;
+typedef struct { wt_text line, line_name, headsign; int32_t kind, color; int64_t time; } wt_departure;
+
+typedef struct wt_timetable wt_timetable;
+typedef struct wt_result wt_result;
+
+wt_timetable* _Nullable wt_open(const char* _Nonnull folder, char* _Nonnull problem, int32_t size);
+void wt_close(wt_timetable* _Nonnull);
+
+/// Stops with at least one line, the closest first.
+int32_t wt_stops_near(const wt_timetable* _Nonnull, double lat, double lon, double meters, wt_place* _Nonnull out, int32_t limit);
+
+/// The best journeys that leave between two times: none of them leaves later, arrives earlier and changes less often than another.
+/// Looks past `to`, up to `latest`, until there are as many as wanted.
+/// - Parameter on_foot: minutes for walking the whole way, or 0. A journey that is no faster isn't in the result.
+wt_result* _Nullable wt_search(const wt_timetable* _Nonnull, const wt_walk* _Nonnull starts, int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count,
+                               int64_t from, int64_t to, int64_t latest, int32_t wanted, int32_t on_foot);
+wt_result* _Nullable wt_departures(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count, int64_t from, int64_t to, int32_t limit);
+
+int32_t wt_journeys(const wt_result* _Nonnull, const wt_journey* _Nullable * _Nonnull);
+const wt_leg* _Nullable wt_legs(const wt_result* _Nonnull);
+const wt_call* _Nullable wt_calls(const wt_result* _Nonnull);
+const wt_point* _Nullable wt_points(const wt_result* _Nonnull);
+int32_t wt_departure_list(const wt_result* _Nonnull, const wt_departure* _Nullable * _Nonnull);
+void wt_free(wt_result* _Nonnull);
+
+#ifdef __cplusplus
+}
+#endif

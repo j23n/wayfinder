@@ -9,6 +9,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,12 +20,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 PARTS = ["map", "directions", "places", "timetable"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "transit.sqlite"}
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
 
 
 def run(*cmd, **kw):
     print("  $", " ".join(str(c) for c in cmd)[:160], flush=True)
     subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def size(path):
+    """The bytes of a file, or of all files in a folder."""
+    if os.path.isfile(path):
+        return os.path.getsize(path)
+    return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs)
+
+
+def newest(url):
+    """An address with <version> in it gets the newest one that TPER's list has for the file."""
+    if "<version>" not in url:
+        return url
+    name = re.search(r"filename=(\w+)", url)[1]
+    page = urllib.request.urlopen("https://solweb.tper.it/web/tools/open-data/open-data.aspx").read().decode("utf-8", "replace")
+    return url.replace("<version>", max(re.findall(rf"filename={name}&amp;version=(\d+)", page)))
 
 
 def fetch(url, path):
@@ -120,20 +137,25 @@ def main():
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))
+    ends = None
     if "timetable" in a.only:
         import timetable
-        feeds = [dict(f, path=fetch(f["url"], os.path.join(work, "gtfs-" + "".join(c if c.isalnum() else "-" for c in f["name"]) + ".zip"))) for f in area["timetables"]]
-        timetable.build(feeds, area, path("timetable"))
+        feeds = []
+        for f in area["timetables"]:
+            name = "".join(c if c.isalnum() else "-" for c in f["name"]) + (".xml.gz" if f.get("format") == "netex" else ".zip")
+            path_ = os.path.join(work, datetime.date.today().isoformat() + "-" + name)
+            feeds.append(dict(f, path=fetch(newest(f["url"]), path_)))
+        ends = timetable.build(feeds, area, path("timetable"), work, run)
     stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
     date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
     old = {}
     manifest = os.path.join(out, "manifest.json")
     if os.path.exists(manifest):
         old = json.load(open(manifest))
-    info = {"format": 2, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
+    info = {"format": 3, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
             "timezone": area["timezone"], "date": date if set(a.only) & {"map", "places", "directions"} else old.get("date", date),
-            "sizes": {part: os.path.getsize(path(part)) for part in PARTS if os.path.exists(path(part))},
-            "timetables": [f["name"] for f in area["timetables"]]}
+            "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
+            "timetables": ends or old.get("timetables", [])}
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")

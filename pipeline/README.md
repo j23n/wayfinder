@@ -15,23 +15,32 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3 and [osmium-tool](
 
 | File | What it is | Made by |
 | --- | --- | --- |
-| `manifest.json` | The name, the box, the date of the data and the sizes. `format` is 2 | `build.py` |
+| `manifest.json` | The name, the box, the date of the data and the sizes. `format` is 3 | `build.py` |
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
-| `transit.sqlite` | Stops, lines and trips, cut to the area | `timetable.py` |
+| `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
 
 `world.py` makes the plain world around the maps from Natural Earth. It only has to run again when that changes.
 
 ## Timetables
 
-They are GTFS files from the [Mobility Database](https://mobilitydatabase.org). A published timetable ends some day, and a map lives longer. So each service has the dates that it runs on, and the weekdays that it ran on in a normal week. The app uses the second after the last date, and says so.
+[nigiri](https://github.com/motis-project/nigiri), the engine of MOTIS and Transitous, reads the operators' files and searches in them on the phone. It reads GTFS and NeTEx. Before that, [gtfsclean](https://github.com/public-transport/gtfsclean) mends the GTFS files and keeps the trips that call in the area. It keeps them whole, so a journey can go beyond the map.
 
 | Area | Operators | Until |
 | --- | --- | --- |
-| Gordes | SNCF TER | April 22, 2025 |
-| | Orizo, Grand Avignon | August 24, 2025 |
-| Bologna | TPER | June 6, 2026 |
-| | Marconi Express | December 31, 2026 |
+| Gordes | ZOU! trains | June 27, 2027 |
+| | ZOU! buses | June 27, 2027 |
+| | Orizo, Grand Avignon | February 7, 2027 |
+| Bologna | TPER | June 5, 2027 |
+| | Marconi Express | December 31, 2027 |
+| | Trenitalia, all of Italy | June 12, 2027 |
 
-Newer ones are at transport.data.gouv.fr and solweb.tper.it: put their address into `areas.json`. The regional buses around Gordes (ZOU!) and the trains around Bologna aren't in these files.
+Their addresses are in `areas.json`. A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+
+What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Buses that only come when called are left out too, when their file has no real times.
+
+A new timetable needs two tools:
+
+- `gtfsclean`: `go install github.com/public-transport/gtfsclean@latest`. `GTFSCLEAN` may name another one.
+- `nigiri-import`, built from the commit in `Kit/Sources/CNigiri/VERSION`, because the app only opens what the same version wrote. Clang 18 can't compile three of its files, Clang 20 can: `cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release --compile-no-warning-as-error`, then `cmake --build build --target nigiri-import`. `NIGIRI_IMPORT` may name it.

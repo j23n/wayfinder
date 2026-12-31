@@ -146,13 +146,13 @@ private struct Departures: View {
     }
 }
 
-/// Says that times are a normal week's, from a timetable that has ended.
+/// Says that times are those of the last week of a timetable that has ended.
 struct OldTimetable: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         if let feeds = model.area?.timetable?.feeds, let last = feeds.map(\.last).min(), let day = try? Date(last, strategy: .iso8601.year().month().day()) {
-            Text("The timetable ended in \(day.formatted(.dateTime.month(.wide).year())). These are the times of a normal week then.").font(.footnote).foregroundStyle(Theme.muted)
+            Text("The timetable ended in \(day.formatted(.dateTime.month(.wide).year())). These are the times of its last week.").font(.footnote).foregroundStyle(Theme.muted)
         }
     }
 }

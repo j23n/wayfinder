@@ -4,7 +4,7 @@ import Valhalla
 import ValhallaConfigModels
 import WayfinderKit
 
-/// Finds ways from one place to another on this device: Valhalla for walking, bikes and cars, and the timetable
+/// Finds ways from one place to another on this device: Valhalla for walking, bikes and cars, and nigiri
 /// for public transport.
 actor DirectionsEngine {
     private var engines: [URL: Valhalla] = [:]
@@ -28,23 +28,22 @@ actor DirectionsEngine {
         guard q.mode == .transit else { return [try street(q, in: pack)] }
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: pack.info.timezone) ?? .current
-        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], late = 0.0
-        func look(leaving: Date) {
-            for j in timetable.journeys(from: q.from, to: q.to, leaving: leaving) {
-                var walks: [Int: Trip] = [:]
-                for (i, leg) in j.legs.enumerated() {
-                    guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
-                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
-                    known[[a, b]] = walks[i]
-                }
-                guard let timed = j.timed(walks: walks.mapValues(\.seconds), notBefore: q.leaving, late: &late) else { continue }
-                let trip = Trip(timed, to: q.name, walks: walks, zone: zone)
-                if !found.contains(trip) { found.append(trip) }
-            }
+        let engine = try engine(for: pack)
+        let journeys = timetable.journeys(from: q.from, to: q.to, leaving: q.leaving) { place, others, back in
+            guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options)),
+                  let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
+            return times
         }
-        look(leaving: q.leaving)
-        // The way to the stop takes longer than the search thought: look at what comes next
-        if found.count < 3, late > 0 { look(leaving: q.leaving.addingTimeInterval(late.rounded(.up) + 60)) }
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = []
+        for j in journeys where found.count < 5 {
+            var walks: [Int: Trip] = [:]
+            for (i, leg) in j.legs.enumerated() {
+                guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
+                walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
+                known[[a, b]] = walks[i]
+            }
+            if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+        }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
     }

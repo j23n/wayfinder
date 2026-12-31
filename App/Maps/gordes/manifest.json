@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "id": "gordes",
   "name": "Gordes and the Luberon",
   "country": "France",
@@ -20,10 +20,20 @@
     "map": 39059456,
     "directions": 74434560,
     "places": 11542528,
-    "timetable": 1351680
+    "timetable": 11800964
   },
   "timetables": [
-    "SNCF TER",
-    "Orizo, Grand Avignon"
+    {
+      "name": "ZOU! trains",
+      "last": "2027-06-27"
+    },
+    {
+      "name": "ZOU! buses",
+      "last": "2027-06-27"
+    },
+    {
+      "name": "Orizo, Grand Avignon",
+      "last": "2027-02-07"
+    }
   ]
 }

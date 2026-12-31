@@ -129,22 +129,42 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         }
     }
 
-    @Test func usesANormalWeekAfterTheLastDay() throws {
-        let t = try #require(try Packs.bologna.get().timetable)
-        #expect(t.isPast(date("2027-01-04 09:00")) && !t.isPast(date("2026-01-13 09:00")))
-        let all = try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.4917, 11.3622), "2027-01-04 09:00")
+    @Test func usesTheLastWeekAfterTheLastDay() throws {
+        let p = try Packs.bologna.get(), t = try #require(p.timetable)
+        #expect(t.isPast(date("2028-08-02 09:00")) && !t.isPast(date("2027-01-13 09:00")))
+        let all = try ask(p, (44.49381, 11.34293), (44.4917, 11.3622), "2028-08-02 09:00")
         #expect(!all.isEmpty)
-        check(all, after: "2027-01-04 09:00")
+        check(all, after: "2028-08-02 09:00")
+        #expect(!t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2028-08-02 09:00")).isEmpty)
     }
 
     @Test func rollsOverMidnight() throws {
         check(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5130, 11.3650), "2027-01-13 23:50"), after: "2027-01-13 23:50")
     }
 
+    private func lines(_ all: [Journey]) -> [Journey.Line] {
+        all.flatMap(\.legs).compactMap { if case .ride(let line, _, _, _) = $0 { line } else { nil } }
+    }
+
     @Test func goesFromAvignonToCavaillon() throws {
-        let all = try ask(try Packs.gordes.get(), (43.9416, 4.8053), (43.8340, 5.0410), "2027-01-04 08:00")
-        #expect(!all.isEmpty)
-        check(all, after: "2027-01-04 08:00")
+        let all = try ask(try Packs.gordes.get(), (43.9416, 4.8053), (43.8340, 5.0410), "2027-01-11 08:00")
+        check(all, after: "2027-01-11 08:00")
+        #expect(lines(all).contains { $0.mode == "train" })
+    }
+
+    @Test func leavesGordesByBus() throws {
+        let all = try ask(try Packs.gordes.get(), (43.91133, 5.20031), (43.8340, 5.0410), "2027-01-11 06:00")
+        check(all, after: "2027-01-11 06:00")
+        #expect(lines(all).contains { $0.ref == "917" && $0.mode == "bus" })
+    }
+
+    @Test func takesTheTrainFromBologna() throws {
+        // The central station to Pianoro, up the valley
+        let all = try ask(try Packs.bologna.get(), (44.5059, 11.3431), (44.3806, 11.3407), "2027-01-13 08:00")
+        check(all, after: "2027-01-13 08:00")
+        #expect(lines(all).contains { $0.mode == "train" })
+        // Trenitalia's file has no signs, so the train goes to its last stop
+        #expect(all.flatMap(\.legs).allSatisfy { if case .ride(_, let headsign, _, _) = $0 { !headsign.isEmpty } else { true } })
     }
 
     @Test func listsDepartures() throws {
@@ -155,16 +175,31 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     }
 
     @Test func walksTakeTheTimeTheyReallyTake() throws {
-        let now = date("2027-01-13 09:00")
         let j = try #require(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5308, 11.2927), "2027-01-13 09:00").first)
         let lastWalk = j.legs.count - 1
-        var late = 0.0
-        let same = try #require(j.timed(walks: [lastWalk: 600], notBefore: now, late: &late))
+        let same = try #require(j.timed(walks: [lastWalk: 600]))
         guard case .ride(_, _, let stops, _) = same.legs[lastWalk - 1], let off = stops.last else { Issue.record("no ride before the last walk"); return }
-        #expect(late == 0 && same.arrive == off.time.addingTimeInterval(600))
+        #expect(same.arrive == off.time.addingTimeInterval(600))
         #expect(abs(Trip(same, to: "Airport", zone: rome).steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
-        // An hour to the stop is too long for this bus
-        #expect(j.timed(walks: [0: 3600], notBefore: now, late: &late) == nil && late > 1800)
+    }
+
+    /// The search asks how long the walks take, and leaves out stops that can't be reached.
+    @Test func asksForWalks() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
+        let a = Coordinate(lat: 44.49381, lon: 11.34293), b = Coordinate(lat: 44.5308, lon: 11.2927)
+        let slow = t.journeys(from: a, to: b, leaving: now) { place, others, back in back ? Timetable.estimate(place, others, back) : others.map { $0 == b ? nil : 1200 } }
+        #expect(!slow.isEmpty)
+        for j in slow {
+            guard case .ride(_, _, let stops, _)? = j.legs.first(where: { if case .ride = $0 { true } else { false } }) else { continue }
+            #expect(stops[0].time >= now.addingTimeInterval(1200))
+        }
+        #expect(t.journeys(from: a, to: b, leaving: now) { _, others, _ in others.map { _ in nil } }.isEmpty)
+    }
+
+    @Test func readsHowLongWalksTake() throws {
+        let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
+        #expect(request.contains(#""sources":[{"lat":3,"lon":4}]"#) && request.contains(#""targets":[{"lat":1,"lon":2}]"#))
+        #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
     }
 
     @Test func aJourneyIsATrip() throws {
