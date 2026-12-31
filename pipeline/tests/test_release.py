@@ -1,4 +1,5 @@
 """The timetables and the release of the regions, with small made-up files. `make test-pipeline` runs them."""
+import concurrent.futures
 import contextlib
 import datetime
 import io
@@ -7,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from zoneinfo import ZoneInfo
@@ -450,6 +452,26 @@ class Release(Case):
         release.subprocess.run = build
         self.run_it(cores=10, memory=32 * GB)
         self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
+
+    def test_a_map_waits_for_room_on_the_disk(self):
+        """Each needs 6 GB here, and 5 have to stay free."""
+        self.addCleanup(setattr, release, "free", release.free)
+        self.addCleanup(setattr, release.os.path, "getsize", os.path.getsize)
+        size = os.path.getsize
+        for left, most in ((16, 1), (18, 2)):
+            release.free = lambda folder, left=left: left * 10 ** 9
+            run = release.Run(self.at(f"disk{left}"), today=TODAY)
+            for r in (WEST, EAST):
+                open(run.at("cut", r["id"] + ".osm.pbf"), "w").close()
+            release.os.path.getsize = lambda path: 10 ** 9 if path.endswith(".osm.pbf") else size(path)
+            seen = []
+            def work(r):
+                with run.space(r):
+                    seen.append(len(run.taken))
+                    time.sleep(0.2)
+            with contextlib.redirect_stdout(io.StringIO()), concurrent.futures.ThreadPoolExecutor(2) as pool:
+                list(pool.map(work, (WEST, EAST)))
+            self.assertEqual((max(seen), run.taken, len(run.lines)), (most, {}, 2 - most))
 
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))

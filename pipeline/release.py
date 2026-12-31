@@ -21,6 +21,7 @@ what happened. It needs about 40 GB there, because a map is deleted once it's pu
 """
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import hashlib
 import json
@@ -43,6 +44,8 @@ from build import HERE, ROOT
 OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
+DISK = 6  # Times the size of a region's OpenStreetMap file, for its map and the working files, which go once it's built
+SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
 EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
 CODES = {"Austria": "at", "France": "fr", "Germany": "de", "Italy": "it", "Switzerland": "ch"}  # What Transitous calls them
@@ -57,6 +60,7 @@ class Run:
     def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
+        self.room, self.taken = threading.Condition(), {}  # What the maps that are being built may need of the disk
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
         self.source = self.place.url(publish.LIST) if to else check.LIST
@@ -170,6 +174,24 @@ class Run:
                 os.replace(pieces[0], out)
         for x in names:
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
+
+    @contextlib.contextmanager
+    def space(self, r):
+        """Waits until the disk has room for a region's map besides those that are being built. With none of them, it goes ahead."""
+        need = DISK * os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
+        with self.room:
+            full = lambda: need and self.taken and free(self.work) < sum(self.taken.values()) + need + SPARE
+            if full():
+                self.say(f"{r['name']}: waits for room on the disk, which has {free(self.work) / 1e9:.0f} GB free")
+            while full():
+                self.room.wait(60)  # Others may free some too
+            self.taken[r["id"]] = need
+        try:
+            yield
+        finally:
+            with self.room:
+                del self.taken[r["id"]]
+                self.room.notify_all()
 
     # One region
 
@@ -291,7 +313,8 @@ class Run:
 
         def one(r, is_whole):
             try:
-                self.region(r, is_whole, feeds[r["id"]])
+                with self.space(r) if is_whole else contextlib.nullcontext():
+                    self.region(r, is_whole, feeds[r["id"]])
             except Exception as e:
                 traceback.print_exc()
                 self.counts["failed"].append(r["name"])
@@ -315,6 +338,11 @@ class Run:
 def memory():
     """This computer's, in bytes."""
     return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def free(folder):
+    """The bytes left on its disk."""
+    return shutil.disk_usage(folder).free
 
 
 def missing():
