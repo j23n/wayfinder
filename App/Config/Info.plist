@@ -19,10 +19,14 @@
 	<false/>
 	<key>OSMClientID</key>
 	<string>$(OSM_CLIENT_ID)</string>
+	<!-- Whether this build is signed, and with which entitlements: only one that is may use CloudKit (SyncStore.swift). -->
+	<key>SyncSigning</key>
+	<string>$(CODE_SIGNING_ALLOWED) $(CODE_SIGN_ENTITLEMENTS)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
 		<string>audio</string>
+		<string>remote-notification</string>
 	</array>
 </dict>
 </plist>

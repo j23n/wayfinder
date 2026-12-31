@@ -1,4 +1,5 @@
 import SwiftUI
+import SyncKitUI
 import UniformTypeIdentifiers
 import WayfinderKit
 
@@ -16,6 +17,9 @@ struct SettingsView: View {
                 }
                 Section("Saved places") {
                     NavigationLink { ListsView() } label: { LabeledContent("Lists", value: "\(model.store.saved.lists.count)") }
+                    NavigationLink { SyncPage() } label: {
+                        if let sync = model.sync.model { SyncStatusRow(model: sync) } else { Text("Sync") }
+                    }
                 }
                 Section("Offline maps") {
                     NavigationLink { MapsView() } label: { LabeledContent("Maps on this device", value: size(model.library.bytes)) }
@@ -127,6 +131,10 @@ private struct ListsView: View {
 
     var body: some View {
         List {
+            if let sync = model.sync.model {
+                SyncProgressView(model: sync)
+                SyncOfferView(model: sync)
+            }
             Section {
                 ForEach(model.store.saved.lists) { list in
                     let count = model.store.saved.places(in: list).count
@@ -164,6 +172,22 @@ private struct ListsView: View {
     }
 }
 
+/// SyncKit's page, which every j23n app has.
+private struct SyncPage: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let sync = model.sync.model {
+            SyncView(model: sync)
+        } else if let problem = model.sync.problem {
+            SyncOpeningFailureView(app: SyncStore.info, error: problem) { Task { await model.sync.start() } } startAgain: { Task { await model.sync.startAgain() } }
+                .navigationTitle("Sync")
+        } else {
+            ProgressView().navigationTitle("Sync")
+        }
+    }
+}
+
 private struct Export: Transferable {
     let saved: Saved
 
@@ -187,6 +211,9 @@ private struct AboutView: View {
                 Text("Valhalla, MIT")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
+                Text("SQLCipher, BSD 3-Clause")
+                Text("Automerge, MIT")
+                Text("Swift Crypto, Apache 2.0")
             }
         }
         .foregroundStyle(Theme.ink)

@@ -6,7 +6,15 @@ import WayfinderKit
 /// The person's saved places, in a file on this device.
 @MainActor @Observable
 final class SavedStore {
-    var saved: Saved { didSet { if saved != oldValue { write() } } }
+    var saved: Saved {
+        didSet {
+            guard saved != oldValue else { return }
+            write()
+            onChange?()
+        }
+    }
+    /// Called after each change.
+    @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored private let file: URL
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "saved")
 

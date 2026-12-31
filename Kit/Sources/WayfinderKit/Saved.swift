@@ -7,10 +7,10 @@ import FoundationXML
 public struct SavedList: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
+    public var added: Date
 
-    public init(id: String = UUID().uuidString, name: String) {
-        self.id = id
-        self.name = name
+    public init(id: String = UUID().uuidString.lowercased(), name: String, added: Date = Date()) {
+        (self.id, self.name, self.added) = (id, name, added)
     }
 }
 
@@ -29,7 +29,7 @@ public struct SavedPlace: Codable, Hashable, Sendable, Identifiable {
 
 /// Everything a person saved. A place is in one list at a time.
 public struct Saved: Codable, Hashable, Sendable {
-    public static let first = SavedList(id: "want-to-go", name: "Want to go")
+    public static let first = SavedList(id: "want-to-go", name: "Want to go", added: Date(timeIntervalSince1970: 0))
 
     public var lists: [SavedList]
     public private(set) var places: [String: SavedPlace]

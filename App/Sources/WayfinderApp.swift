@@ -3,14 +3,18 @@ import SwiftUI
 @main
 struct WayfinderApp: App {
     @State private var model: AppModel
+    @Environment(\.scenePhase) private var phase
+    @UIApplicationDelegateAdaptor private var pushes: PushListener
 
     init() {
         PackProtocol.register()
         #if DEBUG
-        _model = State(initialValue: ProcessInfo.processInfo.arguments.contains("-tour") ? .forTour() : AppModel())
+        let model = ProcessInfo.processInfo.arguments.contains("-tour") ? AppModel.forTour() : AppModel()
         #else
-        _model = State(initialValue: AppModel())
+        let model = AppModel()
         #endif
+        _model = State(initialValue: model)
+        PushListener.sync = { await model.sync.syncAfterPush() }
     }
 
     var body: some Scene {
@@ -19,6 +23,8 @@ struct WayfinderApp: App {
                 .environment(model)
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
+                .task { await model.sync.start() }
+                .onChange(of: phase, initial: true) { model.sync.setActive(phase == .active) }
         }
     }
 }
@@ -33,7 +39,7 @@ extension AppModel {
         defaults.removePersistentDomain(forName: "tour")
         defaults.set(false, forKey: "voice")
         defaults.set(false, forKey: "miles")
-        return AppModel(support: folder, defaults: defaults)
+        return AppModel(support: folder, defaults: defaults) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
     }
 }
 #endif

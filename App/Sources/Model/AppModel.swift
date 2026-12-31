@@ -31,6 +31,7 @@ final class AppModel {
     let library: Library
     let settings: Settings
     let store: SavedStore
+    let sync: SyncStore
     let community: Community
     let location: LocationService
     let voice = Voice()
@@ -46,10 +47,12 @@ final class AppModel {
     private var noticeEnds: Task<Void, Never>?
     private var undo: (() -> Void)?
 
-    init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService()) {
+    init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService(),
+         syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
         store = SavedStore(file: support.appending(path: "saved.json"))
+        sync = SyncStore(store: store, folder: support.appending(path: "Sync"), defaults: defaults, place: syncPlace ?? { .chosen(folder: $0, defaults: defaults) })
         community = Community(file: support.appending(path: "community.json"))
         self.location = location
         voice.isOn = settings.isVoiceOn

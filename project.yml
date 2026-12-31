@@ -35,6 +35,14 @@ packages:
   ValhallaMobile:
     url: https://github.com/Rallista/valhalla-mobile.git
     exactVersion: 0.6.6
+  # Sync between a person's devices (docs/sync.md). The same commit as in the other apps.
+  SyncKit:
+    url: https://github.com/j23n/synckit.git
+    revision: 643ae54edb4697fbbc5e548135b9bbac8a111d4f
+  # The version that SyncKit uses.
+  Automerge:
+    url: https://github.com/automerge/automerge-swift.git
+    exactVersion: 0.7.2
 
 targets:
   Wayfinder:
@@ -54,6 +62,11 @@ targets:
         type: folder
         buildPhase: resources
     dependencies:
+      # Before WayfinderKit, which uses the system's SQLite: SyncKit needs SQLCipher's.
+      - package: SyncKit
+      - package: SyncKit
+        product: SyncKitUI
+      - package: Automerge
       - package: WayfinderKit
       - package: MapLibre
       - package: ValhallaMobile
@@ -71,10 +84,15 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         # Valhalla is C++.
         OTHER_LDFLAGS: "$(inherited) -lc++"
+        CODE_SIGN_ENTITLEMENTS: App/Config/Wayfinder.entitlements
+        # Where the app finds SQLCipher.
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks"]
         INFOPLIST_FILE: App/Config/Info.plist
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Wayfinder
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.navigation
+        INFOPLIST_KEY_NSCameraUsageDescription: "Scans the code on your other device, to sync with it."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Confirms changes to your devices and your recovery code."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Shows where you are and gives you directions. Your location stays on this device."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

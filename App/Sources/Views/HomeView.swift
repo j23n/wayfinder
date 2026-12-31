@@ -27,7 +27,9 @@ struct HomeView: View {
                 .onSubmit { model.size = .middle }
             if model.query.isEmpty {
                 Button { model.showsSettings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 40, height: 44) }
+                    .overlay(alignment: .topTrailing) { if needsAnswer { Circle().fill(Theme.red).frame(width: 8, height: 8).padding(8).accessibilityHidden(true) } }
                     .accessibilityLabel("Settings")
+                    .accessibilityValue(needsAnswer ? "Sync needs you" : "")
             } else {
                 Button {
                     model.query = ""
@@ -43,6 +45,9 @@ struct HomeView: View {
         .frame(minHeight: 46)
         .background(Theme.soft, in: .rect(cornerRadius: 12))
     }
+
+    /// Whether something about sync waits for the person.
+    private var needsAnswer: Bool { (model.sync.model?.badge ?? 0) > 0 }
 
     // MARK: Without a search
 
