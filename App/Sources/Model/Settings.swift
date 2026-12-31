@@ -11,6 +11,8 @@ final class Settings {
     var options: RouteOptions { didSet { defaults.set(try? JSONEncoder().encode(options), forKey: "routeOptions") } }
     var overlays: Set<Overlay> { didSet { defaults.set(overlays.map(\.rawValue).sorted(), forKey: "overlays") } }
     var showsSaved: Bool { didSet { defaults.set(showsSaved, forKey: "showsSaved") } }
+    /// Whether maps may be downloaded without Wi-Fi.
+    var usesMobileData: Bool { didSet { defaults.set(usesMobileData, forKey: "mobileData") } }
     /// The area the person last looked at.
     var area: String { didSet { defaults.set(area, forKey: "area") } }
 
@@ -27,6 +29,7 @@ final class Settings {
         options = defaults.data(forKey: "routeOptions").flatMap { try? JSONDecoder().decode(RouteOptions.self, from: $0) } ?? RouteOptions()
         overlays = Set((defaults.stringArray(forKey: "overlays") ?? []).compactMap(Overlay.init))
         showsSaved = defaults.object(forKey: "showsSaved") as? Bool ?? true
+        usesMobileData = defaults.bool(forKey: "mobileData")
         area = defaults.string(forKey: "area") ?? ""
         recents = defaults.data(forKey: "recents").flatMap { try? JSONDecoder().decode(Recents.self, from: $0) } ?? Recents()
     }

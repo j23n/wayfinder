@@ -9,7 +9,7 @@ pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
 ```
 
-It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. The result goes into `App/Maps/<area>`, which is in git.
+It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that comes with the app goes into `App/Maps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
 
 ## What is in a map
 
@@ -28,6 +28,10 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 - `hike` comes from OpenStreetMap: `route`, a marked hiking route with its `name` and its `rank` from 1 (crosses countries) to 4 (local), `path`, how `hard` a path is from 1 to 6 by the Swiss Alpine Club's scale, and `pass`.
 - `contour` has a line for every 20 m of height, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
 
+## The coast
+
+The `ground` layer is the area's land and sea (`sea` is 1), from the coast in OpenStreetMap. It covers the coast of the plain world below it, which is kilometers off.
+
 ## The world around the maps
 
 `world.py` makes the plain world around the maps from Natural Earth. It only has to run again when that changes.
@@ -35,6 +39,16 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 ## The world's towns
 
 `towns.py` makes `towns.sqlite` in the Kit's resources, the index that search uses for places outside the maps. It has 139,000 cities and towns with their region, country and population, and their names in up to 13 languages. They come from [Overture Maps' divisions](https://docs.overturemaps.org/guides/divisions/), which are mostly OpenStreetMap's places. It needs `pip install duckdb`, and only has to run again for newer towns.
+
+## Publishing
+
+`make publish` puts every map in `App/Maps` and `Maps` where the app downloads them: the files of a release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) on GitHub. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub.
+
+- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
+- Every file is packed with gzip and named by its SHA-256. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
+- A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
+- The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
+- GitHub takes files up to 2 GB and suits a few areas. Whole countries need another host.
 
 ## Timetables
 
@@ -48,10 +62,12 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 | Bologna | TPER | June 5, 2027 |
 | | Marconi Express | December 31, 2027 |
 | | Trenitalia, all of Italy | June 12, 2027 |
+| Rome | Roma Mobilità: Atac and four smaller operators | February 3, 2027 |
+| | Trenitalia, all of Italy | June 12, 2027 |
 
 Their addresses are in `areas.json`. A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
 
-What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Buses that only come when called are left out too, when their file has no real times.
+What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 

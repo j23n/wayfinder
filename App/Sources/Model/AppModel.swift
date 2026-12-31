@@ -56,6 +56,7 @@ final class AppModel {
     }
 
     let library: Library
+    let downloads: Downloads
     let settings: Settings
     let store: SavedStore
     let sync: SyncStore
@@ -77,15 +78,17 @@ final class AppModel {
     private var undo: (() -> Void)?
 
     init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService(),
-         syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
+         maps: URL? = Downloads.address, syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
+        downloads = Downloads(library: library, settings: settings, folder: support.appending(path: "Downloads"), list: maps)
         store = SavedStore(file: support.appending(path: "saved.json"))
         sync = SyncStore(store: store, folder: support.appending(path: "Sync"), defaults: defaults, place: syncPlace ?? { .chosen(folder: $0, defaults: defaults) })
         community = Community(file: support.appending(path: "community.json"))
         self.location = location
         voice.isOn = settings.isVoiceOn
         area = library.pack(settings.area) ?? library.packs.first
+        library.changed = { [weak self] in self?.mapsChanged() }
         location.onFix = { [weak self] in self?.moved($0) }
         if let area { camera = CameraMove(id: 0, kind: .go(area.info.start.coordinate, zoom: 14.5), animated: false) }
     }
@@ -125,6 +128,14 @@ final class AppModel {
         guard pack.id != area?.id else { return }
         area = pack
         settings.area = pack.id
+        if !query.isEmpty { search() }
+    }
+
+    /// A map was added, replaced or deleted.
+    private func mapsChanged() {
+        let old = area
+        area = old.flatMap { library.pack($0.id) } ?? library.packs.first
+        if let area, area.id != old?.id { look(at: area) }
         if !query.isEmpty { search() }
     }
 

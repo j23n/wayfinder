@@ -7,7 +7,8 @@ import WayfinderKit
 /// Finds ways from one place to another on this device: Valhalla for walking, bikes and cars, and nigiri
 /// for public transport.
 actor DirectionsEngine {
-    private var engines: [URL: Valhalla] = [:]
+    /// By the map's ID. A new copy of a map has another folder, and gets a new engine.
+    private var engines: [String: (folder: URL, engine: Valhalla)] = [:]
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "directions")
 
     struct Stop: Hashable, Sendable {
@@ -117,10 +118,10 @@ actor DirectionsEngine {
     }
 
     private func engine(for pack: Pack) throws -> Valhalla {
-        if let known = engines[pack.folder] { return known }
+        if let known = engines[pack.id], known.folder == pack.folder { return known.engine }
         do {
             let engine = try Valhalla(ValhallaConfig(tileExtractTar: pack.directionsFile), configName: "directions-\(pack.id).json")
-            engines[pack.folder] = engine
+            engines[pack.id] = (pack.folder, engine)
             return engine
         } catch {
             Self.log.error("Directions for \(pack.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")

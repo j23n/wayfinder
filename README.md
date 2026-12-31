@@ -10,7 +10,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **Reviews** in your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
 - **Fixes for OpenStreetMap,** from a place's page.
 
-Two maps come with the app: Gordes and the Luberon in France, and Bologna in Italy. Everything but reviews, fixes and sync works without a connection.
+Two maps come with the app: Gordes and the Luberon in France, and Bologna in Italy. Settings, *Maps* downloads others and newer ones. Everything but that, reviews, fixes and sync works without a connection.
 
 ## Getting the app
 
@@ -26,7 +26,6 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 
 ## What it doesn't do yet
 
-- Download other maps. Settings, *Maps on this device* takes one from a folder that [`pipeline/build.py`](pipeline/README.md) made.
 - Dark mode.
 - Fix OpenStreetMap, until the app is registered there: put the ID of an [OAuth 2 application](https://www.openstreetmap.org/oauth2/applications) with the redirect `com.j23n.wayfinder:/openstreetmap` and without *Confidential application* into `OSM_CLIENT_ID` in [`App/Config/Project.xcconfig`](App/Config/Project.xcconfig). It isn't a secret.
 
@@ -39,7 +38,7 @@ The timetables are the newest ones that the area's operators had where the pipel
 | `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
 | `App/Maps` | The maps that come with the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
-| `pipeline` | Makes a map from OpenStreetMap and timetables ([pipeline/README.md](pipeline/README.md)) |
+| `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download ([pipeline/README.md](pipeline/README.md)) |
 | `lexicons` | What a review looks like in the AT Protocol |
 | `docs` | The app's website, which signing in for reviews needs, and [how sync works](docs/sync.md) |
 
