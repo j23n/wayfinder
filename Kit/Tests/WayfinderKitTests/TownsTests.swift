@@ -1,0 +1,60 @@
+import Foundation
+import Testing
+@testable import WayfinderKit
+
+/// The index of the world's towns that comes with the app, asked from Bologna.
+@Suite struct TownsTests {
+    let towns: Towns
+    let bologna: Pack
+
+    init() throws {
+        towns = try #require(Towns.world)
+        bologna = try Packs.bologna.get()
+    }
+
+    /// What the app shows: the map's own places and the towns.
+    private func ask(_ text: String) -> [Hit] {
+        let origin = bologna.info.start.coordinate
+        return towns.add(to: bologna.places.search(text, from: origin), asked: text, reading: bologna.places.read(text), from: origin, outside: [bologna.info.box])
+    }
+
+    @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Munich", "München", "Bavaria, Germany"),
+                      ("new york", "New York", "United States"), ("東京", "Tokyo", "Japan"), ("Tokio", "Tokyo", "Japan"), ("San Franc", "San Francisco", "California, United States")])
+    func findsTownsFarAway(_ text: String, _ name: String, _ area: String) throws {
+        let first = try #require(ask(text).first).place
+        #expect(first.name == name && first.kind.group == "place" && first.city.hasSuffix(area))
+    }
+
+    @Test func saysWhichNameItFound() {
+        #expect(ask("florence").first?.why == "Also called Florence")
+        #expect(ask("Firenze").first?.why == "")
+    }
+
+    @Test func leavesTheMapsOwnTownsToTheMap() {
+        let hits = ask("Bologna")
+        #expect(hits.first?.place.kindID == "place:city" && hits.first?.why == "")
+        #expect(hits.filter { $0.place.name == "Bologna" && $0.place.kindID == "place:city" }.count == 1)
+    }
+
+    @Test func aKindIsNoTown() {
+        for text in ["bar", "café", "pharmacy"] { #expect(ask(text).prefix(20).allSatisfy { !$0.place.kindID.hasPrefix("place:") }, "\(text)") }
+    }
+
+    @Test func aStreetStaysBeforeSmallTowns() {
+        #expect(ask("via zamboni 33").first?.place.title == "Via Zamboni 33")
+        #expect(ask("Giardini Margherita").first?.place.name == "Giardini Margherita")
+    }
+
+    @Test func findsTheTownThatAKindIsLookedForIn() {
+        #expect(ask("restaurant in Florence").first?.place.name == "Firenze")
+    }
+
+    @Test func keepsOpenStreetMapsObject() {
+        // The same as in a map of Florence, so that a saved town stays saved
+        #expect(ask("Firenze").first?.place.id == "n61753360")
+    }
+
+    @Test func givesNothingForNonsense() {
+        #expect(ask("xqzzy").isEmpty && ask("\"*").isEmpty && towns.search([], from: bologna.info.start.coordinate).isEmpty)
+    }
+}
