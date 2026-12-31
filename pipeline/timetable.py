@@ -18,6 +18,8 @@ import zipfile
 from xml.etree.ElementTree import iterparse
 
 import feeds as reader
+import transit
+import versions
 
 
 def last_day(path):
@@ -34,9 +36,10 @@ def last_day(path):
     return datetime.datetime.strptime(max(found), "%Y%m%d").date().isoformat()
 
 
-def has_trips(path):
+def trips(path):
     with zipfile.ZipFile(path) as z:
-        return "trips.txt" in z.namelist() and z.read("trips.txt").strip().count(b"\n") > 0
+        rows = csv.DictReader(io.TextIOWrapper(z.open("trips.txt"), "utf-8-sig"), skipinitialspace=True) if "trips.txt" in z.namelist() else []
+        return {r["trip_id"] for r in rows}
 
 
 def build(feeds, area, out, work, run):
@@ -54,10 +57,24 @@ def build(feeds, area, out, work, run):
             with gzip.open(feed["path"]) as a, open(path, "wb") as b:
                 shutil.copyfileobj(a, b)
         else:
-            path = os.path.join(ready, f"{i}.zip")
-            run(os.environ.get("GTFSCLEAN", "gtfsclean"), feed["path"], "--fix-zip", "--check-null-coords", "--fix", "--delete-orphans", "--min-shapes", "--remove-red-shapes",
+            path, source, base = os.path.join(ready, f"{i}.zip"), feed["path"], None
+            if feed.get("without"):
+                # Another file has a newer version of some of its lines
+                source, first = os.path.join(work, "without.zip"), datetime.date.fromisoformat(feed["day"])
+                base = versions.without(feed["path"], source, {int(w): x for w, x in feed["without"].items()}, first, transit.Tables(feed["path"]).services(first),
+                                        {f: datetime.date.fromisoformat(day) for f, day in feed["until"].items()})
+                feed["expected"] = [e for e in feed["expected"] if base.get(e[5], 0) >> (datetime.date.fromisoformat(e[6]) - first).days & 1]
+                if not base:
+                    continue
+            run(os.environ.get("GTFSCLEAN", "gtfsclean"), source, "--fix-zip", "--check-null-coords", "--fix", "--delete-orphans", "--min-shapes", "--remove-red-shapes",
                 "--drop-single-stop-trips", "--drop-too-fast-trips", "--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}", "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if not has_trips(path):  # nigiri would stop
+            left = trips(path)
+            if "expected" in feed:
+                # gtfsclean drops a trip whose stops and times don't fit together. release.py looks at how many those are
+                all_ = trips(source)
+                feed["dropped"] = [len(all_ - left), len(all_)]
+                feed["expected"] = [e for e in feed["expected"] if e[5] in left]
+            if not left:  # nigiri would stop
                 print(f"  WARNING: {feed['name']} has no trips left once it's clean", flush=True)
                 os.remove(path)
                 continue

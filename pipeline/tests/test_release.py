@@ -17,6 +17,7 @@ import netex
 import publish
 import release
 import transit
+import versions
 from shapely.geometry import MultiPolygon, box
 
 TODAY = datetime.date(2026, 12, 31)  # A Thursday
@@ -77,7 +78,7 @@ class Transit(Case):
         self.assertEqual(len(self.read("out", "west", "bus.zip", "shapes.txt")), 1 + 2)
         info = json.load(open(self.at("out", "west", "bus.json")))
         self.assertEqual((info["agencies"], info["trips"], len(info["expected"])), (["Blue Bus"], 2 * 28, 4))
-        lat, lon, time, line, stop, _ = info["expected"][0]
+        lat, lon, time, line, stop, *_ = info["expected"][0]
         self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
 
     def test_leaves_out_what_has_ended(self):
@@ -110,17 +111,56 @@ class Transit(Case):
         last = {s: max(d for x, d in days if x == s) for s, _ in days}
         # The bus on the metro's service ends as its operator says
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
-        self.assertIn("M,metro:short,M-8,M", self.read("out", "west", "city.zip", "trips.txt"))
+        self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
 
     def test_leaves_a_metro_alone_that_goes_on(self):
         self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
         info = json.load(open(self.at("out", "west", "city.json")))
         self.assertEqual((info["repeated"], info["ended"]), (None, {}))
 
+    def test_keeps_the_only_file_with_the_metro_on_sundays(self):
+        hours = list(range(24))
+        lines = [("M", [0.1, 0.2], hours), *((str(i), [0.3 + i / 10, 0.35 + i / 10], hours) for i in range(5))]
+        self.split("few", lines, metros=["M"])
+        # The larger file has all of it but the metro's weekends
+        path = gtfs(self.at("most.zip"), [*lines, ("9", [0.95, 0.97], hours)], metros=["M"])
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n) for n in z.namelist()}
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x.replace(b"short,1,1,1,1,1,1,1,", b"short,1,1,1,1,1,0,0,"))
+        transit.split(path, "most", [WEST, EAST], self.at("out"), TODAY)
+        self.assertEqual([os.path.basename(f["path"]) for f in transit.choose(self.at("out", "west"), print)], ["most.zip", "few.zip"])
+
+    def test_keeps_the_only_file_that_calls_the_metro_so(self):
+        hours = list(range(24))
+        for name, more, metros in (("right", [], ["M"]), ("wrong", [("9", [0.95, 0.97], hours)], [])):
+            transit.split(gtfs(self.at(name + ".zip"), [("M", [0.1, 0.2], hours), ("1", [0.3, 0.4], hours), ("2", [0.5, 0.6], hours), *more], metros=metros), name, [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"]): f["without"] for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual((sorted(found), len(found["wrong.zip"]) > 0), (["right.zip", "wrong.zip"], True))
+
     def test_prefers_the_mended_file(self):
         for name in ("it_nap-rail", "it_rail"):
             self.split(name, [("1", [0.1, 0.2], range(24))])
         self.assertEqual([os.path.basename(f["path"]) for f in transit.choose(self.at("out", "west"), lambda text: None)], ["it_rail.zip"])
+
+    def test_keeps_a_trip_once(self):
+        path = gtfs(self.at("bus.zip"), [("1", [0.1, 0.2], [8, 9])])
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n).decode() for n in z.namelist()}
+        tables["calendar.txt"] += "sunday,0,0,0,0,0,0,1,20260101,20271231\nwinter,1,1,1,1,1,1,1,20260101,20270110\n"
+        # 8 again on Sundays, and 9 again with days of its own once the first has ended
+        tables["trips.txt"] = "route_id,service_id,trip_id,shape_id\n1,daily,1-8,1\n1,sunday,b,1\n1,winter,1-9,1\n1,daily,c,1\n"
+        tables["stop_times.txt"] += "".join(r.replace("1-8", "b") + "\n" for r in tables["stop_times.txt"].split("\n") if r.startswith("1-8")) + "".join(r.replace("1-9", "c") + "\n" for r in tables["stop_times.txt"].split("\n") if r.startswith("1-9"))
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x)
+        transit.split(path, "bus", [WEST, EAST], self.at("out"), TODAY)
+        zipped = transit.Tables(self.at("out", "west", "bus.zip"))
+        on = zipped.services(TODAY)
+        days = {r["trip_id"]: on[r["service_id"]] for r in zipped.dicts("trips.txt")}
+        self.assertEqual(sorted(days), ["1-8", "1-9", "c"])
+        self.assertEqual((days["1-9"].bit_length(), days["1-9"] & days["c"], days["1-9"] | days["c"] == days["1-8"]), (11, 0, True))
 
     def test_expects_each_departure_once(self):
         self.split("one", [("1", [0.1, 0.2], [8, 9])])
@@ -153,6 +193,48 @@ class Transit(Case):
         self.assertEqual((go(), len(said)), ("1", 1))  # It isn't downloaded twice
         files["it_Bus"] = (files["it_Bus"][0], "3")
         self.assertEqual(go("it_Bus"), "3")
+
+
+class Versions(Case):
+    """Two files that have the same network with other times."""
+
+    def compare(self, mine, other, **more):
+        for name, lines, options in (("it_city", mine, more), ("it_nap-city", other, {})):
+            transit.split(gtfs(self.at(name + ".zip"), lines, **options), name, [WEST, EAST], self.at("out"), TODAY)
+        return {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+
+    def left(self, feed):
+        first = datetime.date.fromisoformat(feed["day"])
+        days = versions.without(feed["path"], self.at("left.zip"), feed["without"], first, transit.Tables(feed["path"]).services(first), {f: datetime.date.fromisoformat(d) for f, d in feed["until"].items()})
+        return {trip: {(first + i * transit.DAY).weekday() for i in range(28) if bits >> i & 1} for trip, bits in days.items()}
+
+    LINES = [("1", [0.1, 0.12, 0.14], [8, 10, 12]), ("2", [0.2, 0.22, 0.24], [8, 10, 12]), ("3", [0.3, 0.32, 0.34], [8, 10, 12])]
+
+    def test_shows_a_line_once(self):
+        other = [(name + "_OP1", at, [9, 11, 13]) for name, at, _ in self.LINES]
+        found = self.compare(self.LINES, [*other, ("9_OP1", [0.6, 0.65], [9])])
+        self.assertEqual(found["it_city"]["without"], {})
+        self.assertEqual(self.left(found["it_nap-city"]), {"9_OP1-9": set(range(7))})
+
+    def test_keeps_the_days_that_only_one_file_has(self):
+        path, other = self.at("it_city.zip"), [(name, at, [9, 11, 13]) for name, at, _ in self.LINES]
+        self.compare(self.LINES, other)
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n).replace(b"daily,1,1,1,1,1,1,1,", b"daily,1,1,1,1,1,0,0,") for n in z.namelist()}
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x)
+        transit.split(path, "it_city", [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual(set(map(tuple, self.left(found["it_nap-city"]).values())), {(5, 6)})
+
+    def test_prefers_a_metro_that_is_not_called_a_bus(self):
+        found = self.compare(self.LINES, [(name + "_OP1", at, [9, 11, 13]) for name, at, _ in self.LINES], metros=["1"], metros_end="20261231")
+        self.assertEqual([days for days in self.left(found["it_nap-city"]).values() if days], [])
+
+    def test_keeps_another_operator_on_the_same_street(self):
+        found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])])
+        self.assertEqual(found["it_nap-city"]["without"], {})
 
 
 class Netex(Case):
