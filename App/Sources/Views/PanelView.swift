@@ -18,6 +18,8 @@ struct PanelView: View {
             case .navigation: GuidanceView()
             case .review(let place): ReviewView(place: place)
             case .edit(let place): FixView(place: place)
+            case .list(let id): ListView(id: id).id(id)
+            case .editList(let id): EditListView(id: id)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -26,9 +28,7 @@ struct PanelView: View {
         .fullScreenCover(isPresented: $model.showsSettings) {
             SettingsView().environment(model).preferredColorScheme(.light).tint(Theme.accent)
         }
-        .sheet(isPresented: $model.choosesList) {
-            if let place = model.screen.place { ListPicker(place: place).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
-        }
+        .sheet(item: $model.editsSaved) { SavedPlaceView(place: $0).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
     }
 }
 
@@ -61,7 +61,7 @@ struct LayersView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var settings = model.settings
+        let settings = model.settings, lists = model.store.saved.lists
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 PanelHeader(title: "Map layers") { model.back() }
@@ -71,7 +71,10 @@ struct LayersView: View {
                             get: { settings.overlays.contains(overlay) },
                             set: { if $0 { settings.overlays.insert(overlay) } else { settings.overlays.remove(overlay) } }))
                     }
-                    LayerTile(picture: "layer-saved", label: "Saved places", detail: "Your bookmarks", isOn: $settings.showsSaved)
+                    let shown = lists.count(where: settings.shownLists.shows)
+                    LayerTile(picture: "layer-saved", label: "Saved places", detail: lists.count == 1 ? "Your bookmarks" : "\(shown) of \(lists.count) lists", isOn: .init(
+                        get: { shown > 0 },
+                        set: { settings.shownLists.showAny($0, of: lists) }))
                 }
                 ForEach(Overlay.allCases.filter { settings.overlays.contains($0) && !$0.legend.isEmpty }) { overlay in
                     Line().padding(.top, 18)
@@ -85,6 +88,17 @@ struct LayersView: View {
                     }
                     .font(.footnote)
                     .padding(.top, 14)
+                }
+                if lists.count > 1 {
+                    SectionTitle("Lists")
+                    ForEach(lists) { list in
+                        Line()
+                        Toggle(isOn: .init(get: { settings.shownLists.shows(list) }, set: { settings.shownLists.show(list, $0, of: lists) })) {
+                            HStack(spacing: 14) { ListPin(color: list.pin); Text(list.name).lineLimit(1) }
+                        }
+                        .tint(Theme.green)
+                        .frame(minHeight: 52)
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -128,58 +142,5 @@ private struct LayerTile: View {
         .accessibilityHint(detail)
         .accessibilityAddTraits(isOn ? [.isToggle, .isSelected] : .isToggle)
         .accessibilityAction { isOn.toggle() }
-    }
-}
-
-/// Which list a saved place is in.
-struct ListPicker: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let place: Place
-    @State private var name = ""
-    @State private var isNaming = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(model.store.saved.lists) { list in
-                        Button {
-                            model.save(place, to: list)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                Text(list.name)
-                                Spacer()
-                                if model.store.saved.list(of: place.id)?.id == list.id { Image(systemName: "checkmark").foregroundStyle(Theme.accent) }
-                            }
-                            .contentShape(.rect)
-                        }
-                    }
-                    Button("New list…") { isNaming = true }.foregroundStyle(Theme.transit)
-                }
-                Section {
-                    Button("Remove") {
-                        model.unsave(place)
-                        dismiss()
-                    }
-                    .foregroundStyle(Theme.red)
-                }
-            }
-            .foregroundStyle(Theme.ink)
-            .navigationTitle("Save to")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } } }
-            .alert("New list", isPresented: $isNaming) {
-                TextField("Name", text: $name)
-                Button("Cancel", role: .cancel) { name = "" }
-                Button("Save") {
-                    if let list = model.store.saved.add(listNamed: name) { model.save(place, to: list) }
-                    dismiss()
-                }
-            }
-        }
-        .presentationDetents([.medium])
-        .presentationBackground(Color(.systemGroupedBackground))
     }
 }

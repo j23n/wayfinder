@@ -8,6 +8,12 @@ public struct Hit: Hashable, Sendable, Identifiable {
     /// Such as "By the water, Seats outside".
     public var why: String
     public var id: String { place.id }
+
+    public init(place: Place, distance: Double, why: String) {
+        self.place = place
+        self.distance = distance
+        self.why = why
+    }
 }
 
 /// What a question came down to.

@@ -12,6 +12,8 @@ final class AppModel {
         case place(Place), review(Place), edit(Place)
         /// Looking for a place for the directions, in a list or on the map.
         case choose(Spot), pickOnMap(Spot)
+        /// A list of saved places, by its ID, and its name and color. Without an ID it's a new one.
+        case list(String), editList(String?)
 
         var place: Place? {
             switch self {
@@ -79,8 +81,8 @@ final class AppModel {
     var showsSettings = false
     /// Settings opens at the page with the maps.
     var opensMaps = false
-    /// The list menu for the place on screen.
-    var choosesList = false
+    /// The saved place whose name and list the person is changing.
+    var editsSaved: Place?
     private(set) var notice: Notice?
     private var noticeEnds: Task<Void, Never>?
     private var undo: (() -> Void)?
@@ -211,8 +213,11 @@ final class AppModel {
         case .home where !query.isEmpty:
             for (i, hit) in shown.prefix(25).enumerated().reversed() { out.append(MapMark(hit.place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
-            if settings.showsSaved { out = store.saved.all.map { MapMark($0.place, icon: "saved", name: $0.place.title) } }
-        case .place(let p), .review(let p), .edit(let p): out = [MapMark(p, icon: "target")]
+            out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
+        case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
+        case .editList: break
+        case .place(let p), .review(let p), .edit(let p):
+            out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
         case .directions, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
                 guard let p = place(of: end) else { continue }
@@ -226,6 +231,10 @@ final class AppModel {
         return out
     }
 
+    private func marks(of list: SavedList) -> [MapMark] {
+        store.saved.places(in: list).map { MapMark($0.place, icon: "saved-" + list.pin.rawValue, name: $0.title) }
+    }
+
     var lines: [MapLine] {
         guard let trip else { return [] }
         switch screen {
@@ -236,7 +245,7 @@ final class AppModel {
 
     func tapped(_ place: Place) {
         switch screen {
-        case .home, .place, .layers: open(place)
+        case .home, .place, .layers, .list: open(place)
         default: break
         }
     }
@@ -301,6 +310,11 @@ final class AppModel {
         switch screen {
         case .home:
             size = query.isEmpty ? restingSize : .middle
+            switch was {
+            // To the lists, which are below the search field
+            case .list, .editList: size = .large; return
+            default: break
+            }
             if was != .layers {
                 if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
             }
@@ -312,6 +326,9 @@ final class AppModel {
             size = .middle
             move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
+        case .list(let id):
+            size = .middle
+            show(listWithID: id)
         default: size = .middle
         }
     }
@@ -376,7 +393,7 @@ final class AppModel {
                 return Towns.world?.add(to: found, asked: text, reading: places.read(text, from: origin), from: origin, outside: maps) ?? found
             }
             guard !Task.isCancelled else { return }
-            hits = found
+            hits = withOwnNames(found, asked: text)
             isSearching = false
             // The list keeps up with each letter. The map would only stutter, so it waits for a pause.
             if waits { try? await Task.sleep(for: .milliseconds(400)) }
@@ -386,6 +403,19 @@ final class AppModel {
 
     /// Searches off the main thread. Unlike in a detached task, a search for what's no longer in the field stops.
     @concurrent private static func off(_ work: @Sendable () -> [Hit]) async -> [Hit] { work() }
+
+    /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
+    private func withOwnNames(_ hits: [Hit], asked text: String, in box: Box? = nil) -> [Hit] {
+        let known = store.saved.renamed(matching: text).filter { box?.contains($0.place.coordinate) != false }
+        guard !known.isEmpty else { return hits }
+        let ids = Set(known.map(\.id)), asked = Words.split(text)
+        var first: [Hit] = [], last: [Hit] = []
+        for saved in known {
+            let hit = Hit(place: saved.place, distance: origin?.distance(to: saved.place.coordinate) ?? 0, why: "")
+            if hit.distance < 50000 || Words.split(saved.title) == asked { first.append(hit) } else { last.append(hit) }
+        }
+        return first + hits.filter { !ids.contains($0.id) } + last
+    }
 
     private func showResults() {
         guard screen == .home, !shown.isEmpty else { return }
@@ -405,20 +435,78 @@ final class AppModel {
     // MARK: Saved places
 
     func toggleSaved(_ place: Place) {
-        if store.saved.list(of: place.id) != nil { choosesList = true; return }
+        if store.saved.list(of: place.id) != nil { editsSaved = place; return }
         store.saved.save(place)
-        say("Saved to " + (store.saved.list(of: place.id)?.name ?? ""), button: "Change") { [weak self] in self?.choosesList = true }
+        say("Saved to " + (store.saved.list(of: place.id)?.name ?? ""), button: "Change") { [weak self] in self?.editsSaved = place }
     }
 
-    func save(_ place: Place, to list: SavedList) {
-        store.saved.save(place, to: list)
-        say("Saved to " + list.name)
+    /// What the person calls a place, or its name on the map.
+    func title(of place: Place) -> String { store.saved.title(of: place) }
+
+    func unsave(_ ids: [String]) {
+        let old = ids.compactMap { store.saved.places[$0] }
+        guard !old.isEmpty else { return }
+        var saved = store.saved
+        for id in ids { saved.remove(id) }
+        store.saved = saved
+        say(old.count == 1 ? "Removed" : "Removed \(old.count) places", button: "Undo") { [weak self] in
+            guard let self else { return }
+            var saved = store.saved
+            for place in old { saved.put(back: place) }
+            store.saved = saved
+        }
     }
 
-    func unsave(_ place: Place) {
-        guard let old = store.saved.places[place.id] else { return }
-        store.saved.remove(place.id)
-        say("Removed", button: "Undo") { [weak self] in self?.store.saved.put(back: old) }
+    func move(_ ids: [String], to list: SavedList) {
+        var saved = store.saved
+        for place in ids.compactMap({ saved.places[$0]?.place }) { saved.save(place, to: list) }
+        store.saved = saved
+        say("Moved \(ids.count == 1 ? "1 place" : "\(ids.count) places") to \(list.name)")
+    }
+
+    // MARK: Lists
+
+    func open(_ list: SavedList) {
+        stack.append(.list(list.id))
+        size = .middle
+        show(listWithID: list.id)
+    }
+
+    private func show(listWithID id: String) {
+        guard let list = store.saved.lists.first(where: { $0.id == id }) else { return }
+        let points = store.saved.places(in: list).map(\.place.coordinate)
+        if !points.isEmpty { move(.show(points, maxZoom: 16)) }
+    }
+
+    /// Changes a list's name and color, or makes a new list.
+    func edit(_ list: SavedList?) {
+        stack.append(.editList(list?.id))
+        size = .middle
+    }
+
+    /// The new list, or the one that already has this name.
+    @discardableResult
+    func addList(named name: String, color: PinColor, isShown: Bool = true) -> SavedList? {
+        var saved = store.saved
+        let count = saved.lists.count
+        guard let list = saved.add(listNamed: name) else { return nil }
+        if saved.lists.count > count {
+            saved.color(list, color)
+            // Shown as the switch said, but without showing the lists that are hidden
+            if !isShown || !settings.shownLists.isOn { settings.shownLists.show(list, isShown, of: saved.lists) }
+        }
+        store.saved = saved
+        return list
+    }
+
+    /// Deletes a list, with its places unless they go to another one.
+    func delete(_ list: SavedList, movingPlacesTo other: SavedList?) {
+        store.saved.remove(list, movingPlacesTo: other)
+        settings.shownLists.forget(list)
+        stack = [.home]
+        size = .large
+        // Its pins go from the map when the other list is hidden
+        if let other, !settings.shownLists.shows(other) { say("Its places are now in \(other.name), which is hidden on the map") } else { say("Deleted " + list.name) }
     }
 
     // MARK: Directions
@@ -558,7 +646,7 @@ final class AppModel {
                 path.map { places.search(text, along: $0, zone: zone, guess: Guesser.kinds) } ?? places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
             }
             guard !Task.isCancelled else { return }
-            spotHits = found
+            spotHits = withOwnNames(found, asked: text, in: area?.info.box)
             isSearchingSpot = false
         }
     }
@@ -610,7 +698,7 @@ final class AppModel {
 
     /// - Parameter passed: how many stops the person has behind them.
     private func question(from c: Coordinate, after passed: Int, mode: TravelMode, heading: Double? = nil) -> DirectionsEngine.Question? {
-        let to = ends.dropFirst().dropFirst(passed).compactMap { end in place(of: end).map { DirectionsEngine.Stop(coordinate: $0.coordinate, name: end == .here ? "your location" : $0.title) } }
+        let to = ends.dropFirst().dropFirst(passed).compactMap { end in place(of: end).map { DirectionsEngine.Stop(coordinate: $0.coordinate, name: end == .here ? "your location" : title(of: $0)) } }
         guard to.count == ends.count - 1 - passed, let last = to.last else { return nil }
         return DirectionsEngine.Question(from: c, to: last.coordinate, name: last.name, stops: to.dropLast(), firstStop: passed + 1, mode: mode,
                                          options: settings.options, miles: settings.miles, heading: heading)

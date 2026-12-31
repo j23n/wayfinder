@@ -54,9 +54,9 @@ struct ChooseView: View {
                 SectionTitle("Recent and saved")
                 ForEach(places) { place in
                     Line()
-                    let isSaved = model.store.saved.list(of: place.id) != nil
+                    let list = model.store.saved.list(of: place.id)
                     Button { model.set(spot, to: .place(place)) } label: {
-                        FoundRow(symbol: isSaved ? "bookmark.fill" : "clock", ink: isSaved ? Theme.accent : Theme.muted, title: place.title, detail: detail(place))
+                        FoundRow(symbol: list == nil ? "clock" : "bookmark.fill", ink: list.map { Theme.pin($0.pin) } ?? Theme.muted, title: model.title(of: place), detail: detail(place))
                     }
                 }
             }
@@ -72,7 +72,7 @@ struct ChooseView: View {
                     HStack(spacing: 14) {
                         KindIcon(kind: hit.place.kind, size: 26)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(hit.place.title).font(.body.weight(.medium)).lineLimit(1)
+                            Text(model.title(of: hit.place)).font(.body.weight(.medium)).lineLimit(1)
                             Text(detail(hit.place)).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
                         }
                         Spacer(minLength: 0)

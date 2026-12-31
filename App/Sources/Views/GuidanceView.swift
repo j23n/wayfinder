@@ -72,7 +72,7 @@ struct GuidanceView: View {
     private var arrived: some View {
         let place = model.destination
         return HStack {
-            Text(place?.title ?? "").font(.title3.bold()).lineLimit(2)
+            Text(place.map(model.title) ?? "").font(.title3.bold()).lineLimit(2)
             Spacer()
             if let place, place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
             Button("Done") { model.goHome() }.buttonStyle(BoxButton(fill: Theme.ink, ink: .white, isWide: false))

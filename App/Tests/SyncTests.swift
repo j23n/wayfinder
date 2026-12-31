@@ -53,6 +53,8 @@ import WayfinderKit
         let added = two.store.saved.add(listNamed: "Food")
         let food = try #require(added)
         two.store.saved.save(place("n1"), to: food)
+        two.store.saved.rename("n1", to: "My café")
+        two.store.saved.color(food, .teal)
         one.store.saved.remove("w2")
         try await two.sync.exchange()
         try await one.sync.exchange()
@@ -60,7 +62,8 @@ import WayfinderKit
             await secondModel.sync()
             await firstModel.sync()
         }
-        #expect(one.store.saved.list(of: "n1")?.name == "Food")
+        #expect(one.store.saved.list(of: "n1")?.name == "Food" && one.store.saved.list(of: "n1")?.pin == .teal)
+        #expect(one.store.saved.title(of: place("n1")) == "My café")
         #expect(two.store.saved.places["w2"] == nil)
         #expect(two.store.saved == one.store.saved)
     }
@@ -71,6 +74,27 @@ import WayfinderKit
         try FileManager.default.removeItem(at: root.appending(path: "One/Sync"))
         let again = try await device("One", saving: [])
         #expect(again.store.saved.places.count == 1)
+    }
+
+    @Test func anUndoneRemovalStays() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let one = try await device("One", saving: ["n1"])
+        let old = try #require(one.store.saved.places["n1"])
+        one.store.saved.remove("n1")
+        try await one.sync.exchange()
+        one.store.saved.put(back: old)
+        try await one.sync.exchange()
+        #expect(one.store.saved.places["n1"] != nil)
+    }
+
+    @Test func aNameThatIsTakenAwayStaysAway() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let one = try await device("One", saving: ["n1"])
+        one.store.saved.rename("n1", to: "My café")
+        try await one.sync.exchange()
+        one.store.saved.rename("n1", to: "")
+        try await one.sync.exchange()
+        #expect(one.store.saved.title(of: place("n1")) == "Place n1")
     }
 
     @Test func namesFitSyncKit() {
