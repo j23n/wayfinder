@@ -51,6 +51,7 @@ SKIP = {name.lower() for name in (
     "References", "Notes", "Notes and references", "References and notes", "Footnotes", "Citations", "Sources", "Works cited", "Bibliography", "Further reading", "External links", "See also", "Gallery",
     "Note", "Bibliografia", "Voci correlate", "Altri progetti", "Collegamenti esterni", "Riferimenti", "Fonti", "Annotazioni", "Esplicative", "Bibliografiche", "Galleria d'immagini", "Galleria fotografica",
     "Notes et références", "Références", "Voir aussi", "Annexes", "Bibliographie", "Articles connexes", "Liens externes", "Lien externe", "Pour approfondir", "Galerie", "Galerie de photos",
+    "Publication originale", "Liens internes", "Références externes", "Source, notes et références", "Sources et références", "Notes, sources et références",
     "Einzelnachweise", "Weblinks", "Literatur", "Siehe auch", "Anmerkungen", "Quellen", "Fußnoten", "Belege", "Bilder", "Galerie", "Bildergalerie",
     "Referencias", "Véase también", "Enlaces externos", "Notas", "Bibliografía", "Referências", "Ver também", "Ligações externas", "Zie ook", "Externe links", "Referenties", "Bronnen")}
 
@@ -208,10 +209,9 @@ def wikidata(params, open_url=urllib.request.urlopen):
                 answer = json.load(r)
             if "error" not in answer:
                 return answer["entities"]
-            if answer["error"].get("code") == "no-such-entity" and "|" in params.get("ids", ""):  # One of them spoils all
-                return {k: v for x in params["ids"].split("|") for k, v in wikidata({**params, "ids": x}, open_url).items()}
-            if answer["error"].get("code") == "no-such-entity":
-                return {}
+            if answer["error"].get("code") == "no-such-entity":  # One that is gone spoils all, and is named
+                rest = [x for x in params.get("ids", "").split("|") if x != answer["error"].get("id")]
+                return wikidata({**params, "ids": "|".join(rest)}, open_url) if rest and len(rest) < len(params["ids"].split("|")) else {}
         except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 raise Failed(0, f"Wikidata can't be reached: {type(e).__name__}") from None
@@ -257,20 +257,27 @@ def target(url, lang):
     return urllib.parse.unquote(found[1]).replace("_", " ") if found else None
 
 
-def tidy(text):
-    """Without the marks of notes, and what a left out sound or a script leaves behind."""
+def tidy(text, lang=""):
+    """Without the marks of notes, and what a left out sound or a script leaves behind. Wikimedia puts a space around small
+    letters and before a link."""
     text = re.sub(r"\[(?:\d+|[a-z]|N \d+|note \d+|A \d+|Anm\. \d+)\]", "", text or "")
     text = re.sub(r"\s+", " ", text)
-    text = re.sub(r"\(\s*(?:[;,:]\s*)+", "(", text)
+    if lang == "fr":
+        text = re.sub(r"(\d|\b[IVXL]+) (er|re|e|ère|nd|nde)\b", r"\1\2", text)  # 158 e brigade
+        text = re.sub(r" \((?:en|de|it|es|nl|pt|ru|la|pl|cs|ca|sv|ja|zh|ar|he|oc|eu)\)", "", text)  # The link goes to another Wikipedia
+    if lang in ("fr", "it"):
+        text = re.sub(r"\b([cdjlmnst]|\w*qu|\w*ll|\w*un|quest|sant|aujourd)(['’]) (?=\w)", r"\1\2", text, flags=re.I)  # l' astronome, but un po' di
+    text = re.sub(r"(\d (?:k|c|m|d|h)?m) ([23])\b", lambda m: m[1] + "²³"[int(m[2]) - 2], text)
+    text = re.sub(r"\((?:pronounced|\s*[;,:]\s*)+", "(", text)
     text = re.sub(r"\s*\(\s*\)", "", text)
     return re.sub(r" ([,.)])(?=\s|$)", r"\1", text).strip()
 
 
 def words(node, lang):
     """A paragraph's text and its links: where each starts, its length and the article's name."""
-    text, links, at = tidy(node.get("value")), [], 0
+    text, links, at = tidy(node.get("value"), lang), [], 0
     for link in node.get("links") or []:
-        name, shown = target(link.get("url"), lang), tidy(link.get("text"))
+        name, shown = target(link.get("url"), lang), tidy(link.get("text"), lang)
         start = text.find(shown, at) if name and shown else -1
         if start >= 0:
             links.append([start, len(shown), name])
@@ -284,13 +291,13 @@ def text_of(article, lang):
 
     def add(kind, node):
         text, links = words(node, lang)
-        if text:
+        if text and "{\\displaystyle" not in text:  # A formula's code
             out.append({kind: text, **({"l": links} if links else {})})
 
     def walk(node, depth):
         kind, inside = node.get("type"), node.get("has_parts") or []
         if kind == "section":
-            name = tidy(node.get("name"))
+            name = tidy(node.get("name"), lang)
             if name.lower() in SKIP:
                 return
             if name and name.lower() != "abstract":
@@ -310,6 +317,8 @@ def text_of(article, lang):
 
     for section in article.get("sections") or []:
         walk(section, 0)
+    while lang == "fr" and out and re.match(r"Portail (?:de |du |des |d['’]|sur )", out[-1].get("p", out[-1].get("i", ""))):
+        out.pop()  # Links at the end of the page
     # A heading with nothing below it had a table or a gallery
     kept, below = [], None  # below: what the next part is
     for part in reversed(out):
@@ -320,26 +329,26 @@ def text_of(article, lang):
     return kept[::-1]
 
 
-def lead_of(article, parts):
+def lead_of(article, parts, lang):
     """The start of the article for the place's page: its first paragraph, and the next one after a very short one."""
     out = ""
     for part in parts:
         if "p" not in part or len(out) >= 200:
             break
         out = f"{out} {part['p']}".strip()
-    return out or tidy(article.get("abstract"))
+    return out or tidy(article.get("abstract"), lang)
 
 
 # The store
 
 class Store:
-    """Every article that a map has asked for, with the names of the articles that it links to."""
+    """Every article that a map has asked for, as Wikimedia sent its text. So a change to `text_of` needs no new download."""
 
     def __init__(self, path=STORE):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.db = sqlite3.connect(path, timeout=600)  # Several maps may be built at once
         self.db.executescript("""PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS article(lang TEXT, wikidata TEXT, title TEXT, url TEXT, date TEXT, lead TEXT, body BLOB, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS article(lang TEXT, wikidata TEXT, title TEXT, url TEXT, date TEXT, content BLOB, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS article_title ON article(lang, title);
             -- When an article was last asked for, also when there is none
             CREATE TABLE IF NOT EXISTS checked(lang TEXT, wikidata TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
@@ -357,13 +366,8 @@ class Store:
         return {x for x in ids if x not in fresh}
 
     def put(self, id, lang, article):
-        parts = text_of(article, lang)
-        lead = lead_of(article, parts)
-        if not lead:
-            return False
-        body = gzip.compress(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
-        self.db.execute("INSERT OR REPLACE INTO article VALUES(?,?,?,?,?,?,?)", (lang, id, article["name"], article["url"], (article.get("date_modified") or "")[:10], lead, body))
-        return True
+        content = gzip.compress(json.dumps({"abstract": article.get("abstract"), "sections": article.get("sections")}, ensure_ascii=False, separators=(",", ":")).encode(), 6, mtime=0)
+        self.db.execute("INSERT OR REPLACE INTO article VALUES(?,?,?,?,?,?)", (lang, id, article["name"], article["url"], (article.get("date_modified") or "")[:10], content))
 
     def check(self, ids, lang, today):
         self.db.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)", [(lang, x, today.isoformat()) for x in ids])
@@ -377,6 +381,7 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
     every = set().union(*todo.values())
     if not every:
         return
+    say(f"looking up {len(every):,} entries in Wikidata")
     titles = titles_of(every, langs, ask)
     for lang, wanted in todo.items():
         by_title = {}
@@ -390,7 +395,7 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
             continue
         whole = len(by_title) > FEW
         say(f"{len(by_title):,} articles from Wikipedia in {lang}{', out of all of it' if whole else ''}")
-        got, empty = set(), 0
+        got = set()
         if whole:
             best = {}
             for article in lines_of(account.snapshot(lang), by_title):
@@ -409,10 +414,11 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             for title, article in zip(rest, pool.map(lambda t: account.one(lang, t), rest)):
                 got |= {title} if article else set()
-                empty += bool(article) and not all([store.put(id, lang, article) for id in by_title[title]])
+                for id in by_title[title] if article else ():
+                    store.put(id, lang, article)
                 store.db.commit()
         store.check([x for ids in by_title.values() for x in ids], lang, today)
-        say(f"  {len(got):,} came, {empty:,} of them without a text")
+        say(f"  {len(got):,} came")
 
 
 # A map's file
@@ -463,17 +469,21 @@ def write(store, ids, pages, langs, out):
             CREATE TABLE page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
         for id in sorted(ids | set(pages.values())):
             for lang in langs:
-                row = store.db.execute("SELECT title, url, date, lead, body FROM article WHERE lang=? AND wikidata=?", (lang, id)).fetchone()
+                row = store.db.execute("SELECT title, url, date, content FROM article WHERE lang=? AND wikidata=?", (lang, id)).fetchone()
                 if not row:
                     continue
-                parts = json.loads(gzip.decompress(row[4]))
+                article = json.loads(gzip.decompress(row[3]))
+                parts = text_of(article, lang)
+                lead = lead_of(article, parts, lang)
+                if not lead:
+                    continue
                 for part in parts:
                     links = [[start, n, id_of(lang, title)] for start, n, title in part.pop("l", [])]
                     links = [x for x in links if x[2] and x[2] != id]
                     if links:
                         part["l"] = links
                 body = gzip.compress(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
-                db.execute("INSERT INTO article VALUES(?,?,?,?,?,?,?)", (id, lang, *row[:4], body))
+                db.execute("INSERT INTO article VALUES(?,?,?,?,?,?,?)", (id, lang, *row[:3], lead, body))
                 count += 1
         db.executemany("INSERT INTO page VALUES(?,?)", sorted(pages.items()))
         db.commit()

@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import articles
@@ -95,7 +96,17 @@ class Articles(unittest.TestCase):
             {"h": "History"},
             {"p": "Agrippa built them. The Pantheon is north of them.", "l": [[0, 7, "Marcus Agrippa"], [24, 8, "Pantheon, Rome"]]},
             {"s": "Later"}, {"i": "Restored in 80"}, {"i": "Lost by 1000"}])
-        self.assertEqual(articles.lead_of(BATHS, parts), parts[0]["p"])
+        self.assertEqual(articles.lead_of(BATHS, parts, "en"), parts[0]["p"])
+
+    def test_tidies(self):
+        for lang, before, after in (
+            ("fr", "Découvert par l' astronome (en) à l' observatoire au XII e siècle, 158 e brigade.", "Découvert par l'astronome à l'observatoire au XIIe siècle, 158e brigade."),
+            ("fr", "Il a 10 et 20 m 2, jusqu' à 3.", "Il a 10 et 20 m², jusqu'à 3."),
+            ("it", "Dell' Asinelli, un po' di 10 e 20 anni all' ombra.", "Dell'Asinelli, un po' di 10 e 20 anni all'ombra."),
+            ("en", "The Bolognesi' towers (pronounced ), 5 e.", "The Bolognesi' towers, 5 e.")):
+            self.assertEqual(articles.tidy(before, lang), after)
+        page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
+        self.assertEqual(articles.text_of(page, "fr"), [{"p": "Un village."}])
 
     def test_builds_a_map(self):
         account = Account(BATHS, PANTHEON)
@@ -131,6 +142,14 @@ class Articles(unittest.TestCase):
                 raise articles.Failed(401, "no account")
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
+
+    def test_leaves_out_an_entry_that_is_gone(self):
+        def answer(request, timeout):
+            ids = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)["ids"][0].split("|")
+            return io.BytesIO(json.dumps({"error": {"code": "no-such-entity", "id": "Q8"}} if "Q8" in ids else {"entities": {x: {} for x in ids}}).encode())
+
+        self.assertEqual(articles.wikidata({"ids": "Q7|Q8|Q9"}, answer), {"Q7": {}, "Q9": {}})
+        self.assertEqual(articles.wikidata({"ids": "Q8"}, answer), {})
 
     def test_reads_an_entry_that_was_joined_with_another(self):
         self.assertEqual(articles.titles_of({"Q5"}, ["it"], lambda _: {"Q6": {"redirects": {"from": "Q5", "to": "Q6"}, "sitelinks": {"itwiki": {"title": "Pantheon"}}}}), {"it": {"Q5": "Pantheon"}})
