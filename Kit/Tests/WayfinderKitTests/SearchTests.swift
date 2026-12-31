@@ -24,6 +24,12 @@ import Testing
         #expect(!bologna.places.search(word, from: bologna.info.start.coordinate).isEmpty)
     }
 
+    /// A café there is called "Bar", kilometers away.
+    @Test func aKindIsNotAFarName() throws {
+        let hits = bologna.places.search("bar", from: bologna.info.start.coordinate)
+        #expect(hits.first?.place.kindID == "bar" && (hits.first?.distance ?? 9999) < 500)
+    }
+
     @Test func findsStopsAlongTheWay() throws {
         let a = bologna.info.start.coordinate, path = Path([a, a.moved(4000, bearing: 100)])
         let hits = bologna.places.search("Cafés", along: path)

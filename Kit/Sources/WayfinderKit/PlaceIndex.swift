@@ -157,9 +157,11 @@ public final class PlaceIndex: Sendable {
         if reading.rest.isEmpty || !reading.kinds.isEmpty, !(reading.kinds.isEmpty && reading.traits.isEmpty) {
             found = kinds(reading, from: center, now: now, zone: zone)
         }
-        // "Terminus" is a name. "Café" is a kind, though many names start with it, and a café may be called just that.
+        // "Terminus" is a name. "Café" is a kind, though many names start with it, and a café may be called just that. A
+        // place called "Bar" at the other end of town isn't what "bar" asks for, but a town called "Port" may be.
         let whole = Words.split(text).joined(separator: " ")
-        let exact = named.filter { Words.split($0.hit.place.name).joined(separator: " ") == whole && !reading.kinds.contains($0.hit.place.kindID) }
+        let exact = named.filter { Words.split($0.hit.place.name).joined(separator: " ") == whole && !reading.kinds.contains($0.hit.place.kindID)
+            && (reading.kinds.isEmpty || $0.hit.distance < 1000 || $0.hit.place.kind.group == "place") }
         let first = reading.kinds.isEmpty || !reading.rest.isEmpty ? named.map(\.hit) : reading.kinds.count > 0 && exact.isEmpty ? [] : exact.map(\.hit)
         let last = reading.kinds.isEmpty ? [] : reading.rest.isEmpty ? named.filter(\.good).prefix(10).map(\.hit) : []
         var seen: Set<String> = []
