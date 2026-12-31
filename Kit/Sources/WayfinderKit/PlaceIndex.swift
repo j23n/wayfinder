@@ -23,8 +23,10 @@ public struct Reading: Hashable, Sendable {
     /// The words that are neither, probably part of a name.
     public var rest: [String] = []
     public var openNow = false
-    /// The town in "cafés in Roussillon".
+    /// The town in "cafés in Roussillon" or "cafés Roussillon".
     public var town: Place?
+    /// All words but the town's.
+    public var words: [String] = []
 }
 
 /// One area's places.sqlite. MapSearch asks it, together with the other maps.
@@ -91,9 +93,12 @@ public final class PlaceIndex: Sendable {
     public func read(_ text: String) -> Reading { MapSearch([self]).read(text) }
 
     /// Reads a question, also without a map. Then it can't know the town.
-    public static func read(_ text: String, town: (String) -> Place? = { _ in nil }) -> Reading {
+    ///
+    /// - Parameter town: the town with a name, and whether the question says that it is one, as in "in Apt".
+    public static func read(_ text: String, town: (_ name: String, _ isSaid: Bool) -> Place? = { _, _ in nil }) -> Reading {
         let words = Words.split(text)
-        var out = Reading(), i = 0
+        var out = Reading(), i = 0, open: [Int] = []
+        out.words = words
         while i < words.count {
             var step = 0
             for n in stride(from: min(Self.longest, words.count - i), through: 1, by: -1) where step == 0 {
@@ -114,16 +119,33 @@ public final class PlaceIndex: Sendable {
                     }
                 }
                 // "in Roussillon", "near Apt"
-                if step == 0, i > 0, ["in", "near", "at", "a", "around", "by", "di"].contains(words[i - 1]), i + n == words.count, let town = town(phrase) {
+                if step == 0, i > 0, ["in", "near", "at", "a", "around", "by", "di"].contains(words[i - 1]), i + n == words.count, let town = town(phrase, true) {
                     out.town = town
+                    out.words = Array(words[..<(i - 1)])
                     step = n
                 }
             }
             if step == 0 {
+                open.append(i)
                 if !Words.empty.contains(words[i]) { out.rest.append(words[i]) }
                 step = 1
             }
             i += step
+        }
+        // "Café Gordes", "Gordes café": what is left next to a kind can be a town
+        if out.town == nil, !(out.kinds.isEmpty && out.traits.isEmpty), !out.rest.isEmpty {
+            while let i = open.last, Words.empty.contains(words[i]) { open.removeLast() }
+            while let first = open.first, let last = open.last, last - first == open.count - 1 {
+                if let town = town(words[first ... last].joined(separator: " "), false) {
+                    out.town = town
+                    out.rest = []
+                    out.words.removeSubrange(first ... last)
+                    break
+                }
+                // "The café in Apt" has words that aren't part of the name
+                guard Words.empty.contains(words[first]) else { break }
+                open.removeFirst()
+            }
         }
         // The last word may not be finished: "coff"
         if out.kinds.isEmpty, out.rest.count == 1, words.count == 1, let start = out.rest.first, start.count >= 3 {
@@ -133,10 +155,11 @@ public final class PlaceIndex: Sendable {
         return out
     }
 
-    func town(_ phrase: String) -> Place? {
+    /// The settlements with this name.
+    func towns(_ phrase: String) -> [Place] {
         let rows = try? db.rows("SELECT \(Self.columns) FROM place_fts f JOIN place p ON p.id=f.rowid WHERE place_fts MATCH ? AND p.kind LIKE 'place:%' ORDER BY p.weight DESC LIMIT 30",
                                 [.text(Self.match(phrase.split(separator: " ").map(String.init), prefix: false))], Self.place)
-        return rows?.first { Words.split($0.name).joined(separator: " ") == phrase }
+        return (rows ?? []).filter { Words.split($0.name).joined(separator: " ") == phrase }
     }
 
     private static func match(_ words: [String], prefix: Bool) -> String {

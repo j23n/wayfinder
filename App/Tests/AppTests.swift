@@ -45,11 +45,40 @@ import WayfinderKit
         let cafe = Place.point(m.center.moved(420, bearing: 90), name: "Café")
         // Where the person is isn't known, and the middle of the map isn't where they are
         #expect(m.away(cafe) == nil)
-        stand(m, at: m.center)
-        #expect(m.away(cafe) == "7 min walk")
         // Outside the map, it's still the way from the person
         stand(m, at: m.center.moved(600_000, bearing: 270))
         #expect(m.away(cafe) == "600 km" && m.here == nil)
+    }
+
+    /// The list says how long the walk takes, not the way as the crow flies.
+    @Test(arguments: ["bologna", "gordes"])
+    func aWalkTakesAsLongAsInDirections(_ id: String) async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack(id)))
+        stand(m, at: m.center)
+        for bearing in [20.0, 110, 200, 290] {
+            let place = Place.point(m.center.moved(1000, bearing: bearing), name: "There")
+            m.findWalks(to: [place])
+            try await wait { m.away(place) != nil }
+            m.directions(to: place)
+            try await wait { m.ways[.walk] != nil && m.ways[.walk] != .looking }
+            guard case .found(let trips)? = m.ways[.walk], let trip = trips.first else { continue }
+            let shown = try #require(m.away(place))
+            guard trip.seconds <= 44 * 60 else { continue }
+            let minutes = try #require(shown.split(separator: " ").first.flatMap { Int($0) })
+            #expect(shown.hasSuffix("min walk") && abs(Double(minutes) - trip.seconds / 60) <= 1.5, "\(shown), \(trip.seconds / 60) min in directions")
+        }
+    }
+
+    @Test func findsAKindInATownWithoutSayingIn() async throws {
+        let m = try model()
+        for id in ["bologna", "gordes"] {
+            m.query = ""
+            m.look(at: try #require(m.library.pack(id)))
+            m.query = "Cafè gordes"
+            try await wait { !m.isSearching && !m.hits.isEmpty }
+            #expect(m.hits.first?.place.name == "Cercle Républicain" && m.hits.count > 5)
+        }
     }
 
     @Test func findsWhatIsNearby() async throws {

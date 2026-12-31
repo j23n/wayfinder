@@ -128,11 +128,47 @@ final class AppModel {
     private func zoom(at c: Coordinate) -> Double? { hasMap(at: c) ? nil : 6 }
 
     /// How far a place is from the person: "10 min walk", or the distance when that's a long walk. Nil when it isn't
-    /// known where the person is.
+    /// known where the person is, or not yet how long the walk takes.
     func away(_ place: Place) -> String? {
-        guard let meters = location.coordinate?.distance(to: place.coordinate) else { return nil }
-        let minutes = max(1, Int((meters * 1.3 / 80).rounded()))
-        return minutes <= 45 ? "\(minutes) min walk" : settings.units.distance(meters)
+        guard let here = location.coordinate else { return nil }
+        let meters = here.distance(to: place.coordinate)
+        guard isWalk(to: place, from: here) else { return settings.units.distance(meters) }
+        // Hills, rivers and railways can make a walk twice as long as the straight line, so nothing shows until it's known
+        guard let walk = walks[place.id] else { return nil }
+        guard let seconds = walk, seconds <= 45 * 60 else { return settings.units.distance(meters) }
+        return "\(max(1, Int((seconds / 60).rounded()))) min walk"
+    }
+
+    /// The seconds that the walks from the person to the places on screen take, by the places' IDs. Nil where there is no way.
+    private var walks: [String: TimeInterval?] = [:]
+    /// Where the person was then, and what they prefer on the way.
+    @ObservationIgnored private var walksFrom: (at: Coordinate, options: RouteOptions)?
+    @ObservationIgnored private var walkTargets: [Place] = []
+    @ObservationIgnored private var walking: Task<Void, Never>?
+
+    /// Nobody walks farther than this in 45 minutes.
+    private func isWalk(to place: Place, from here: Coordinate) -> Bool {
+        here.distance(to: place.coordinate) <= 3600 && library.pack(at: here)?.info.contains(place.coordinate) == true
+    }
+
+    /// Works out how long the walks to the places on screen take.
+    func findWalks(to places: [Place]) {
+        walkTargets = places
+        walking?.cancel()
+        guard let here = location.coordinate, let pack = library.pack(at: here) else { return }
+        let options = settings.options, isOld = walksFrom.map { $0.at.distance(to: here) > 50 || $0.options != options } ?? true
+        let wanted = places.filter { isWalk(to: $0, from: here) && (isOld || walks[$0.id] == nil) }
+        guard !wanted.isEmpty else { return }
+        walking = Task {
+            let found = try? await engine.walks(from: here, to: wanted.map(\.coordinate), options: options, in: pack)
+            guard !Task.isCancelled else { return }
+            // Without an answer, the places show their distance
+            let times = found?.count == wanted.count ? found ?? [] : [TimeInterval?](repeating: nil, count: wanted.count)
+            var all = isOld ? [:] : walks
+            for (place, time) in zip(wanted, times) { all.updateValue(time, forKey: place.id) }
+            walksFrom = (here, options)
+            walks = all
+        }
     }
 
     func look(at pack: Pack) {
@@ -158,6 +194,8 @@ final class AppModel {
         } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) }
         if same == nil, screen == .home, query.isEmpty { size = restingSize }
         if !query.isEmpty { search() }
+        walksFrom = nil
+        findWalks(to: walkTargets)
     }
 
     /// The person moved the map.
@@ -394,6 +432,7 @@ final class AppModel {
             }
             guard !Task.isCancelled else { return }
             hits = withOwnNames(found, asked: text)
+            findWalks(to: hits.map(\.place))
             isSearching = false
             // The list keeps up with each letter. The map would only stutter, so it waits for a pause.
             if waits { try? await Task.sleep(for: .milliseconds(400)) }
@@ -647,6 +686,7 @@ final class AppModel {
             }
             guard !Task.isCancelled else { return }
             spotHits = withOwnNames(found, asked: text, in: area?.info.box)
+            findWalks(to: spotHits.map(\.place))
             isSearchingSpot = false
         }
     }
@@ -821,6 +861,7 @@ final class AppModel {
                 }
             }
             if ways.values.contains(.noLocation), here != nil { findWays() }
+            if !walkTargets.isEmpty, walksFrom.map({ $0.at.distance(to: c) > 50 }) ?? true { findWalks(to: walkTargets) }
             return
         }
         speed = max(0, fix.speed)

@@ -29,10 +29,9 @@ public final class Towns: Sendable {
     ///   - origin: where distances are measured from, if that's known.
     ///   - maps: the areas with an offline map. The map has its own towns there.
     public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate?, outside maps: [PackInfo]) -> [Hit] {
-        var words = Words.split(text)
-        // "Restaurant in Florence" finds Florence when no map has it
-        let isInside = found.isEmpty && !reading.kinds.isEmpty
-        if isInside, let i = words.lastIndex(where: { ["in", "near", "around"].contains($0) }) { words = Array(words[(i + 1)...]) }
+        // "Restaurant in Florence" and "restaurant Florence" find Florence when no map has it
+        let isInside = !(reading.kinds.isEmpty && reading.traits.isEmpty) && !reading.rest.isEmpty && Words.split(text) != reading.rest
+        let words = isInside ? reading.rest : Words.split(text)
         let asked = words.joined(separator: " ")
         let all = search(words, from: origin), isMapped = { (t: Found) in maps.contains { $0.contains(t.hit.place.coordinate) } }
         var towns = all.filter { !isMapped($0) }
@@ -44,6 +43,8 @@ public final class Towns: Sendable {
         }
         // "Flor" may become a florist or Florence. Without anything else, the towns help more than nothing.
         if !reading.kinds.isEmpty, reading.rest.isEmpty || !found.isEmpty { towns = towns.filter(\.isExact) }
+        // "Hotel Paris" is a hotel here or one in Paris, and hardly one in Paris, Texas
+        if isInside { return found + towns.filter { found.isEmpty || $0.isExact && $0.population >= 100_000 }.prefix(found.isEmpty ? 3 : 1).map(\.hit) }
         guard !found.isEmpty else { return towns.prefix(10).map(\.hit) }
 
         let isKnown = found.contains { Words.split($0.place.name).joined(separator: " ") == asked }

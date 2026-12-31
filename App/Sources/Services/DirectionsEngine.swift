@@ -58,6 +58,13 @@ actor DirectionsEngine {
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
     }
 
+    /// The seconds that the walks to some places take, the same as in directions. Nil where there is no way.
+    func walks(from: Coordinate, to places: [Coordinate], options: RouteOptions, in pack: Pack) throws -> [TimeInterval?] {
+        try Task.checkCancellation()
+        let answer = try engine(for: pack).matrix(rawRequest: Directions.walksRequest(from, places, back: false, options: options))
+        return try Directions.walks(from: answer)
+    }
+
     /// Finds the way to each stop, and joins them.
     private func throughStops(_ q: Question, in pack: Pack) throws -> [Trip] {
         let to = q.stops + [Stop(coordinate: q.to, name: q.name)]

@@ -40,6 +40,30 @@ import Testing
         #expect(hits.count == 40 && hits.prefix(10).allSatisfy { $0.place.kindID == "cafe" && $0.place.coordinate.distance(to: bologna) < 5000 })
     }
 
+    /// Nobody has to type "in", and accents don't matter, not even wrong ones.
+    @Test(arguments: ["Cafè gordes", "cafe Gordes", "cafés à Gordes", "Cafe\u{300} gordes", "gordes café", "café in Gordes"])
+    func aTownNeedsNoIn(_ text: String) {
+        for origin in [gordes, bologna] {
+            let hits = both.search(text, from: origin)
+            #expect(hits.first?.place.name == "Cercle Républicain", "\(text)")
+            #expect(hits.count > 10 && hits.prefix(10).allSatisfy { $0.place.kindID == "cafe" && $0.place.coordinate.distance(to: gordes) < 15_000 }, "\(text)")
+        }
+    }
+
+    @Test func aNameWithATownInItStaysAName() {
+        // A bar around here before the ones in the town
+        #expect(both.search("farmacia san pietro", from: bologna).first?.place.name == "Farmacia di Monte San Pietro")
+        #expect(both.search("San Pietro", from: bologna).first?.place.name.contains("San Pietro") == true)
+        #expect(both.read("quiet café in Gordes with a terrace").town?.name == "Gordes" && both.read("Place du Château").town == nil)
+    }
+
+    @Test func aKindInATownWithoutAMapFindsTheTown() throws {
+        for text in ["café Florence", "restaurant in Florence", "florence restaurant"] {
+            let hits = try #require(Towns.world).add(to: both.search(text, from: gordes), asked: text, reading: both.read(text, from: gordes), from: gordes, outside: [])
+            #expect(hits.contains { $0.place.name == "Firenze" }, "\(text)")
+        }
+    }
+
     @Test func aKindThatIsOnlyFarAwayIsBetterThanNothing() {
         // From Milan, both maps are far, and Bologna is closer
         let milan = Coordinate(lat: 45.4642, lon: 9.19), hits = both.search("café", from: milan)
