@@ -392,12 +392,17 @@ final class AppModel {
         }
     }
 
-    /// The places that the person gave a name like this come first.
+    /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, in box: Box? = nil) -> [Hit] {
-        let known = store.saved.renamed(matching: text).map(\.place).filter { box?.contains($0.coordinate) != false }
+        let known = store.saved.renamed(matching: text).filter { box?.contains($0.place.coordinate) != false }
         guard !known.isEmpty else { return hits }
-        let ids = Set(known.map(\.id))
-        return known.map { p in Hit(place: p, distance: origin?.distance(to: p.coordinate) ?? 0, why: "") } + hits.filter { !ids.contains($0.id) }
+        let ids = Set(known.map(\.id)), asked = Words.split(text)
+        var first: [Hit] = [], last: [Hit] = []
+        for saved in known {
+            let hit = Hit(place: saved.place, distance: origin?.distance(to: saved.place.coordinate) ?? 0, why: "")
+            if hit.distance < 50000 || Words.split(saved.title) == asked { first.append(hit) } else { last.append(hit) }
+        }
+        return first + hits.filter { !ids.contains($0.id) } + last
     }
 
     private func showResults() {

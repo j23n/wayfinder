@@ -140,6 +140,15 @@ import WayfinderKit
         m.query = "writing"
         try await wait { !m.isSearching && m.hits.first?.place.id == p.id }
         #expect(m.title(of: p) == "Writing spot" && m.hits.filter { $0.place.id == p.id }.count == 1)
+        // One across the world doesn't push away what is near, unless that's its whole name
+        let far = Place.point(Coordinate(lat: 35.68, lon: 139.76), name: "Far")
+        m.toggleSaved(far)
+        m.store.saved.rename(far.id, to: "Pizza in Tokyo")
+        m.query = "pizza"
+        try await wait { !m.isSearching && m.hits.last?.place.id == far.id }
+        #expect(m.hits.count > 1)
+        m.query = "pizza in tokyo"
+        try await wait { !m.isSearching && m.hits.first?.place.id == far.id }
     }
 
     @Test func aHiddenListHasNoPins() throws {
