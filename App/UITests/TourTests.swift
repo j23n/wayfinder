@@ -200,8 +200,8 @@ final class TourTests: XCTestCase {
         tap("Clear search")
         tap("Cancel")
         look(at: "Gordes", in: "France")
-        search("Gordes Place du Château")
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Place du Château' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
+        search("Gordes Gendarmerie")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
         app.swipeUp()
         picture("13-departures-in-gordes")
@@ -212,8 +212,10 @@ final class TourTests: XCTestCase {
         button(startingWith: "1, ").tap()
         tap("Directions")
         tap("Choose a start")
-        // The stop is among the last places
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Place du Château'")).firstMatch.tap()
+        app.textFields["Start from"].typeText("Gordes Gendarmerie")
+        let start = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie'")).firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
         app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
         picture("14-directions-from-gordes", after: 3)

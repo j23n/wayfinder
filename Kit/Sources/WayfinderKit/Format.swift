@@ -62,4 +62,10 @@ public struct Units: Hashable, Sendable {
         let day = day(date, in: zone, now: now), clock = clock(date, in: zone)
         return day.isEmpty ? clock : day + (day.contains(" ") ? ", " : " ") + clock
     }
+
+    /// From one time to another. The second has its day only when that isn't the first one's: "Friday 9:05 – 9:40", "23:50 – tomorrow 0:20"
+    public static func times(_ from: Date, _ to: Date, in zone: TimeZone, now: Date = Date()) -> String {
+        let isSameDay = day(to, in: zone, now: from).isEmpty
+        return time(from, in: zone, now: now) + " – " + (isSameDay ? clock(to, in: zone) : time(to, in: zone, now: now))
+    }
 }

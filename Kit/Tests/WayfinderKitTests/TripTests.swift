@@ -340,6 +340,9 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let now = date("2027-01-13 23:50")  // A Wednesday
         let times = ["2027-01-13 23:55", "2027-01-14 00:05", "2027-01-15 09:00", "2027-01-19 09:00", "2027-01-20 09:00"].map { Units.time(date($0), in: rome, now: now) }
         #expect(times == ["23:55", "tomorrow 0:05", "Friday 9:00", "Tuesday 9:00", "Jan 20, 9:00"])
+        #expect(Units.times(date("2027-01-15 09:05"), date("2027-01-15 09:40"), in: rome, now: now) == "Friday 9:05 – 9:40")
+        #expect(Units.times(now, date("2027-01-14 00:20"), in: rome, now: now) == "23:50 – tomorrow 0:20")
+        #expect(Units.times(date("2027-01-16 17:54"), date("2027-01-17 13:35"), in: rome, now: now) == "Saturday 17:54 – Sunday 13:35")
     }
 
     @Test func readsHowLongWalksTake() throws {

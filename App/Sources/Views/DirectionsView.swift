@@ -131,7 +131,7 @@ struct DirectionsView: View {
                         let isOn = i == model.departure
                         Button { model.choose(departure: i) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("\(Units.time(t.leave ?? Date(), in: model.zone).capitalizedFirst) – \(Units.clock(t.arrive ?? Date(), in: model.zone))").font(.subheadline.bold()).monospacedDigit()
+                                Text(Units.times(t.leave ?? Date(), t.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.subheadline.bold()).monospacedDigit()
                                 HStack(spacing: 4) { ForEach(Array(t.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
                             }
                             .padding(10)
