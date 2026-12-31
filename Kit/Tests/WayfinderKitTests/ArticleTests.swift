@@ -30,6 +30,27 @@ import Testing
         #expect(article.contents.map(\.index) == [0, 2, 4])
     }
 
+    @Test func readsTheArticlesOfAMap() throws {
+        let maps = ArticleSearch([try Packs.gordes.get(), try Packs.bologna.get()])
+        let tower = try #require(maps.place("Q16511590"))
+        #expect(tower.name == "Asinelli")
+        // The person's language, then the country's, then English
+        #expect(maps.languages(of: tower, preferred: ["en-US"]) == ["en", "it"])
+        #expect(maps.languages(of: tower, preferred: ["de-CH", "it-CH"]) == ["it", "en"])
+        let article = try #require(maps.article(of: tower, in: "it"))
+        #expect(article.title == "Torre degli Asinelli" && article.url?.host() == "it.wikipedia.org" && article.date > "2020")
+        #expect(article.lead.contains("Bologna") && article.parts.first?.text.hasPrefix(article.lead.prefix(40)) == true)
+        #expect(!article.contents.isEmpty)
+        // Its neighbor is a link, and a place on the map
+        let link = try #require(article.parts.flatMap { p in p.links.map { (p, $0) } }.first { $0.1.id == "Q5875446" })
+        #expect(shown(link.0).contains { $0.contains("Garisenda") })
+        #expect(maps.place(link.1.id)?.name == "Garisenda")
+        // In another map
+        let palace = try #require(maps.place("Q143463"))
+        #expect(maps.languages(of: palace, preferred: ["en"]) == ["en", "fr"])
+        #expect(maps.languages(of: Place.point(tower.coordinate), preferred: ["en"]).isEmpty)
+    }
+
     @Test(arguments: [("christian", "Church"), ("muslim", "Mosque"), ("shinto", "Shrine"), ("hindu", "Temple"), ("unitarian", "Place of worship")])
     func namesAPlaceOfWorship(_ religion: String, _ label: String) {
         let place = Place(id: "n1", name: "", kind: "church", coordinate: Coordinate(lat: 0, lon: 0), tags: ["religion": religion])

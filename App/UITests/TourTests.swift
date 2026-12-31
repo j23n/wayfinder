@@ -147,6 +147,32 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// Reads the article about a tower, and goes to the tower next to it.
+    @MainActor func testArticle() {
+        look(at: "Bologna")
+        search("Asinelli")
+        button(startingWith: "1, Asinelli").tap()
+        XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
+        picture("12-about")
+        tap("Read more")
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
+        picture("13-article")
+        tap("Contents")
+        picture("14-contents")
+        app.tap()
+        tap("Language")
+        tap("Italiano")
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS 'Garisenda'")).firstMatch
+        for _ in 0 ..< 8 where !link.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        picture("15-article-italian")
+        link.tap()
+        XCTAssertTrue(app.staticTexts["Garisenda"].waitForExistence(timeout: 5))
+        picture("16-linked-place")
+        app.buttons["Back to Asinelli"].tap()
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 5))
+        picture("17-back-in-the-article")
+    }
+
     @MainActor func testTownWithoutAMap() {
         // Not look(at:), because the page with the maps already gets the list
         search("Florence")
