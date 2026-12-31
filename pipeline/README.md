@@ -70,9 +70,11 @@ The app frames the area of each map and grays out the world around it. For that,
 | Rome | Roma Mobilità: Atac and four smaller operators | February 3, 2027 |
 | | Trenitalia, all of Italy | June 12, 2027 |
 
-Their addresses are in `areas.json`. A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+Their addresses are in `areas.json`. A build warns when a train, metro or tram line ends more than a week before the rest of its file. Rome's file of December 31, 2026, had no metro after that day.
 
-What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome are missing too. Buses that only come when called are left out too, when their file has no real times.
+A map lives longer than its timetables. After the first of them has ended, the app looks at the same weekday of the last week that has them all, and says so.
+
+What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome and the Metromare train to Ostia are missing too. Buses that only come when called are left out too, when their file has no real times.
 
 A new timetable needs two tools:
 

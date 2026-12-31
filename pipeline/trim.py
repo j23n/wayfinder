@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cuts a drawn map's tiles at the edge of its area. tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country.
 
-    pipeline/trim.py App/Maps/gordes     trims a finished map again, and corrects its manifest
+    pipeline/trim.py TestMaps/gordes     trims a finished map again, and corrects its manifest
 """
 import gzip
 import json
