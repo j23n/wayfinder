@@ -18,7 +18,7 @@ Offline maps and directions for iPhone and iPad. The README says what it does an
 MapLibre, ValhallaMobile, nigiri, opening-hours-rs, SyncKit and the Automerge that SyncKit uses. Nothing else. Each has its license under Settings, About. The Kit has only nigiri and opening-hours-rs, and uses the system's SQLite and zlib.
 
 - SyncKit comes before WayfinderKit in `project.yml`, because the Kit links the system's SQLite and SyncKit needs SQLCipher's.
-- nigiri, the search in timetables, is a copy in `Kit/Sources/CNigiri/nigiri`, because it has no Swift package. Never edit the copy. `update.sh` next to it takes a newer one, and then the maps' timetables have to be built again with the same version.
+- nigiri, the search in timetables, is a copy in `Kit/Sources/CNigiri/nigiri`, because it has no Swift package. Never edit the copy. `update.sh` next to it takes a newer one, and then the maps' `format` goes up by one, because an app only opens timetables that the same version wrote, and every map is built and published again.
 - opening-hours-rs is a Rust library, which Xcode can't build. `Kit/OpeningHours` has its C functions, and `build.sh` there makes the libraries in `Kit/Binaries`, which are in git. Run it after a change to that folder, and commit both together.
 - Look for an established tool before writing something that maps everywhere need, and say why when none fits.
 - Guidance (`Guide.swift`) is our own on purpose. Ferrostar 0.61 did worse on 360 simulated trips with inexact positions: it only goes on step by step, so after a gap in the positions it stayed behind for the rest of about 4 in 10 trips. It also has no public transport.
@@ -26,7 +26,7 @@ MapLibre, ValhallaMobile, nigiri, opening-hours-rs, SyncKit and the Automerge th
 
 ## Rules
 
-- **Nothing about where a person is or what they search for leaves the device.** Only reviews, OpenStreetMap fixes and sync use a connection, and each only after the person signed in or turned it on. Reading reviews asks a public index about the one place that is open.
+- **Nothing about where a person is or what they search for leaves the device.** Only reviews, OpenStreetMap fixes, sync and map downloads use a connection, and each only after the person signed in, turned it on or asked for it. Reading reviews asks a public index about the one place that is open. The app gets the list of maps when the person opens the page with the maps, and never picks one from where they are: the host sees which map they download, and the page says so.
 - **The Kit has the logic and the App the screens.** What can be tested on Linux goes into the Kit.
 - `Kit/Sources/WayfinderKit/Resources/kinds.json` is the one list of kinds of places. The pipeline, the search and the icons all use it. After a change, build the maps again (`make maps`).
 - The map's format is in `pipeline/README.md`. A change that older apps can't read needs the next number for `format` in `manifest.json` and in `Pack.swift`.

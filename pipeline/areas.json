@@ -26,5 +26,18 @@
       {"name": "Marconi Express", "url": "https://solweb.tper.it/web/tools/open-data/open-data-download.aspx?source=solweb.tper.it&filename=gtfsmex&version=<version>&format=zip"},
       {"name": "Trenitalia", "url": "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/1080596/checkedResource", "format": "netex"}
     ]
+  },
+  {
+    "id": "rome",
+    "name": "Rome",
+    "country": "Italy",
+    "bbox": [12.17, 41.68, 12.83, 42.05],
+    "start": {"name": "Piazza Venezia", "lat": 41.89590, "lon": 12.48250},
+    "timezone": "Europe/Rome",
+    "osm": "https://download.geofabrik.de/europe/italy/centro-latest.osm.pbf",
+    "timetables": [
+      {"name": "Roma Mobilità", "url": "https://dati.comune.roma.it/catalog/dataset/a7dadb4a-66ae-4eff-8ded-a102064702ba/resource/266d82e1-ba53-4510-8a81-370880c4678f/download/rome_static_gtfs.zip"},
+      {"name": "Trenitalia", "url": "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/1080596/checkedResource", "format": "netex"}
+    ]
   }
 ]

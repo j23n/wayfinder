@@ -39,7 +39,8 @@ extension AppModel {
         defaults.removePersistentDomain(forName: "tour")
         defaults.set(false, forKey: "voice")
         defaults.set(false, forKey: "miles")
-        return AppModel(support: folder, defaults: defaults) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"].flatMap(URL.init) ?? folder.appending(path: "maps.json")
+        return AppModel(support: folder, defaults: defaults, maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
     }
 }
 #endif

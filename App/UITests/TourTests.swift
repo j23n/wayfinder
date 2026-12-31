@@ -8,6 +8,7 @@ final class TourTests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
+        if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -35,7 +36,7 @@ final class TourTests: XCTestCase {
     /// Shows another map, from the settings.
     @MainActor private func look(at map: String) {
         tap("Settings")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps on this device'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", map)).firstMatch.tap()
         tap("Show on the map")
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
@@ -141,7 +142,7 @@ final class TourTests: XCTestCase {
         picture("22-hiking", after: 3)
         tap("Settings")
         picture("23-settings")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps on this device'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Maps'")).firstMatch.tap()
         picture("24-maps", after: 1)
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync'")).firstMatch.tap()
