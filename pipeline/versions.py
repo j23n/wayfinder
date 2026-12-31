@@ -91,33 +91,32 @@ def choose(files, say=print):
             older = other["good"] // 7 > n["good"] // 7
             lines = {tidy(x) for x in n["lines"]} - {"", "BUS"}
             known = n["mode"] != "train" and len(lines & other["lines"]) >= NAMES * max(1, len(lines))
-            alike = n["mode"] == "train" or n["name"].upper() in other["names"]  # Trenitalia's buses have no line names
+            alike = n["name"].upper() in other["names"]  # Trenitalia's buses have no line names
             often = (LESS if older else OFTEN) if known or not alike else OFTEN if older else TRAIN
             near = theirs.near(n["at"])
             has = (near >= often * whole) & (whole > 0)
             timed = half = np.zeros_like(has)
-            if n["mode"] == "train":  # The very same train, though the other file lacks some of the rest
+            if n["mode"] == "train":  # The very same train. Italo's go the same way as Trenitalia's, about as often
                 timed = (Hops(other["timed"], other["counts"], np.append(k, 100)).near(n["timed"]) > 0) & (n["counts"] > 0)  # Or a minute later
-                has |= timed
+                has = has | timed if alike else timed
                 half = has | (near >= OFTEN * whole) & (whole > 0)
             total = n["counts"].sum(axis=0)
             same = np.divide((n["counts"] * has).sum(axis=0), total, out=np.zeros(7), where=total > 0)
             # The file with more lines can be either one
             mine, full = Hops(n["at"], n["counts"], k).near(other["at"]), theirs.near(other["at"])
             back = np.divide((other["counts"] * (mine >= OFTEN * full)).sum(axis=0), other["counts"].sum(axis=0), out=np.zeros(7), where=other["counts"].any(axis=0))
-            if not known and not alike:
+            if n["mode"] != "train" and not known and not alike:
                 # Without the names, most of the other's network has to be in this one too
                 all_ = other["counts"].sum(axis=1)
                 if (all_ * mine.any(axis=1)).sum() < SAME * all_.sum():
                     continue
             gone = np.zeros(7)
             for d in range(7):
-                if max(same[d], back[d]) < SAME:
-                    continue
+                network = max(same[d], back[d]) >= SAME
                 runs = n["counts"][:, d] > 0
                 size = np.bincount(n["way"], runs)
                 share = lambda x: np.bincount(n["way"], x[:, d] & runs) / np.maximum(size, 1)
-                ways = np.flatnonzero(((share(has) >= WAY) | (share(timed) >= HALF) & (share(half) >= WAY)) & (size > 0))
+                ways = np.flatnonzero((network & (share(has) >= WAY) | (share(timed) >= HALF) & (share(half) >= WAY)) & (size > 0))
                 left_out = np.isin(n["way"], ways)
                 gone[d] = n["counts"][left_out, d].sum()
                 n["counts"][left_out, d] = 0

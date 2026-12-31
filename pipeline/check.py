@@ -43,6 +43,7 @@ TRIPS = 60
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
 ONCE = 50  # Stops to look for doubles at
 UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
+UNLIKE_TRAINS = 0.3  # Of the trains in all files together. Five files have Trenitalia's, and some are a few weeks old
 UNLIKE = 0.15  # The same for all files together. Two versions of a timetable differ a little
 
 
@@ -252,7 +253,7 @@ def unlike(like, found, zone):
                 c[2] = c[2] or f"at {lat:.4f}, {lon:.4f} ({feed})"
     names = ["buses", "trams", "metros", "funiculars", "trains", "ferries"]
     return [f"public transport: of {n} departures of {names[mode]} on a {day} in {whose or 'all files'}, {lost} have none like them in the map, such as {where}"
-            for (whose, mode, day), (n, lost, where) in count.items() if n >= 10 and lost > (UNLIKE_ONE if whose else UNLIKE) * n]
+            for (whose, mode, day), (n, lost, where) in count.items() if n >= 10 and lost > (UNLIKE_ONE if whose else UNLIKE_TRAINS if mode == 4 else UNLIKE) * n]
 
 
 def compare_app(new, old, tool, today, expected=(), like=()):

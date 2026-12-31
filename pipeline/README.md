@@ -64,7 +64,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 - A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
 - After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.
 - An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on each day of a week, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
-- Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Lines, weekdays and single dates that only the other one has stay.
+- Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Trains of two operators are only the same when they leave at the same minutes. Lines, weekdays and single dates that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
 - Planes are left out, and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
 
@@ -119,7 +119,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
 | Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |
-| Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of one weekday have none like them within half an hour, or only as another kind. For a single file, more than 70% |
+| Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of one weekday have none like them within half an hour, or only as another kind. For trains it's 30% and 5 minutes. For a single file, more than 70% |
 | Departures at 50 stops | More than 5% are there twice |
 | OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
 | Trips of a map that is new | More than a quarter have no way |
