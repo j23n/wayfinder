@@ -226,7 +226,7 @@ class Run:
     @staticmethod
     def stub(folder):
         """A map with only a new timetable is checked without its other files, which didn't change. An empty drawn map
-        lets the app's code open it."""
+        lets the app's code open it, and check.py wants to see every file."""
         path = os.path.join(folder, "manifest.json")
         info = json.load(open(path))
         info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "timetable")}
@@ -237,6 +237,7 @@ class Run:
             db.execute("CREATE TABLE tiles(zoom_level, tile_column, tile_row, tile_data)")
             db.commit()
             db.close()
+        open(os.path.join(folder, "routing.tar"), "a").close()
 
     def unstub(self, new, old):
         """Leaves only what changed, and the manifest of the whole map."""
@@ -245,7 +246,7 @@ class Run:
         info["sizes"] = {**{k: v for k, v in before["sizes"].items() if k != "timetable"}, **{k: v for k, v in info["sizes"].items() if k == "timetable"}}
         with open(path, "w") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)
-        for name in ("map.mbtiles", "places.sqlite"):
+        for name in ("map.mbtiles", "places.sqlite", "routing.tar"):
             os.remove(os.path.join(new, name))
 
     # All of them
