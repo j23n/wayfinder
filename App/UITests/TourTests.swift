@@ -176,10 +176,17 @@ final class TourTests: XCTestCase {
             tab.tap()
             picture("10-directions-\(mode)", after: 3)
             if mode == "Transit" {
-                tap("Later")
+                tap("Leave now")
                 XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
+                picture("10-directions-when-to-leave")
+                tap("Done")
+                XCTAssertTrue(app.buttons["Leave now instead"].waitForExistence(timeout: 5))
                 picture("10-directions-later", after: 3)
-                tap("Now")
+                app.swipeUp()
+                picture("10-directions-all-departures")
+                app.swipeDown()
+                picture("10-directions-few-departures")
+                tap("Leave now instead")
             }
             guard app.buttons["Preview"].waitForExistence(timeout: 10) else { XCTFail("no way for \(mode)"); continue }
             tap("Preview")

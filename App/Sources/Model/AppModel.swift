@@ -730,8 +730,7 @@ final class AppModel {
     func leave(at time: Date?) {
         guard time != leaving else { return }
         leaving = time
-        // The time can go on changing for a moment, until the person has set the day, the hour and the minute
-        findWays(only: .transit, after: time == nil ? .zero : .milliseconds(400))
+        findWays(only: .transit)
     }
 
     /// Looks again each time that the first departure on screen has left. Returns once other ways are on screen.
@@ -750,11 +749,13 @@ final class AppModel {
         guard !Task.isCancelled, ways[.transit] == old, case .found(let trips) = way else { return }
         let chosen = settings.mode == .transit ? trip : nil, same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive }
         departure = same ?? 0
+        // The first departure has left, so the time to leave has passed too
+        leaving = nil
         ways[.transit] = way
         if chosen != nil, same == nil { showTrip() }
     }
 
-    private func findWays(only: TravelMode? = nil, after wait: Duration = .zero) {
+    private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, let area else { return }
         departure = 0
         for mode in only.map({ [$0] }) ?? TravelMode.allCases {
@@ -766,8 +767,6 @@ final class AppModel {
             }
             ways[mode] = .looking
             finding[mode] = Task {
-                if wait > .zero { try? await Task.sleep(for: wait) }
-                guard !Task.isCancelled else { return }
                 let way = await answer(question, in: area)
                 guard !Task.isCancelled else { return }
                 ways[mode] = way

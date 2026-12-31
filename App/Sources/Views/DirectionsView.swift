@@ -3,6 +3,7 @@ import WayfinderKit
 
 struct DirectionsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         ScrollView {
@@ -11,12 +12,13 @@ struct DirectionsView: View {
                     PanelHeader(title: "Directions") { model.back() }.padding(.bottom, -8)
                     EndsCard()
                     modes
-                    if model.settings.mode == .transit { LeavingRow() } else { OptionsRow() }
+                    if model.settings.mode == .transit { LeavingCard(trips: trips, isShort: isShort) } else { OptionsRow() }
                     way
                 }
                 .padding(.bottom, 26)
-                // The panel is as high as this, so the rest comes when it's pulled up
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.headHeight = $0 }
+                // The panel is as high as this, so the rest comes when it's pulled up. Then it can have more departures, which
+                // go again when it's pulled down.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { if model.size != .large || trips.count <= LeavingCard.few { model.headHeight = $0 } }
                 if let trip = model.trip {
                     if !trip.ways.isEmpty { WayBar(trip: trip).padding(.bottom, 12) }
                     StepList(trip: trip)
@@ -28,9 +30,18 @@ struct DirectionsView: View {
         .task(id: model.ways[.transit]) { await model.keepDeparturesNew() }
     }
 
+    /// The journeys by public transport, when that's how the person goes.
+    private var trips: [Trip] {
+        guard model.settings.mode == .transit, case .found(let trips)? = model.ways[.transit] else { return [] }
+        return trips
+    }
+
+    /// Whether the panel only has room for a few departures.
+    private var isShort: Bool { width != .regular && model.size != .large }
+
     @ViewBuilder private var way: some View {
         switch model.ways[model.settings.mode] {
-        case .found(let trips): found(trips)
+        case .found: found
         case .looking, nil: ProgressView().frame(maxWidth: .infinity, minHeight: 46)
         case .noLocation: noLocation
         case .failed(let problem): Text(text(problem)).font(.subheadline).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
@@ -90,9 +101,9 @@ struct DirectionsView: View {
         }
     }
 
-    @ViewBuilder private func found(_ trips: [Trip]) -> some View {
+    @ViewBuilder private var found: some View {
         if let trip = model.trip {
-            if trip.mode == .transit { departures(trips) }
+            if trip.mode == .transit { notes(trip) }
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Arrive " + Units.time(trip.arrive ?? Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
@@ -123,31 +134,11 @@ struct DirectionsView: View {
         return out.map { $0.replacingOccurrences(of: " ", with: "\u{A0}") }.joined(separator: ", ")
     }
 
-    @ViewBuilder private func departures(_ trips: [Trip]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(Array(trips.enumerated()), id: \.offset) { i, t in
-                        let isOn = i == model.departure
-                        Button { model.choose(departure: i) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(Units.times(t.leave ?? Date(), t.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.subheadline.bold()).monospacedDigit()
-                                HStack(spacing: 4) { ForEach(Array(t.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
-                            }
-                            .padding(10)
-                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(isOn ? Theme.ink : Theme.line, lineWidth: isOn ? 2 : 1) }
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isOn ? .isSelected : [])
-                    }
-                }
-            }
-            if let trip = model.trip, case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
-                Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
-            }
-            if trips.contains(where: { t in t.leave.map { model.area?.timetable?.isPast($0) == true } ?? false }) { OldTimetable() }
+    @ViewBuilder private func notes(_ trip: Trip) -> some View {
+        if case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
+            Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
         }
+        if trips.contains(where: { t in t.leave.map { model.area?.timetable?.isPast($0) == true } ?? false }) { OldTimetable() }
     }
 }
 
@@ -179,7 +170,7 @@ private struct EndsCard: View {
                     line(row.index, of: count)
                         .frame(height: height)
                         .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 6))
-                        .listRowBackground(Color.clear.overlay(alignment: .top) { if row.index > 0 { Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14) } })
+                        .listRowBackground(Color.clear.overlay(alignment: .top) { if row.index > 0 { Rectangle().fill(Theme.cardLine).frame(height: 1).padding(.leading, 14) } })
                         .listRowSeparator(.hidden)
                 }
                 .onMove { from, to in
@@ -196,7 +187,7 @@ private struct EndsCard: View {
             .contentMargins(.all, 0, for: .scrollContent)
             .frame(height: height * Double(count))
             .padding(.trailing, count < 3 ? 0 : 8)
-            Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14).padding(.trailing, count < 3 ? 0 : 8)
+            Rectangle().fill(Theme.cardLine).frame(height: 1).padding(.leading, 14).padding(.trailing, count < 3 ? 0 : 8)
             HStack(spacing: 0) {
                 Button { model.choose(.newStop) } label: {
                     HStack(spacing: 12) {
@@ -262,9 +253,97 @@ private struct EndsCard: View {
     }
 }
 
-/// When to leave by public transport.
-private struct LeavingRow: View {
+/// When to leave by public transport, and what leaves then. It looks like the card with the ends above it.
+private struct LeavingCard: View {
     @Environment(AppModel.self) private var model
+    @ScaledMetric private var height = 48.0
+    @State private var isChoosing = false
+    let trips: [Trip]
+    /// Shows only a few departures, with the chosen one among them.
+    let isShort: Bool
+    static let few = 3
+
+    private var shown: Range<Int> {
+        guard isShort, trips.count > Self.few else { return trips.indices }
+        let end = min(max(Self.few, model.departure + 1), trips.count)
+        return end - Self.few ..< end
+    }
+
+    private var title: String {
+        guard let time = model.leaving else { return "Leave now" }
+        let day = Units.day(time, in: model.zone)
+        return "Leave " + (day.isEmpty ? "" : day + " ") + "at " + Units.clock(time, in: model.zone)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { isChoosing = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock").frame(width: 24)
+                        Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                        if model.leaving == nil { Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted).frame(width: 44) }
+                    }
+                    .frame(minHeight: height)
+                    .contentShape(.rect)
+                }
+                .accessibilityLabel(title)
+                .accessibilityHint("Changes when to leave")
+                if model.leaving != nil {
+                    Button { model.leave(at: nil) } label: { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(.rect) }
+                        .accessibilityLabel("Leave now instead")
+                }
+            }
+            .padding(.trailing, 6)
+            ForEach(shown, id: \.self) { i in
+                Rectangle().fill(Theme.cardLine).frame(height: 1)
+                row(i)
+            }
+        }
+        .padding(.leading, 14)
+        .foregroundStyle(Theme.ink)
+        .buttonStyle(.plain)
+        .background(Theme.soft, in: .rect(cornerRadius: 14))
+        .sheet(isPresented: $isChoosing) { LeavingView(leaving: model.leaving).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
+    }
+
+    private func row(_ i: Int) -> some View {
+        let trip = trips[i], isOn = i == model.departure
+        let times = Text(Units.times(trip.leave ?? Date(), trip.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.body.weight(isOn ? .semibold : .regular)).monospacedDigit()
+        let lines = HStack(spacing: 4) { ForEach(Array(trip.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
+        return Button { model.choose(departure: i) } label: {
+            HStack(spacing: 12) {
+                Circle().fill(.white).strokeBorder(isOn ? Theme.ink : Color(hex: "8A9199"), lineWidth: isOn ? 6 : 2).frame(width: 18, height: 18).frame(width: 24)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        times.lineLimit(1)
+                        Spacer(minLength: 0)
+                        lines
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        times
+                        lines
+                    }
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.trailing, 14)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Asks for the day and the time to leave.
+private struct LeavingView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var time: Date
+    @State private var height: CGFloat = 270
+    private let first: Date
 
     /// The person's own, with 24 hours like all times in the app.
     private static let locale: Locale = {
@@ -273,25 +352,55 @@ private struct LeavingRow: View {
         return Locale(components: parts)
     }()
 
+    init(leaving: Date?) {
+        let now = Date()
+        // The next full quarter of an hour, at least half an hour away
+        let time = leaving ?? Date(timeIntervalSince1970: (now.timeIntervalSince1970 / 900 + 2).rounded(.up) * 900)
+        _time = State(initialValue: time)
+        first = min(time, now)
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
-            Text("Leave").font(.subheadline).foregroundStyle(Theme.muted)
-            Chip(label: "Now", isOn: model.leaving == nil) { model.leave(at: nil) }.fixedSize()
-            if let time = model.leaving {
-                DatePicker("Leave at", selection: Binding { time } set: { model.leave(at: $0) }, in: min(time, Date())..., displayedComponents: [.date, .hourAndMinute])
-                    .labelsHidden()
-                    .datePickerStyle(.compact)
-                    // The times are those of the place, not of the device
-                    .environment(\.timeZone, model.zone)
-                    .environment(\.locale, Self.locale)
-                    .tint(Theme.accent)
-            } else {
-                // The next full quarter of an hour, at least half an hour away
-                Chip(label: "Later") { model.leave(at: Date(timeIntervalSince1970: (Date().timeIntervalSince1970 / 900 + 2).rounded(.up) * 900)) }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("When to leave").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                picker("Day", .date)
+                Rectangle().fill(Theme.cardLine).frame(height: 1).padding(.leading, 14)
+                picker("Time", .hourAndMinute)
             }
-            Spacer(minLength: 0)
+            .background(Theme.soft, in: .rect(cornerRadius: 14))
+            HStack(spacing: 8) {
+                Button("Leave now") { choose(nil) }.buttonStyle(BoxButton())
+                Button("Done") { choose(time) }.buttonStyle(BoxButton.main)
+            }
         }
-        .frame(minHeight: 36)
+        .foregroundStyle(Theme.ink)
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 16)
+        .frame(idealWidth: 380, maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height = $0 }
+        .presentationDetents([.height(height)])
+        .presentationSizing(.fitted)
+        .presentationBackground(.white)
+    }
+
+    private func picker(_ label: String, _ parts: DatePickerComponents) -> some View {
+        DatePicker(label, selection: $time, in: first..., displayedComponents: parts)
+            .datePickerStyle(.compact)
+            .font(.body.weight(.semibold))
+            // The times are those of the place, not of the device
+            .environment(\.timeZone, model.zone)
+            .environment(\.locale, Self.locale)
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .frame(minHeight: 54)
+    }
+
+    private func choose(_ time: Date?) {
+        model.leave(at: time)
+        dismiss()
     }
 }
 
