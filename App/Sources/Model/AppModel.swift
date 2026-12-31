@@ -168,8 +168,8 @@ final class AppModel {
     // MARK: The map
 
     private(set) var camera = CameraMove(id: 0, kind: .none, animated: false)
-    /// How much of the map the panel covers at the bottom.
-    var covered: CGFloat = 0
+    /// Where the panel at the bottom starts on the screen.
+    var panelTop: CGFloat = .infinity
 
     func move(_ kind: CameraMove.Kind) { camera = CameraMove(id: camera.id + 1, kind: kind, animated: true) }
 

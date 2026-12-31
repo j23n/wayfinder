@@ -179,7 +179,7 @@ private struct EndsCard: View {
             .contentMargins(.all, 0, for: .scrollContent)
             .frame(height: height * Double(count))
             .padding(.trailing, count < 3 ? 0 : 8)
-            Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14)
+            Rectangle().fill(Color(hex: "DCD9D0")).frame(height: 1).padding(.leading, 14).padding(.trailing, count < 3 ? 0 : 8)
             HStack(spacing: 0) {
                 Button { model.choose(.newStop) } label: {
                     HStack(spacing: 12) {

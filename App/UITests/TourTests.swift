@@ -129,7 +129,7 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(button(startingWith: "Stop 2: ").waitForExistence(timeout: 5))
         picture("34-two-stops", after: 4)
         let first = button(startingWith: "Stop 1: ").label
-        button(startingWith: "Reorder Stop 1").press(forDuration: 0.6, thenDragTo: button(startingWith: "Reorder Stop 2"))
+        button(startingWith: "Reorder Stop 1").press(forDuration: 0.6, thenDragTo: button(startingWith: "Reorder Stop 2"), withVelocity: .slow, thenHoldForDuration: 0.5)
         picture("35-other-order", after: 3)
         XCTAssertNotEqual(first, button(startingWith: "Stop 1: ").label)
         app.swipeUp()

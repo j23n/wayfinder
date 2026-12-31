@@ -59,7 +59,7 @@ struct GuidanceView: View {
     @ViewBuilder private func atStop(_ number: Int, _ guide: Guide) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(guide.next?.text ?? "").font(.title3.bold()).lineLimit(1)
+                Text(guide.next?.text ?? "").font(.title3.bold()).lineLimit(2)
                 Text("\(model.settings.units.distance(guide.progress.left)) to go after this stop").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
