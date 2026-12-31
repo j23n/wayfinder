@@ -92,6 +92,14 @@ function node_function()
     MinZoom((ele or 0) > 900 and 11 or 13)
     return
   end
+  if name ~= "" and (Find("natural") == "saddle" or Find("mountain_pass") == "yes") then
+    Layer("hike", false)
+    Attribute("class", "pass")
+    Attribute("name", name)
+    local ele = tonumber(Find("ele"))
+    if ele then AttributeNumeric("ele", math.floor(ele + 0.5)) end
+    MinZoom(12)
+  end
   poi("n")
   if Find("addr:housenumber") ~= "" then
     Layer("number", false)
@@ -102,8 +110,17 @@ end
 function relation_scan_function()
   if Find("type") ~= "route" then return end
   local r = Find("route")
-  if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "bicycle" then Accept() end
+  if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "bicycle"
+    or r == "hiking" or r == "foot" then Accept() end
 end
+
+-- Hiking routes, from those that cross countries to local ones, and the zoom from which each is on the map
+local HIKE = { iwn = 1, nwn = 2, rwn = 3, lwn = 4 }
+local HIKE_ZOOM = { 9, 9, 10, 12 }
+-- How hard a path is, by the Swiss Alpine Club's scale
+local SAC = { strolling = 1, hiking = 1, mountain_hiking = 2, demanding_mountain_hiking = 3, alpine_hiking = 4,
+              demanding_alpine_hiking = 5, difficult_alpine_hiking = 6 }
+local FAINT = { bad = true, very_bad = true, horrible = true, no = true }
 
 local function yes(v) return v == "yes" or v == "designated" or v == "official" end
 
@@ -123,8 +140,8 @@ function way_function()
   local highway, waterway, railway = Find("highway"), Find("waterway"), Find("railway")
   local closed = IsClosed()
 
-  -- Bus, tram, train and cycle routes that use this way
-  local refs, mode, order, cycle = {}, nil, 9, nil
+  -- Bus, tram, train, cycle and hiking routes that use this way
+  local refs, mode, order, cycle, hike, hikes = {}, nil, 9, nil, nil, {}
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -132,6 +149,11 @@ function way_function()
     local r = FindInRelation("route")
     if r == "bicycle" then
       cycle = cycle or (FindInRelation("ref") ~= "" and FindInRelation("ref") or FindInRelation("name"))
+    elseif r == "hiking" or r == "foot" then
+      local rank = HIKE[FindInRelation("network")] or 4
+      hike = math.min(hike or 4, rank)
+      local ref = FindInRelation("ref")
+      hikes[#hikes + 1] = { rank = rank, name = ref ~= "" and #ref <= 12 and ref or FindInRelation("name") }
     elseif MODES[r] then
       if MODES[r] < order then order = MODES[r]; mode = r end
       local ref = FindInRelation("ref")
@@ -153,6 +175,28 @@ function way_function()
     Attribute("class", "route")
     if cycle ~= "" then Attribute("ref", cycle) end
     MinZoom(9)
+  end
+
+  if hike and highway ~= "" then
+    Layer("hike", false)
+    Attribute("class", "route")
+    AttributeNumeric("rank", hike)
+    -- The names of up to two routes, the longest routes first
+    table.sort(hikes, function(a, b) return a.rank < b.rank or (a.rank == b.rank and a.name < b.name) end)
+    local names = {}
+    for _, h in ipairs(hikes) do
+      if h.name ~= "" and #names < 2 and h.name ~= names[1] then names[#names + 1] = h.name end
+    end
+    if #names > 0 then Attribute("name", table.concat(names, " · ")) end
+    MinZoom(HIKE_ZOOM[hike])
+  end
+  local hard = highway == "via_ferrata" and 6 or SAC[Find("sac_scale")]
+  if hard and highway ~= "" and Find("access") ~= "no" and Find("access") ~= "private" then
+    Layer("hike", false)
+    Attribute("class", "path")
+    AttributeNumeric("hard", hard)
+    if FAINT[Find("trail_visibility")] then Attribute("faint", "1") end
+    MinZoom(12)
   end
 
   -- Roads and paths

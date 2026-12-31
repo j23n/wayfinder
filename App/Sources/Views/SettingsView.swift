@@ -22,7 +22,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Offline maps") {
-                    NavigationLink { MapsView() } label: { LabeledContent("Maps on this device", value: size(model.library.bytes)) }
+                    NavigationLink { MapsView() } label: { LabeledContent("Maps", value: size(model.library.bytes)) }
                 }
                 Section {
                     choice("Start directions with", $settings.mode, TravelMode.allCases.map { ($0, $0.label) })
@@ -60,44 +60,135 @@ private struct MapsView: View {
     @State private var problem = ""
 
     var body: some View {
+        @Bindable var settings = model.settings
+        let downloads = model.downloads
         List {
-            Section {
-                ForEach(model.library.packs) { pack in
-                    NavigationLink { MapDetail(pack: pack) } label: {
+            Section("On this device") {
+                ForEach(model.library.packs.sorted { $0.info.name < $1.info.name }) { pack in
+                    NavigationLink { MapDetail(id: pack.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(pack.info.name)
-                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date))").font(.subheadline).foregroundStyle(Theme.muted)
+                            Text("\(size(pack.info.bytes)), map data from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
                         }
                     }
+                    if let map = downloads.update(of: pack) { DownloadRow(map: map, label: "Update") }
                 }
+                if model.library.packs.isEmpty { Text("There are no offline maps on this device.").foregroundStyle(Theme.muted) }
             }
+            Section {
+                ForEach(downloads.others) { map in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(map.info.name)
+                        Text("\(map.info.country), map data from \(day(map.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
+                    }
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    DownloadRow(map: map, label: "Download")
+                }
+                if downloads.maps == nil {
+                    if downloads.couldNotLoad {
+                        Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.muted)
+                        Button("Try again") { Task { await downloads.load() } }.foregroundStyle(Theme.transit)
+                    } else { ProgressView().frame(maxWidth: .infinity) }
+                } else if downloads.others.isEmpty { Text("You have all the maps there are.").foregroundStyle(Theme.muted) }
+            } header: { Text("More maps") } footer: { Text("Maps come from GitHub, which sees your internet address and which map you download. Nothing else is sent for this.") }
+            Section {
+                Toggle("Use mobile data", isOn: $settings.usesMobileData).onChange(of: settings.usesMobileData) { downloads.dataUseChanged() }
+            } footer: { Text("When this is off, maps are only downloaded on Wi-Fi.") }
             Section { Button("Add from a folder…") { isAdding = true }.foregroundStyle(Theme.transit) }
         }
         .foregroundStyle(Theme.ink)
-        .navigationTitle("Maps on this device")
+        .navigationTitle("Offline maps")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await downloads.load() }
+        .refreshable { await downloads.load() }
         .fileImporter(isPresented: $isAdding, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
-            do { _ = try model.library.add(from: url) } catch Pack.Problem.needsNewerApp { problem = "This map needs a newer version of Wayfinder." } catch { problem = "This folder isn’t a Wayfinder map." }
+            do { try model.library.add(from: url) } catch Pack.Problem.needsNewerApp { problem = "This map needs a newer version of Wayfinder." } catch { problem = "This folder isn’t a Wayfinder map." }
         }
         .alert(problem, isPresented: .init(get: { !problem.isEmpty }, set: { if !$0 { problem = "" } })) { Button("OK") {} }
     }
 }
 
-private func day(_ text: String) -> String {
-    (try? Date(text, strategy: .iso8601.year().month().day()))?.formatted(date: .long, time: .omitted) ?? text
+/// Starts a map's download, and shows how far it is.
+private struct DownloadRow: View {
+    @Environment(AppModel.self) private var model
+    let map: Catalog.Map
+    let label: String
+
+    var body: some View {
+        let downloads = model.downloads
+        switch downloads.states[map.id] {
+        case nil:
+            Button("\(label) (\(size(downloads.size(of: map))))") { downloads.start(map) }.foregroundStyle(Theme.transit)
+                .accessibilityLabel("\(label) \(map.info.name), \(size(downloads.size(of: map)))")
+        case .downloading(let done, let all):
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(value: Double(min(done, all)), total: Double(max(all, 1))).tint(Theme.accent)
+                    TimelineView(.periodic(from: .now, by: 5)) { time in
+                        Text(waits(at: time.date) ?? "\(size(done)) of \(size(all))").font(.footnote).monospacedDigit().foregroundStyle(Theme.muted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Button("Stop") { downloads.stop(map.id) }.buttonStyle(.borderless).foregroundStyle(Theme.transit).accessibilityLabel("Stop downloading \(map.info.name)")
+            }
+        case .opening:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Checking the map").foregroundStyle(Theme.muted)
+            }
+        case .failed(let problem):
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text(problem)).font(.subheadline).foregroundStyle(Theme.red)
+                HStack(spacing: 24) {
+                    if problem != .needsNewerApp { Button("Try again") { downloads.start(map) } }
+                    Button("Cancel") { downloads.stop(map.id) }
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Theme.transit)
+            }
+        }
+    }
+
+    private func waits(at now: Date) -> String? {
+        switch model.downloads.link {
+        case .none: "Waiting for a connection"
+        case .metered where !model.settings.usesMobileData: "Waiting for Wi-Fi"
+        default: now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
+        }
+    }
+
+    private func text(_ problem: Downloads.Problem) -> String {
+        switch problem {
+        case .connection: "The download stopped. Check your connection."
+        case .missing: "This map isn’t available right now."
+        case .damaged: "The map didn’t arrive in one piece."
+        case .needsNewerApp: "This map needs a newer version of Wayfinder."
+        case .space(let bytes): "There isn’t enough space. This map needs \(size(bytes)) while it’s being downloaded."
+        }
+    }
+}
+
+private func day(_ text: String, _ style: Date.FormatStyle.DateStyle = .long) -> String {
+    (try? Date(text, strategy: .iso8601.year().month().day()))?.formatted(date: style, time: .omitted) ?? text
 }
 
 private struct MapDetail: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let pack: Pack
+    let id: String
     @State private var isAsking = false
 
     private static let parts = [("map", "Map"), ("places", "Search"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable")]
 
     var body: some View {
-        List {
+        // An update replaces the map while this page is open
+        if let pack = model.library.pack(id) { page(pack) }
+    }
+
+    private func page(_ pack: Pack) -> some View {
+        let hasOwn = model.library.comesWithTheApp(id)
+        return List {
             Section { LabeledContent("Map data from", value: day(pack.info.date)) }
             Section("Parts") {
                 ForEach(Self.parts, id: \.0) { key, label in if let bytes = pack.info.sizes[key] { LabeledContent(label, value: size(bytes)) } }
@@ -105,19 +196,19 @@ private struct MapDetail: View {
             if let feeds = pack.timetable?.feeds, !feeds.isEmpty {
                 Section {
                     ForEach(feeds, id: \.name) { LabeledContent($0.name, value: "until " + day($0.last)) }
-                } header: { Text("Timetables") } footer: { Text("After a timetable's last day, the app shows the times of its last week.") }
+                } header: { Text("Timetables") } footer: { Text("After a timetable’s last day, the app shows the times of its last week.") }
             }
             Section {
                 Button("Show on the map") { model.showsSettings = false; model.goHome(); model.look(at: pack) }.foregroundStyle(Theme.transit)
-                if pack.isBuiltIn { Text("This map comes with the app.").foregroundStyle(Theme.muted) } else { Button("Delete map") { isAsking = true }.foregroundStyle(Theme.red) }
+                if pack.isBuiltIn { Text("This map comes with the app.").foregroundStyle(Theme.muted) } else { Button(hasOwn ? "Delete this update" : "Delete map") { isAsking = true }.foregroundStyle(Theme.red) }
             }
         }
         .foregroundStyle(Theme.ink)
         .navigationTitle(pack.info.name)
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
-            Button("Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
-        } message: { Text("Saved places and reviews stay.") }
+        .confirmationDialog(hasOwn ? "Delete this update?" : "Delete \(pack.info.name)?", isPresented: $isAsking, titleVisibility: .visible) {
+            Button(hasOwn ? "Delete update" : "Delete map", role: .destructive) { try? model.library.delete(pack); dismiss() }
+        } message: { Text(hasOwn ? "The map that came with the app is used again." : "Saved places and reviews stay.") }
     }
 }
 
@@ -209,6 +300,7 @@ private struct AboutView: View {
             Section("Timetables") {
                 Text("ZOU! and Orizo, Licence Ouverte 2.0")
                 Text("TPER and Marconi Express, CC BY 3.0 IT")
+                Text("Roma Mobilità, CC BY-SA")
                 Text("Trenitalia, from Italy's National Access Point")
             }
             Section("Made with") {
@@ -216,6 +308,7 @@ private struct AboutView: View {
                 Text("Valhalla, MIT")
                 Text("nigiri with cista, ctx, date, fmt, geo, unordered_dense and utl, MIT")
                 Text("OpenTelemetry C++, Apache 2.0")
+                Text("opening-hours-rs and its libraries, MIT or Apache 2.0")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
                 Text("SQLCipher, BSD 3-Clause")

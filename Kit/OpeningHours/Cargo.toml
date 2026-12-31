@@ -1,0 +1,21 @@
+[package]
+name = "wayfinder-opening-hours"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "opening_hours_c"
+crate-type = ["staticlib"]
+
+[dependencies]
+opening-hours = { version = "=2.1.6", default-features = false, features = ["auto-country"] }
+opening-hours-syntax = "=2.1.6"
+chrono = { version = "0.4", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

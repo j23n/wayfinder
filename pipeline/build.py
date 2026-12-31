@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds one area's offline map, everything the app needs for it, into Maps/<area>.
+"""Builds one area's offline map, everything the app needs for it, into App/Maps/<area> or Maps/<area>.
 
     pipeline/build.py gordes                      downloads the OpenStreetMap extract first
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
@@ -8,6 +8,7 @@
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import shutil
@@ -77,13 +78,94 @@ def kinds_lua(path):
         f.write("KIND_KEYS={" + ",".join(f'"{k}"' for k in keys) + "}\nKIND_RULES={" + ",\n".join(lines) + "}\n")
 
 
+def heights(area, work):
+    """The heights around an area, as files of one degree each."""
+    folder = os.path.join(work, "heights")
+    w, s, e, n = area["bbox"]
+    m = 0.1
+    files = []
+    for lat in range(math.floor(s - m), math.floor(n + m) + 1):
+        for lon in range(math.floor(w - m), math.floor(e + m) + 1):
+            row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
+            name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
+            os.makedirs(os.path.join(folder, row), exist_ok=True)
+            files.append(fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(folder, name)))
+    return folder, files
+
+
+def contours(area, work):
+    """Lines of the same height, every 100 m and every 20 m in between. Smoothed a little, or trees and houses make them ragged."""
+    _, files = heights(area, work)
+    w, s, e, n = area["bbox"]
+    box = [w - 0.02, s - 0.02, e + 0.02, n + 0.02]
+    at = lambda name: os.path.join(work, name)
+    run("gdalwarp", "-q", "-overwrite", "-te", *box, "-tr", 1 / 1800, 1 / 1800, "-r", "average", "-ot", "Float32", *("/vsigzip/" + f for f in files), at("coarse.tif"))
+    run("gdalwarp", "-q", "-overwrite", "-tr", 1 / 3600, 1 / 3600, "-r", "cubicspline", at("coarse.tif"), at("smooth.tif"))
+    run("gdal_contour", "-q", "-a", "ele", "-i", 20, at("smooth.tif"), at("contours.shp"))
+    for name, rule in (("contours-100", "="), ("contours-20", "<>")):
+        run("ogr2ogr", "-q", "-overwrite", "-dialect", "sqlite", "-sql", f"SELECT geometry, CAST(ele AS INTEGER) AS ele FROM contours WHERE CAST(ele AS INTEGER) % 100 {rule} 0",
+            at(name + ".shp"), at("contours.shp"))
+
+
+def ground(osm, area, work):
+    """Land and sea in the area's box, from the coast in OpenStreetMap: land is on the left of each line. The world
+    around the maps has a coast too, but it's kilometers off. The usual files with all the world's land are 800 MB."""
+    import osmium
+    import shapefile
+    from shapely.geometry import LineString, Point, box
+    from shapely.ops import polygonize, unary_union
+    w, s, e, n = area["bbox"]
+    frame = box(w - 0.02, s - 0.02, e + 0.02, n + 0.02)
+    coast = []
+    for way in osmium.FileProcessor(osm).with_locations().with_filter(osmium.filter.KeyFilter("natural")):
+        if way.is_way() and way.tags["natural"] == "coastline":
+            points = [(x.location.lon, x.location.lat) for x in way.nodes if x.location.valid()]
+            if len(points) > 1:
+                coast.append(LineString(points))
+    votes = []
+    lines = unary_union(coast + [frame.exterior])
+    faces = [f for f in polygonize(lines) if frame.contains(f.representative_point())]
+    for f in faces:
+        land, sea, near = 0, 0, f.buffer(1e-7)
+        for line in coast:
+            if not line.intersects(near):
+                continue
+            c = list(line.coords)
+            for (x1, y1), (x2, y2) in zip(c, c[1:]):
+                size = math.hypot(x2 - x1, y2 - y1)
+                if size < 1e-6:
+                    continue
+                mx, my, dx, dy = (x1 + x2) / 2, (y1 + y2) / 2, -(y2 - y1) / size * 1e-6, (x2 - x1) / size * 1e-6
+                if f.contains(Point(mx + dx, my + dy)):
+                    land += 1
+                elif f.contains(Point(mx - dx, my - dy)):
+                    sea += 1
+        votes.append((f, "sea" if sea > land else "land"))
+    for end in ("shp", "shx", "dbf"):  # The writer adds to files that are there
+        if os.path.exists(os.path.join(work, "ground." + end)):
+            os.remove(os.path.join(work, "ground." + end))
+    with shapefile.Writer(os.path.join(work, "ground.shp"), shapeType=shapefile.POLYGON) as out:
+        out.field("sea", "N", 1)  # tilemaker loses text
+        for f, kind in votes:
+            # A shapefile's outer rings go clockwise
+            out.poly([list(f.exterior.coords)[::-1 if f.exterior.is_ccw else 1]] + [list(r.coords)[::1 if r.is_ccw else -1] for r in f.interiors])
+            out.record(int(kind == "sea"))
+    print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
+
+
 def build_map(osm, area, out, work):
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
+    contours(area, work)
+    ground(osm, area, work)
+    # The config names these files, which are in the work folder.
+    config = os.path.join(work, "config.json")
+    with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
+        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
-    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", f"{HERE}/tiles/config.json",
+    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", config,
         "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
 
 
@@ -91,15 +173,7 @@ def build_directions(osm, area, out, work):
     tiles = os.path.join(work, "valhalla")
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
-    heights = os.path.join(work, "heights")
-    w, s, e, n = area["bbox"]
-    m = 0.1
-    for lat in range(int(s - m), int(n + m) + 1):
-        for lon in range(int(w - m), int(e + m) + 1):
-            name = f"N{lat:02d}/N{lat:02d}E{lon:03d}.hgt.gz"
-            os.makedirs(os.path.dirname(os.path.join(heights, name)), exist_ok=True)
-            fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(heights, name))
-    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights,
+    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights(area, work)[0],
                                         "--mjolnir-concurrency", str(os.cpu_count())], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
@@ -120,8 +194,10 @@ def main():
     p.add_argument("--date", help="the day the OpenStreetMap file is from, when it doesn't say")
     p.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
-    p.add_argument("--out", default=os.path.join(ROOT, "App/Maps"))
+    p.add_argument("--out", help="the folder for the map's folder: App/Maps for a map that comes with the app, else Maps")
     a = p.parse_args()
+    inside = os.path.join(ROOT, "App/Maps")
+    a.out = a.out or (inside if os.path.isdir(os.path.join(inside, a.area)) else os.path.join(ROOT, "Maps"))
     area = next(x for x in json.load(open(os.path.join(HERE, "areas.json"))) if x["id"] == a.area)
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)

@@ -145,7 +145,7 @@ struct FixView: View {
                     field("Opening hours", "opening_hours", hint: "Tu-Sa 09:00-19:00; Su 10:00-13:00")
                     let text = value("opening_hours")
                     if !text.isEmpty {
-                        if let hours = OpeningHours(text) {
+                        if let hours = OpeningHours(text, at: place.coordinate) {
                             ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, hours in HStack { Text(day); Spacer(); Text(hours) } }.font(.footnote).foregroundStyle(Theme.muted)
                         } else { Text("Write it like this: Tu-Sa 09:00-19:00; Su 10:00-13:00").font(.footnote).foregroundStyle(Theme.red) }
                     }
@@ -175,7 +175,7 @@ struct FixView: View {
         } message: { Text("Someone who maps the area will check it.") }
     }
 
-    private var hoursAreFine: Bool { changes["opening_hours"].map { $0.isEmpty || OpeningHours($0) != nil } ?? true }
+    private var hoursAreFine: Bool { changes["opening_hours"].map { $0.isEmpty || OpeningHours($0, at: place.coordinate) != nil } ?? true }
 
     private func original(_ key: String) -> String {
         switch key {

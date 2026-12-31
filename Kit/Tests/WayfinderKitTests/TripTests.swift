@@ -88,6 +88,14 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!g.progress.isOff && !g.needsNewRoute)
     }
 
+    /// Between tall houses the position can be far off, and the device says so.
+    @Test func staysOnTheRouteWhenThePositionIsVague() throws {
+        let t = try trip("car", .car), side = t.path.point(at: 1000).moved(55, bearing: t.path.bearing(at: 1000) + 90)
+        var vague = Guide(t), sure = Guide(t)
+        for _ in 0 ..< 4 { _ = vague.update(side, accuracy: 30); _ = sure.update(side, accuracy: 5) }
+        #expect(!vague.progress.isOff && sure.needsNewRoute)
+    }
+
     @Test func skipsToTheEnd() throws {
         var g = Guide(try trip("walk", .walk))
         let first = g.next

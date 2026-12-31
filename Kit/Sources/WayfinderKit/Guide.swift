@@ -50,7 +50,8 @@ public struct Guide: Sendable {
         // A route can cross itself, so look near the last position first
         let window = max(150, speed * 12)
         var hit = trip.path.nearest(to: c, from: progress.at - 60, to: progress.at + window)
-        let allowed = max(trip.mode == .car ? 45 : 30, min(accuracy, 80) * 1.3)
+        // The device is within its accuracy two times out of three, and within twice that nearly always
+        let allowed = max(trip.mode == .car ? 45 : 30, min(accuracy, 50) * 2)
         if hit == nil || hit!.off > allowed, let any = trip.path.nearest(to: c), any.off < allowed { hit = any }
         guard let hit else { return nil }
         if hit.off > allowed {

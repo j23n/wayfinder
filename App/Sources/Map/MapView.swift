@@ -9,6 +9,8 @@ struct MapView: UIViewRepresentable {
     let marks: [MapMark]
     let lines: [MapLine]
     let overlays: Set<Overlay>
+    /// Changes with the maps on this device.
+    let maps: Int
     let camera: CameraMove
     /// What covers the map at its edges.
     let insets: UIEdgeInsets
@@ -46,6 +48,7 @@ struct MapView: UIViewRepresentable {
         map.compassView.isHidden = isGuiding
         let shows = !follows && model.location.fix != nil
         if map.showsUserLocation != shows { map.showsUserLocation = shows }
+        c.use(maps)
         c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain)
         c.move(camera)
     }
@@ -60,6 +63,7 @@ struct MapView: UIViewRepresentable {
         private var isPlain = false
         private var lastMove = -1
         private var waiting: CameraMove?
+        private var maps: Int?
 
         init(_ model: AppModel) { self.model = model }
 
@@ -74,6 +78,12 @@ struct MapView: UIViewRepresentable {
         }
 
         // MARK: Content
+
+        /// Asks for the tiles again when the maps have changed.
+        func use(_ maps: Int) {
+            if let old = self.maps, old != maps { map?.reloadStyle(nil) }
+            self.maps = maps
+        }
 
         func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool) {
             let changedMarks = marks != self.marks, changedLines = lines != self.lines
