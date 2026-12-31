@@ -21,7 +21,9 @@ from xml.etree.ElementTree import iterparse
 CATALOG = "https://www.cciss.it/nap/mmtis/public/catalog/Dataset"
 ASSET = "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/{}/checkedResource"
 TYPES = {"tram": 0, "metro": 1, "rail": 2, "bus": 3, "coach": 3, "trolleyBus": 3, "water": 4, "ferry": 4, "cableway": 6, "funicular": 7}
-OTHERS = ["METRO LINEA L2"]  # In the file of Naples' buses, but Trenitalia runs it, at other times
+# The flights of Turin and Alghero, which the files call buses. And Naples' buses, because the file has two timetables on
+# the same day, and more buses on a Sunday than on a Tuesday. Transitous has a good one
+UNUSED = ["VOLI", "SOGEAAL", "ANM-GOM"]
 NEAR = 100  # Meters from a stop to the line that goes there
 MOST = 366  # Days since an operator last sent its file. An older one may still claim to be valid
 
@@ -48,9 +50,9 @@ def listed(get, today):
             blob = next((a["value"] for a in asset["attributes"] if a["name"] == "checkedResource" and a.get("value")), None)
             if blob and (today - datetime.date.fromisoformat(blob["uploadDate"][:10])).days <= MOST:
                 who = re.sub(r" - Profilo NeTEx| livello 1", "", asset["name"])
-                if "VOLI" in who or "SOGEAAL" in who:
-                    continue  # The flights of Turin and Alghero, which the files call buses
-                out["it_nap-" + re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")] = (ASSET.format(asset["objectId"]), blob["blobId"])
+                who = re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")
+                if not any(x in who for x in UNUSED):
+                    out["it_nap-" + who] = (ASSET.format(asset["objectId"]), blob["blobId"])
     return out
 
 
@@ -143,8 +145,6 @@ def to_gtfs(source, target):
         used, services, rows = {}, {}, []
         for id_, pattern, days, mode, operator in journeys:
             line = patterns.get(pattern, ("",))[0]
-            if lines.get(line, ("", ""))[1] in OTHERS:
-                continue
             used.setdefault(line, (mode, operator))
             rows.append([line, services.setdefault(days, f"s{len(services)}"), id_, pattern])
         table("trips", ["route_id", "service_id", "trip_id", "shape_id"], rows)

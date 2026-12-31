@@ -26,6 +26,7 @@ struct Questions: Decodable {
     var once: [[Double]]?
 }
 
+let rails: Set = ["tram", "subway", "funicular", "train"]
 let modes = ["", "tram", "subway", "funicular", "train", "ferry"]
 
 struct Answers: Encodable {
@@ -46,6 +47,9 @@ struct Answers: Encodable {
     /// Some of those that are there twice.
     var again: [String] = []
 }
+
+/// One operator's tram is another's train, such as the one to Bologna's airport. But none is a bus or a ferry.
+func alike(_ a: String, _ b: String) -> Bool { a == b || rails.contains(a) && rails.contains(b) }
 
 /// 230 for 230_OP1, as versions.py has it.
 func plain(_ line: String) -> String { String(line.uppercased().split { "_ /-".contains($0) }.first ?? "") }
@@ -92,7 +96,7 @@ do {
     if let timetable = pack.timetable {
         answers.like = (questions.like ?? []).map { e in
             timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: 150, after: Date(timeIntervalSince1970: e[2] - 1800), limit: 1000)
-                .contains { $0.time.timeIntervalSince1970 <= e[2] + 1800 && (e[3] == 0 || $0.line.mode == modes[Int(e[3])]) }
+                .contains { $0.time.timeIntervalSince1970 <= e[2] + 1800 && (e[3] == 0 || alike($0.line.mode, modes[Int(e[3])])) }
         }
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }

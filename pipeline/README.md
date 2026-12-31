@@ -66,7 +66,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 - An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on each day of a week, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
 - Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Lines, weekdays and single dates that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
-- Planes are left out.
+- Planes are left out, and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
 
 Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
 

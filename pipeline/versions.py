@@ -19,11 +19,13 @@ import numpy as np
 
 USUAL = 0.25  # Of the trips on the same weekday in the test week. With fewer, a file has a gap on that date
 NEAR = 120  # Meters between the same stop in two files
+STATION = 600  # The same for a station
 OFTEN = 0.5  # Of a network's own departures that the other file needs between two stops
 LESS = 0.25  # The same when this network ends first. Bologna's Christmas file has each trip several times
 TRAIN = 0.9  # OFTEN for an operator's trains and buses that have no line names to compare. OFTEN itself is enough when they end first
 SAME = 0.7  # Of a network's departures that the other file has too, if it's the same network
 WAY = 0.8  # And of a trip's
+HALF = 0.4  # Of a train's, at the same minutes, if the rest is served too. South Tyrol's file has other times there
 NAMES = 0.5  # Of its lines that the other file has too. A small operator's bus may only use the same stops as the city's
 
 
@@ -33,8 +35,9 @@ def tidy(line):
 
 
 def save(path, ways, hops):
-    """`ways` has each way's network and trips on each day of the week. `hops` has a way, a stop and the next one."""
-    np.savez(path, ways=np.array(ways, np.int32).reshape(-1, 8), hops=np.array(hops, np.float32).reshape(-1, 5))
+    """`ways` has each way's network and trips on each day of the week. `hops` has a way, a stop, the next one and the minute
+    that a train leaves at."""
+    np.savez(path, ways=np.array(ways, np.int32).reshape(-1, 8), hops=np.array(hops, np.float32).reshape(-1, 6))
 
 
 class Hops:
@@ -69,12 +72,13 @@ def choose(files, say=print):
         for i, n in enumerate(f["networks"]):
             mine = ways[way, 0] == i
             if mine.any():
-                todo.append({**n, "feed": f["feed"], "week": f["week"], "way": way[mine], "at": hops[mine, 1:].astype(float), "counts": ways[way[mine], 1:].astype(float)})
-    k = np.array([111200, 111200 * math.cos(math.radians(lat or 0))] * 2)
+                todo.append({**n, "feed": f["feed"], "week": f["week"], "way": way[mine], "at": hops[mine, 1:5].astype(float), "timed": hops[mine, 1:].astype(float), "counts": ways[way[mine], 1:].astype(float)})
+    meters = np.array([111200, 111200 * math.cos(math.radians(lat or 0))] * 2)
     # Italy's catalog calls Rome's metro a bus. So a metro that is called one comes before anything called a bus
     todo.sort(key=lambda n: (n["mode"] == "bus", -(n["good"] // 7), "_nap-" in n["feed"], -n["counts"].sum()))
     there, out, dates = {}, {}, {}
     for n in todo:
+        k = meters * NEAR / STATION if n["mode"] == "train" else meters
         whole = Hops(n["at"], n["counts"], k).near(n["at"])
         for feed, modes in there.items():
             # Italy's catalog calls Venice's trams buses too, so buses are compared with all that the other file has.
@@ -89,7 +93,13 @@ def choose(files, say=print):
             known = n["mode"] != "train" and len(lines & other["lines"]) >= NAMES * max(1, len(lines))
             alike = n["mode"] == "train" or n["name"].upper() in other["names"]  # Trenitalia's buses have no line names
             often = (LESS if older else OFTEN) if known or not alike else OFTEN if older else TRAIN
-            has = (theirs.near(n["at"]) >= often * whole) & (whole > 0)
+            near = theirs.near(n["at"])
+            has = (near >= often * whole) & (whole > 0)
+            timed = half = np.zeros_like(has)
+            if n["mode"] == "train":  # The very same train, though the other file lacks some of the rest
+                timed = (Hops(other["timed"], other["counts"], np.append(k, 100)).near(n["timed"]) > 0) & (n["counts"] > 0)  # Or a minute later
+                has |= timed
+                half = has | (near >= OFTEN * whole) & (whole > 0)
             total = n["counts"].sum(axis=0)
             same = np.divide((n["counts"] * has).sum(axis=0), total, out=np.zeros(7), where=total > 0)
             # The file with more lines can be either one
@@ -106,8 +116,8 @@ def choose(files, say=print):
                     continue
                 runs = n["counts"][:, d] > 0
                 size = np.bincount(n["way"], runs)
-                share = np.bincount(n["way"], has[:, d] & runs) / np.maximum(size, 1)
-                ways = np.flatnonzero((share >= WAY) & (size > 0))
+                share = lambda x: np.bincount(n["way"], x[:, d] & runs) / np.maximum(size, 1)
+                ways = np.flatnonzero(((share(has) >= WAY) | (share(timed) >= HALF) & (share(half) >= WAY)) & (size > 0))
                 left_out = np.isin(n["way"], ways)
                 gone[d] = n["counts"][left_out, d].sum()
                 n["counts"][left_out, d] = 0
@@ -118,10 +128,10 @@ def choose(files, say=print):
                 say(f"{n['feed']}: {gone.sum() / total.sum():.0%} of the departures by {n['mode']} of {n['name']} are left out, because {feed} has these lines too")
         for mode in (n["mode"], "any") if n["mode"] != "train" else ("train",):
             old = there.setdefault(n["feed"], {}).get(mode)
-            new = {"good": n["good"], "at": n["at"], "counts": n["counts"], "names": {n["name"].upper()}, "lines": {tidy(x) for x in n["lines"]},
+            new = {"good": n["good"], "at": n["at"], "timed": n["timed"], "counts": n["counts"], "names": {n["name"].upper()}, "lines": {tidy(x) for x in n["lines"]},
                    "days": [sum(x) for x in itertools.zip_longest(old["days"] if old else [], n["days"], fillvalue=0)]}
             if old:
-                new.update(good=min(old["good"], n["good"]), at=np.concatenate([old["at"], n["at"]]), counts=np.concatenate([old["counts"], n["counts"]]), names=old["names"] | new["names"], lines=old["lines"] | new["lines"])
+                new.update(good=min(old["good"], n["good"]), at=np.concatenate([old["at"], n["at"]]), timed=np.concatenate([old["timed"], n["timed"]]), counts=np.concatenate([old["counts"], n["counts"]]), names=old["names"] | new["names"], lines=old["lines"] | new["lines"])
             there[n["feed"]][mode] = new
             usual = [new["days"][n["week"] + i] if n["week"] + i < len(new["days"]) else 0 for i in range(7)]
             dates[f"{n['feed']} {mode}"] = sum(1 << i for i, x in enumerate(new["days"]) if x and x >= USUAL * usual[(i - n["week"]) % 7])

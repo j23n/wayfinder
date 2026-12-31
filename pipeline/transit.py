@@ -319,13 +319,13 @@ def split(path, name, regions, out, today):
         go, pick, order = (time_head.index(x) if x in time_head else None for x in ("departure_time", "pickup_type", "stop_sequence"))
         tests, samples, seen, dice, last = {k: array("d") for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
         soon, likes = (1 << 14) - 2, collections.defaultdict(list)
-        ways, way_of, now = {}, {}, [None, []]  # A way is a network and its stops
+        ways, way_of, now = {}, {}, [None, [], []]  # A way is a network and its stops, and for a train also its times
 
         def end_trip():
-            trip, stops = now
+            trip, stops, minutes = now
             if trip and trip not in repeats:
                 route = trips[trip][0]
-                way_of[trip] = ways.setdefault((routes[route][0], modes[route], tuple(stops)), len(ways))
+                way_of[trip] = ways.setdefault((routes[route][0], modes[route], tuple(stops), tuple(minutes) if NAMES[modes[route]] == "train" else None), len(ways))
 
         for r in t.rows("stop_times.txt")[1]:
             bits = calls.get(r[a])
@@ -333,9 +333,10 @@ def split(path, name, regions, out, today):
                 continue
             if r[a] != now[0]:
                 end_trip()
-                now = [r[a], []]
+                now = [r[a], [], []]
             if r[b] in spots:
                 now[1].append(r[b])
+                now[2].append(seconds(r[go]) // 60 if r[go] else -1)
             for k in used if ones(bits) > 1 else (bits.bit_length() - 1,):
                 if bits >> k & 1:
                     writers[k].writerow(r)
@@ -430,10 +431,10 @@ def split(path, name, regions, out, today):
                 # How many trips there are on each day. A file can lack a single one
                 info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
             info["week"] = week[0]
-            for (who, mode, stops), way in ways.items():
+            for (who, mode, stops, minutes), way in ways.items():
                 if way in rides[k]:
-                    rows += [(way, *spots[x], *spots[y]) for x, y in zip(stops, stops[1:]) if home.get(x) == k]
-            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, _), way in ways.items()]
+                    rows += [(way, *spots[x], *spots[y], at) for x, y, at in zip(stops, stops[1:], minutes or [-1] * len(stops)) if home.get(x) == k]
+            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, *_), way in ways.items()]
             versions.save(target + ".ways.npz", table, rows)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
