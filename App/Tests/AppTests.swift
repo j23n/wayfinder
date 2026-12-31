@@ -142,6 +142,52 @@ import WayfinderKit
         #expect(try #require(m.trip?.path.points.first).distance(to: c) < 100 && m.startsHere)
     }
 
+    @Test func findsWhatThePersonNamed() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let p = place(m, "Bar Uno", 300, 100)
+        m.toggleSaved(p)
+        m.store.saved.rename(p.id, to: "Writing spot")
+        m.query = "writing"
+        try await wait { !m.isSearching && m.hits.first?.place.id == p.id }
+        #expect(m.title(of: p) == "Writing spot" && m.hits.filter { $0.place.id == p.id }.count == 1)
+        // One across the world doesn't push away what is near, unless that's its whole name
+        let far = Place.point(Coordinate(lat: 35.68, lon: 139.76), name: "Far")
+        m.toggleSaved(far)
+        m.store.saved.rename(far.id, to: "Pizza in Tokyo")
+        m.query = "pizza"
+        try await wait { !m.isSearching && m.hits.last?.place.id == far.id }
+        #expect(m.hits.count > 1)
+        m.query = "pizza in tokyo"
+        try await wait { !m.isSearching && m.hits.first?.place.id == far.id }
+    }
+
+    @Test func aHiddenListHasNoPins() throws {
+        let m = try model()
+        let one = place(m, "One", 300, 100), two = place(m, "Two", 600, 100), first = Saved.first
+        m.toggleSaved(one)
+        m.toggleSaved(two)
+        let coffee = try #require(m.addList(named: "Coffee", color: .teal))
+        m.move([two.id], to: coffee)
+        #expect(Set(m.marks.map(\.icon)) == ["saved-magenta", "saved-teal"])
+        m.settings.shownLists.show(first, false, of: m.store.saved.lists)
+        #expect(m.marks.map(\.name) == ["Two"])
+        // An open list shows its places all the same
+        m.open(first)
+        #expect(m.marks.map(\.name) == ["One"])
+        m.back()
+        #expect(m.screen == .home && m.size == .large)
+        m.open(coffee)
+        m.edit(coffee)
+        m.delete(coffee, movingPlacesTo: first)
+        #expect(m.screen == .home && m.marks.isEmpty && m.store.saved.places(in: first).count == 2)
+        #expect(m.notice?.text == "Its places are now in Want to go, which is hidden on the map")
+        m.unsave([one.id, two.id])
+        #expect(m.store.saved.all.isEmpty)
+        m.noticeTapped()
+        #expect(m.store.saved.all.count == 2)
+    }
+
     private func stand(_ m: AppModel, at c: Coordinate) { m.location.received(CLLocation(latitude: c.lat, longitude: c.lon)) }
 
     @Test func leadsToTheEnd() async throws {
@@ -263,7 +309,7 @@ import WayfinderKit
         let p = Place(id: "n1", name: "Café", kind: "cafe", coordinate: m.center)
         m.toggleSaved(p)
         #expect(m.store.saved.list(of: "n1")?.name == "Want to go" && m.notice?.text == "Saved to Want to go")
-        m.unsave(p)
+        m.unsave([p.id])
         #expect(m.store.saved.all.isEmpty)
         m.noticeTapped()
         #expect(m.store.saved.all.count == 1)
@@ -279,7 +325,7 @@ import WayfinderKit
 
     @Test func drawsAPictureForEveryKind() {
         for kind in Kind.all { #expect(UIImage(systemName: kind.symbol) != nil, "\(kind.id): \(kind.symbol)") }
-        for name in ["saved", "target", "stop", "start", "oneway", "shield-motorway", "shield-road", "pin-12", "poi-cafe"] { #expect(MapImages.image(named: name) != nil) }
+        for name in ["saved-teal", "target", "stop", "start", "oneway", "shield-motorway", "shield-road", "pin-12", "poi-cafe"] { #expect(MapImages.image(named: name) != nil) }
     }
 
     @Test func everySignHasAPicture() {

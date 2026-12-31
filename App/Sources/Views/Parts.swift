@@ -20,14 +20,17 @@ struct KindIcon: View {
 struct PanelHeader: View {
     let title: String
     var subtitle = ""
+    /// The color of the list that it shows.
+    var pin: PinColor?
     var closes = false
     let back: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             if !closes { button }
+            if let pin { ListPin(color: pin) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title3.bold()).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Text(title).font(.title3.bold()).lineLimit(2).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(Theme.muted) }
             }
             Spacer(minLength: 0)

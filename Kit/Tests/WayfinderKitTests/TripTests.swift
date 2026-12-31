@@ -329,4 +329,62 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(s.all.first?.place.name == "Neptune" && s.list(of: s.all[0].id)?.name == "Bologna")
         #expect(throws: (any Error).self) { try s.add(from: Data("hello".utf8)) }
     }
+
+    @Test func aPlaceKeepsBothNames() throws {
+        var s = Saved()
+        s.save(cafe)
+        s.rename("n1", to: " Writing spot ")
+        #expect(s.title(of: cafe) == "Writing spot" && s.places["n1"]?.place.name == "Café & Co")
+        #expect(s.renamed(matching: "writ").map(\.id) == ["n1"] && s.renamed(matching: "spot WRITING").count == 1)
+        #expect(s.renamed(matching: "café").isEmpty && s.renamed(matching: " ").isEmpty)
+        // Another list, and an export, keep it
+        s.save(cafe, to: s.add(listNamed: "Coffee"))
+        var other = Saved()
+        #expect(try other.add(from: s.geoJSON()) == 1)
+        #expect(other.title(of: cafe) == "Writing spot" && other.places["n1"]?.place.name == "Café & Co")
+        s.rename("n1", to: "Café & Co")
+        #expect(s.places["n1"]?.ownName == "" && s.title(of: cafe) == "Café & Co")
+    }
+
+    @Test func newListsGetAColorOfTheirOwn() {
+        var s = Saved()
+        #expect(Saved.first.pin == .magenta)
+        for i in 0 ..< 7 { s.add(listNamed: "List \(i)") }
+        #expect(Set(s.lists.map(\.pin)).count == 8)
+        s.color(s.lists[1], .gray)
+        #expect(s.lists[1].pin == .gray && s.nextColor == .orange)
+        #expect(SavedList(name: "Newer", color: "plaid").pin == .magenta)
+    }
+
+    @Test func aDeletedListCanLeaveItsPlaces() throws {
+        var s = Saved()
+        s.save(cafe, to: s.add(listNamed: "Coffee"))
+        let coffee = try #require(s.list(of: "n1")), other = try #require(s.list(besides: coffee))
+        s.remove(coffee, movingPlacesTo: other)
+        #expect(s.lists.count == 1 && s.list(of: "n1")?.name == "Want to go" && s.all.count == 1)
+    }
+
+    @Test func readsWhatOlderVersionsWrote() throws {
+        let old = #"{"lists":[{"id":"want-to-go","name":"Want to go","added":0}],"places":{}}"#
+        #expect(try JSONDecoder().decode(Saved.self, from: Data(old.utf8)).lists.first?.color == nil)
+    }
+
+    @Test func hidesListsOneByOneOrAll() {
+        let a = SavedList(id: "a", name: "A"), b = SavedList(id: "b", name: "B"), all = [a, b]
+        var shown = ShownLists()
+        shown.show(a, false, of: all)
+        #expect(!shown.shows(a) && shown.shows(b))
+        shown.showAny(false, of: all)
+        #expect(!shown.shows(b))
+        shown.showAny(true, of: all)
+        #expect(!shown.shows(a) && shown.shows(b))
+        // Only the one that was asked for
+        shown.showAny(false, of: all)
+        shown.show(a, true, of: all)
+        #expect(shown.shows(a) && !shown.shows(b))
+        // Never on with nothing to see
+        shown.show(a, false, of: all)
+        shown.showAny(true, of: all)
+        #expect(shown.shows(a) && shown.shows(b))
+    }
 }
