@@ -1,8 +1,16 @@
 import Foundation
 import Security
 
+/// Keeps sign-ins. A test has its own, because the keychain refuses an app that isn't signed.
+protocol Secrets: Sendable {
+    func read<T: Decodable>(_ type: T.Type, _ name: String) -> T?
+    /// - Returns: false when it couldn't be kept.
+    @discardableResult
+    func write<T: Encodable>(_ value: T?, _ name: String) -> Bool
+}
+
 /// Sign-ins, in the system's keychain.
-struct Keychain: Sendable {
+struct Keychain: Secrets {
     var service = "com.j23n.wayfinder"
     /// Whether iCloud Keychain brings them to the person's other devices. Otherwise they stay on this one.
     var isShared = false
@@ -18,9 +26,8 @@ struct Keychain: Sendable {
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    /// - Returns: false when it couldn't be kept.
     @discardableResult
-    func write(_ value: (some Encodable)?, _ name: String) -> Bool {
+    func write<T: Encodable>(_ value: T?, _ name: String) -> Bool {
         SecItemDelete(query(name) as CFDictionary)
         guard let value, let data = try? JSONEncoder().encode(value) else { return true }
         var q = query(name)

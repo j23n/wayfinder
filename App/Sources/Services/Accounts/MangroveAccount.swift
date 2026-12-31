@@ -19,11 +19,11 @@ actor MangroveAccount {
     private static let uploads = "https://upload.mangrove.reviews"
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "mangrove")
 
-    private let keychain: Keychain
+    private let keychain: any Secrets
     private let web: URLSession
     private(set) var session: Session?
 
-    init(keychain: Keychain = Keychain(isShared: true), web: URLSession = .shared) {
+    init(keychain: any Secrets = Keychain(isShared: true), web: URLSession = .shared) {
         self.keychain = keychain
         self.web = web
         session = keychain.read(Session.self, "mangrove")
@@ -116,7 +116,8 @@ actor MangroveAccount {
         let kid = "-----BEGIN PUBLIC KEY-----" + (try key()).publicKey.derRepresentation.base64EncodedString() + "-----END PUBLIC KEY-----"
         c?.queryItems = [URLQueryItem(name: "kid", value: kid)]
         // A "+" in a value would be read as a space
-        c?.percentEncodedQuery = c?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let query = c?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        c?.percentEncodedQuery = query
         guard let url = c?.url else { return [] }
         return try Mangrove.reviews(in: await load(URLRequest(url: url)))
     }

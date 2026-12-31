@@ -69,7 +69,7 @@ import WayfinderKit
     @Test func postsToMangroveAndDeletes() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeMangrove.self]
-        let account = MangroveAccount(keychain: Keychain(service: "test-" + UUID().uuidString), web: URLSession(configuration: configuration))
+        let account = MangroveAccount(keychain: MemorySecrets(), web: URLSession(configuration: configuration))
         #expect(await account.create(name: "Jo"))
         let cafe = Place(id: "n1", name: "Café", kind: "cafe", coordinate: Coordinate(lat: 1, lon: 1)), picture = Data("a picture".utf8)
         let posted = try await account.post(Review(source: .mangrove, handle: "", place: cafe, stars: 5, text: "Quiet"), pictures: [picture])
@@ -320,6 +320,19 @@ import WayfinderKit
         let signs: [Sign] = [.straight, .slightLeft, .left, .sharpLeft, .slightRight, .right, .sharpRight, .uTurn, .merge, .ferry, .start, .arrive, .roundabout(exit: 2), .stop(1), .stop(8)]
         for s in signs + ["bus", "tram", "train", "ferry", "cable"].map(Sign.ride) { #expect(UIImage(systemName: s.symbol) != nil, "\(s.symbol)") }
         for a in Lane.Arrow.allCases { #expect(UIImage(systemName: a.symbol) != nil) }
+    }
+}
+
+/// Forgets everything when the test is over.
+private final class MemorySecrets: Secrets {
+    private let all = Mutex<[String: Data]>([:])
+
+    func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? { all.withLock { $0[name] }.flatMap { try? JSONDecoder().decode(type, from: $0) } }
+
+    func write<T: Encodable>(_ value: T?, _ name: String) -> Bool {
+        let data = value.flatMap { try? JSONEncoder().encode($0) }
+        all.withLock { $0[name] = data }
+        return true
     }
 }
 
