@@ -21,6 +21,7 @@ import os
 import random
 import re
 import shutil
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -80,6 +81,7 @@ def refresh(folder, countries, today, say, anyway=()):
         except Exception as e:
             say(f"Italy's catalog can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
             there.update({f[:-5]: (None, json.load(open(os.path.join(folder, f)))["seen"]) for f in os.listdir(folder) if f.startswith("it_nap-") and f.endswith(".json")})
+    reading = threading.Lock()
 
     def one(item):
         name, (url, version) = item
@@ -95,20 +97,21 @@ def refresh(folder, countries, today, say, anyway=()):
             except OSError as e:
                 say(f"{name}: the download failed{', so the last good file stays' if kept else ''}. {e}", look=bool(kept))
                 return name, path, kept
-            try:
-                if name.startswith("it_nap-"):
-                    netex.to_gtfs(new, new + ".zip")
-                    os.replace(new + ".zip", new)
-                n = busy(new, today)
-                before = busy(path, today) if kept else 0
-                if n < FEWER * before and name not in anyway:
-                    say(f"{name}: the new file is left out, because it has {n:,} trips in the next {SOON} days, and the last one {before:,}", look=True)
-                else:
-                    os.replace(new, path)
-                    kept = version
-            except Exception as e:
-                if kept or not name.startswith("it_nap-"):  # The catalog has scooters and parking too
-                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
+            with reading:
+                try:
+                    if name.startswith("it_nap-"):
+                        netex.to_gtfs(new, new + ".zip")
+                        os.replace(new + ".zip", new)
+                    n = busy(new, today)
+                    before = busy(path, today) if kept else 0
+                    if n < FEWER * before and name not in anyway:
+                        say(f"{name}: the new file is left out, because it has {n:,} trips in the next {SOON} days, and the last one {before:,}", look=True)
+                    else:
+                        os.replace(new, path)
+                        kept = version
+                except Exception as e:
+                    if kept or not name.startswith("it_nap-"):  # The catalog has scooters and parking too
+                        say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
             for x in (new, new + ".zip"):
                 if os.path.exists(x):
                     os.remove(x)
@@ -117,7 +120,7 @@ def refresh(folder, countries, today, say, anyway=()):
                 json.dump(had, f)
         return name, path, had["version"]
 
-    # Several at once, because Italy's server takes its time for each
+    # Several downloads at once, because Italy's server takes its time for each. But some files take gigabytes to read
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         for name, path, version in pool.map(one, sorted(there.items())):
             if version:
