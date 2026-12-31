@@ -100,6 +100,7 @@ struct ListView: View {
             }
             if let chosen, !places.isEmpty { bar(chosen.filter { model.store.saved.places[$0] != nil }, in: list) }
         }
+        .task(id: places.map(\.id)) { model.findWalks(to: places.map(\.place)) }
     }
 
     private func row(_ saved: SavedPlace, pin: PinColor) -> some View {
