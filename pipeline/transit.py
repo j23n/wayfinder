@@ -18,6 +18,7 @@ import collections
 import concurrent.futures
 import csv
 import datetime
+import http.client
 import io
 import json
 import math
@@ -115,9 +116,13 @@ def refresh(folder, countries, today, say, anyway=()):
             try:
                 with get(url) as a, open(new, "wb") as b:
                     shutil.copyfileobj(a, b, 1 << 20)
-            except OSError as e:
+                    size = a.headers.get("Content-Length")
+                    if size and b.tell() != int(size):
+                        raise OSError(f"it has only {b.tell():,} of {int(size):,} bytes")
+            except (OSError, http.client.HTTPException) as e:
                 say(f"{name}: the download failed{', so the last good file stays' if kept else ''}. {e}", look=bool(kept))
                 return name, path, kept
+            seen = version
             with reading:
                 try:
                     if name.startswith("it_nap-"):
@@ -131,11 +136,15 @@ def refresh(folder, countries, today, say, anyway=()):
                         os.replace(new, path)
                         kept = version
                 except Exception as e:
-                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
+                    # Closing a broken file fails too, and hides why
+                    why = str(e.__context__ or e)
+                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {why}", look=bool(kept))
+                    if why != "it has no trips":
+                        seen = None  # The next run tries again
             for x in (new, new + ".zip"):
                 if os.path.exists(x):
                     os.remove(x)
-            had = {"seen": version, "version": kept}
+            had = {"seen": seen, "version": kept}
             with open(note, "w") as f:
                 json.dump(had, f)
         return name, path, had["version"]
