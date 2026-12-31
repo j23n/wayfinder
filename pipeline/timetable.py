@@ -62,7 +62,7 @@ def build(feeds, area, out, work, run):
                 # Another file has a newer version of some of its lines
                 source, first = os.path.join(work, "without.zip"), datetime.date.fromisoformat(feed["day"])
                 base = versions.without(feed["path"], source, {int(w): x for w, x in feed["without"].items()}, first, transit.Tables(feed["path"]).services(first),
-                                        {f: datetime.date.fromisoformat(day) for f, day in feed["until"].items()})
+                                        feed["has"])
                 feed["expected"] = [e for e in feed["expected"] if base.get(e[5], 0) >> (datetime.date.fromisoformat(e[6]) - first).days & 1]
                 if not base:
                     continue

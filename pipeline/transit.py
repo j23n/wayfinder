@@ -11,7 +11,7 @@ In Italy, netex.py adds what is only in the state's own catalog.
   one operator's buses, when only they end.
 - `choose` takes the files for a region. An operator's trips are often in its own file, in the region's and in the
   country's. A file whose departures are nearly all in the ones before it is left out. That has to be so on a
-  Tuesday, a Friday, a Saturday and a Sunday, and for the metro, the trams and so on alone. versions.py finds the lines that
+  each day of a week, and for the metro, the trams and so on alone. versions.py finds the lines that
   the others still have twice.
 """
 import collections
@@ -227,8 +227,8 @@ def split(path, name, regions, out, today):
     import shapely
     from array import array
     t = Tables(path)
-    # A Tuesday, Friday, Saturday and Sunday that aren't between the years on December 31. School buses stop on such days
-    tuesday = (1 - today.weekday()) % 7 + 14
+    # A Monday to Sunday that aren't between the years on December 31. School buses stop on such days
+    week = [-today.weekday() % 7 + 14 + i for i in range(7)]
 
     # Where the stops are
     head, rows = t.rows("stops.txt")
@@ -343,11 +343,11 @@ def split(path, name, regions, out, today):
                 k = home.get(last[b])
                 if k is not None and (pick is None or last[pick] in ("", "0")) and int(last[order]) < int(r[order]) and r[a] not in repeats:
                     days = on[trips[r[a]][1]]
-                    for i, test in enumerate((tuesday, tuesday + 3, tuesday + 4, tuesday + 5)):
+                    for i, test in enumerate(week):
                         if days >> test & 1:
                             tests[k].extend((*spots[last[b]], i * APART + seconds(last[go]), *spots[r[b]], i * APART + seconds(r[go]), modes[trips[r[a]][0]]))
-                    # Some departures by each kind on each of four days, to see that the map has the like
-                    for test in (tuesday, tuesday + 3, tuesday + 4, tuesday + 5):
+                    # Some departures by each kind on each day of a week, to see that the map has the like
+                    for test in week:
                         if days >> test & 1:
                             key = k, modes[trips[r[a]][0]], test
                             seen[key] += 1
@@ -375,7 +375,7 @@ def split(path, name, regions, out, today):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow([*trip_head, "way"])
-        rides = {k: collections.defaultdict(lambda: [0] * 4) for k in used}
+        rides = {k: collections.defaultdict(lambda: [0] * 7) for k in used}
         networks = {k: collections.defaultdict(lambda: (set(), collections.Counter())) for k in used}  # Their lines and services
         for r in t.rows("trips.txt")[1]:
             if r[a] not in calls:
@@ -387,7 +387,7 @@ def split(path, name, regions, out, today):
                     writers[k].writerow([*r, "" if way is None else way])
                     services[k][r[c]] += 1
                     if way is not None:
-                        for i, day in enumerate((tuesday, tuesday + 3, tuesday + 4, tuesday + 5)):
+                        for i, day in enumerate(week):
                             rides[k][way][i] += on[r[c]] >> day & 1
                         its = networks[k][routes[r[b]][0], modes[r[b]]]
                         its[0].add(routes[r[b]][1])
@@ -426,10 +426,14 @@ def split(path, name, regions, out, today):
             info["like"] = [[lat, lon, noon(today + day * DAY, zone) - 43200 + seconds(at), mode] for (of, mode, day), some in likes.items() if of == k for lat, lon, at in some]
             info["networks"] = [{"name": agencies.get(who, {}).get("agency_name", name), "mode": NAMES[mode], "lines": sorted(networks[k][who, mode][0]),
                                  "good": (min(last_day(networks[k][who, mode][1], on, today), *(ends[s] for s in networks[k][who, mode][1]), today + SOON * DAY) - today).days} for who, mode in its]
+            for i, key in enumerate(its):
+                # How many trips there are on each day. A file can lack a single one
+                info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
+            info["week"] = week[0]
             for (who, mode, stops), way in ways.items():
                 if way in rides[k]:
                     rows += [(way, *spots[x], *spots[y]) for x, y in zip(stops, stops[1:]) if home.get(x) == k]
-            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 4)] for (who, mode, _), way in ways.items()]
+            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, _), way in ways.items()]
             versions.save(target + ".ways.npz", table, rows)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
@@ -599,7 +603,7 @@ def choose(folder, say=print):
         if len(test) >= 20 and there:
             # A file can be the only one with the metro on Sundays, though its buses are in another
             days = (test[:, 2] // APART).astype(int)
-            groups = [test[days == day] for day in range(4)] + [test[(days == day) & (test[:, 6] == mode)] for day in range(4) for mode in MODES.values()]
+            groups = [test[days == day] for day in range(7)] + [test[(days == day) & (test[:, 6] == mode)] for day in range(7) for mode in MODES.values()]
             some = [g[dice.permutation(len(g))[:3000]] for g in [test, *groups] if len(g) >= 20]
             these = measured(np.concatenate(some), lat)
             # A metro has to be a metro there too. Italy's catalog has Turin's trams as buses
@@ -617,8 +621,7 @@ def choose(folder, say=print):
             at = measured(test, lat)
             there.append((cKDTree(at), cKDTree(np.column_stack([at, test[:, 6] * APART]))))
         out.append((info, len(test)))
-    ways = versions.choose([{"feed": i["feed"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
-    until = {i["feed"]: i["repeated"] or i["last"] for i, _ in out}
+    ways, has = versions.choose([{"feed": i["feed"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
     # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
     seen = set()
     for info, _ in out:
@@ -635,5 +638,5 @@ def choose(folder, say=print):
         taken[name] = taken.get(name, 0) + 1
         feeds.append({"name": name if taken[name] == 1 else f"{name} ({taken[name]})", "path": os.path.join(folder, info["feed"] + ".zip"),
                       "last": info["last"], "repeated": info["repeated"], "isMinor": minor, "expected": info["expected"], "departures": n,
-                      "without": ways.get(info["feed"], {}), "until": until, "day": info["day"]})
+                      "without": ways.get(info["feed"], {}), "has": has, "day": info["day"]})
     return feeds

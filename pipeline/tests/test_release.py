@@ -32,7 +32,7 @@ def region(name, west, east, **more):
 WEST, EAST = region("west", 0, 1), region("east", 1, 2)
 
 
-def gtfs(path, lines, last="20271231", metros=(), metros_end=None):
+def gtfs(path, lines, last="20271231", metros=(), metros_end=None, agency="Blue Bus"):
     """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop.
 
     `metros` are metro lines. They and the buses at 5 run until `metros_end`.
@@ -46,7 +46,7 @@ def gtfs(path, lines, last="20271231", metros=(), metros_end=None):
             trips.append(f"{name},{'short' if name in metros or h == 5 else 'daily'},{name}-{h},{name}")
             times += [f"{name}-{h},{h:02}:{10 * i:02}:00,{h:02}:{10 * i:02}:00,s{x},{i}" for i, x in enumerate(places)]
     with zipfile.ZipFile(path, "w") as z:
-        for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Blue Bus,http://x,Europe/Rome"]),
+        for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", [f"a,{agency},http://x,Europe/Rome"]),
                                  ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},{1 if n in metros else 3}" for n, *_ in lines]),
                                  ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}", f"short,1,1,1,1,1,1,1,20260101,{metros_end or last}"]),
                                  ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id", trips),
@@ -213,15 +213,15 @@ class Transit(Case):
 class Versions(Case):
     """Two files that have the same network with other times."""
 
-    def compare(self, mine, other, **more):
-        for name, lines, options in (("it_city", mine, more), ("it_nap-city", other, {})):
+    def compare(self, mine, other, agency="Blue Bus", **more):
+        for name, lines, options in (("it_city", mine, more), ("it_nap-city", other, {"agency": agency})):
             transit.split(gtfs(self.at(name + ".zip"), lines, **options), name, [WEST, EAST], self.at("out"), TODAY)
         return {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
 
-    def left(self, feed):
+    def left(self, feed, of=lambda day: day.weekday()):
         first = datetime.date.fromisoformat(feed["day"])
-        days = versions.without(feed["path"], self.at("left.zip"), feed["without"], first, transit.Tables(feed["path"]).services(first), {f: datetime.date.fromisoformat(d) for f, d in feed["until"].items()})
-        return {trip: {(first + i * transit.DAY).weekday() for i in range(28) if bits >> i & 1} for trip, bits in days.items()}
+        days = versions.without(feed["path"], self.at("left.zip"), feed["without"], first, transit.Tables(feed["path"]).services(first), feed["has"])
+        return {trip: {of(first + i * transit.DAY) for i in range(28) if bits >> i & 1} for trip, bits in days.items()}
 
     LINES = [("1", [0.1, 0.12, 0.14], [8, 10, 12]), ("2", [0.2, 0.22, 0.24], [8, 10, 12]), ("3", [0.3, 0.32, 0.34], [8, 10, 12])]
 
@@ -243,13 +243,26 @@ class Versions(Case):
         found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
         self.assertEqual(set(map(tuple, self.left(found["it_nap-city"]).values())), {(5, 6)})
 
+    def test_fills_a_single_day_without_trips(self):
+        path, other, day = self.at("it_city.zip"), [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], TODAY + 8 * transit.DAY
+        self.compare(self.LINES, other)
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr("calendar_dates.txt", f"service_id,date,exception_type\ndaily,{day:%Y%m%d},2\n")
+        transit.split(path, "it_city", [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual(set(map(tuple, self.left(found["it_nap-city"], lambda day: day).values())), {(day,)})
+
     def test_prefers_a_metro_that_is_not_called_a_bus(self):
         found = self.compare(self.LINES, [(name + "_OP1", at, [9, 11, 13]) for name, at, _ in self.LINES], metros=["1"], metros_end="20261231")
         self.assertEqual([days for days in self.left(found["it_nap-city"]).values() if days], [])
 
     def test_keeps_another_operator_on_the_same_street(self):
-        found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])])
+        found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
         self.assertEqual(found["it_nap-city"]["without"], {})
+
+    def test_shows_an_operators_buses_without_line_names_once(self):
+        found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
+        self.assertEqual(self.left(found["it_nap-city"]), {})
 
 
 class Netex(Case):
@@ -301,8 +314,13 @@ class Unlike(unittest.TestCase):
         zone = ZoneInfo("Europe/Rome")
         like = [[40.8, 14.2, datetime.datetime(2027, 1, day, 8, i, tzinfo=zone).timestamp(), 2, "naples"] for day in (22, 23) for i in range(20)]
         found = check.unlike(like, [True] * 20 + [False] * 15 + [True] * 5, zone)
+        self.assertEqual(len(found), 2)
+        self.assertIn("20 departures of metros on a Saturday in all files, 15 have none like them", found[0])
+        # A small operator without its Saturdays doesn't show among all of them
+        many = [[*e[:4], "rome"] for e in like for _ in range(9)]
+        found = check.unlike(like + many, [True] * 20 + [False] * 20 + [True] * len(many), zone)
         self.assertEqual(len(found), 1)
-        self.assertIn("20 departures of metros on a Saturday in any operator's file, 15 have none like them", found[0])
+        self.assertIn("in naples, 20 have none", found[0])
         self.assertEqual(check.unlike(like, [True] * 38 + [False] * 2, zone), [])
 
 
