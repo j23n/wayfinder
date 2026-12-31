@@ -166,9 +166,12 @@ public struct Path: Hashable, Sendable {
             let ax = (points[i].lon - p.lon) * kx, ay = (points[i].lat - p.lat) * ky
             let bx = (points[i + 1].lon - p.lon) * kx, by = (points[i + 1].lat - p.lat) * ky
             let dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy
-            let t = l2 > 0 ? min(1, max(0, -(ax * dx + ay * dy) / l2)) : 0
+            let span = meters[i + 1] - meters[i]
+            // The first and the last segment only count from a and up to b
+            let first = span > 0 ? min(1, max(0, (a - meters[i]) / span)) : 0, last = span > 0 ? min(1, max(0, (b - meters[i]) / span)) : 1
+            let t = l2 > 0 ? min(last, max(first, -(ax * dx + ay * dy) / l2)) : 0
             let off = hypot(ax + dx * t, ay + dy * t)
-            if best == nil || off < best!.off { best = (meters[i] + (meters[i + 1] - meters[i]) * t, off) }
+            if best == nil || off < best!.off { best = (meters[i] + span * t, off) }
         }
         return best
     }
