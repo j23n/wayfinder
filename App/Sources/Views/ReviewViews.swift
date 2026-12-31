@@ -512,6 +512,7 @@ struct ReviewerView: View {
             Button("Create an account") {
                 Task { if !(await model.community.createReviewer(String(name.prefix(Mangrove.longestName)))) { problem = "The account’s key can’t be kept on this device." } }
             }
+            .foregroundStyle(Theme.transit)
         } header: {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Post reviews with stars and pictures. No email address or password needed.").font(.subheadline).foregroundStyle(Theme.muted)
@@ -522,9 +523,9 @@ struct ReviewerView: View {
         Section {
             if asksForKey {
                 SecureField("Password from mangrove.reviews", text: $key).autocorrectionDisabled().textInputAutocapitalization(.never).textContentType(.password)
-                Button { use(key) } label: { HStack { Text("Use it"); if isBusy { Spacer(); ProgressView() } } }.disabled(key.isEmpty || isBusy)
-                Button("Choose a file") { isPicking = true }.disabled(isBusy)
-            } else { Button("Use the account I have") { asksForKey = true } }
+                Button { use(key) } label: { HStack { Text("Use it"); if isBusy { Spacer(); ProgressView() } } }.foregroundStyle(Theme.transit).disabled(key.isEmpty || isBusy)
+                Button("Choose a file") { isPicking = true }.foregroundStyle(Theme.transit).disabled(isBusy)
+            } else { Button("Use the account I have") { asksForKey = true }.foregroundStyle(Theme.transit) }
         }
     }
 

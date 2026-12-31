@@ -1,9 +1,11 @@
 import CoreLocation
 import CryptoKit
 import Foundation
+import ImageIO
 import Synchronization
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 import WayfinderKit
 @testable import Wayfinder
 
@@ -64,6 +66,22 @@ import WayfinderKit
         #expect(community.reviews(of: cafe).map(\.text) == ["", "Quiet"])
         #expect(community.reviews(of: cafe).first?.stars == 4)
         #expect(community.reviews(of: .point(cafe.coordinate, name: "Café")).isEmpty)
+    }
+
+    @Test func picturesDontSayWhereTheyWereTaken() async throws {
+        let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { UIColor.red.setFill(); $0.fill(CGRect(origin: .zero, size: size)) }
+        let photo = NSMutableData(), file = try #require(CGImageDestinationCreateWithData(photo, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(file, try #require(drawn.cgImage), [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 44.5, kCGImagePropertyGPSLatitudeRef: "N"]] as CFDictionary)
+        #expect(CGImageDestinationFinalize(file))
+        func properties(_ data: Data) throws -> [CFString: Any] {
+            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+            return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        }
+        #expect(try properties(photo as Data)[kCGImagePropertyGPSDictionary] != nil)
+        let small = try properties(try #require(await Pictures.reduced(photo as Data)))
+        #expect(small[kCGImagePropertyGPSDictionary] == nil && small[kCGImagePropertyPixelWidth] as? Int == 1000 && small[kCGImagePropertyPixelHeight] as? Int == 500)
     }
 
     @Test func postsToMangroveAndDeletes() async throws {
