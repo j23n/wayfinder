@@ -12,6 +12,7 @@ struct PlaceView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 buttons.padding(.bottom, 14)
+                if !hasMap { Text("There’s no offline map here yet, so no directions. You can save this place for later.").font(.subheadline).foregroundStyle(Theme.muted).padding(.bottom, 14) }
                 facts
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
@@ -20,6 +21,8 @@ struct PlaceView: View {
             .padding(.bottom, 40)
         }
     }
+
+    private var hasMap: Bool { model.hasMap(at: place.coordinate) }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -32,7 +35,7 @@ struct PlaceView: View {
             }
             Spacer(minLength: 0)
             Menu {
-                Button("Directions from here", systemImage: "mappin.and.ellipse") { model.directions(from: place) }
+                if hasMap { Button("Directions from here", systemImage: "mappin.and.ellipse") { model.directions(from: place) } }
                 ShareLink(item: URL(string: "https://www.openstreetmap.org/?mlat=\(place.coordinate.lat)&mlon=\(place.coordinate.lon)#map=18/\(place.coordinate.lat)/\(place.coordinate.lon)") ?? .documentsDirectory)
             } label: { Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold)) }
                 .buttonStyle(RoundButton())
@@ -48,7 +51,7 @@ struct PlaceView: View {
     private var buttons: some View {
         let isSaved = model.store.saved.list(of: place.id) != nil
         return HStack(spacing: 8) {
-            Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main).frame(minWidth: 132)
+            if hasMap { Button { model.directions(to: place) } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.diamond.fill") }.buttonStyle(BoxButton.main).frame(minWidth: 132) }
             Button { model.toggleSaved(place) } label: { Label(isSaved ? "Saved" : "Save", systemImage: isSaved ? "bookmark.fill" : "bookmark") }
                 .buttonStyle(BoxButton(ink: isSaved ? Theme.accent : Theme.ink))
             if place.isOnOpenStreetMap, place.kind.group != "place" { Button { model.review(place) } label: { Label("Review", systemImage: "square.and.pencil") }.buttonStyle(BoxButton()) }

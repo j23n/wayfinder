@@ -71,6 +71,18 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    @MainActor func testTownWithoutAMap() {
+        look(at: "Bologna")
+        search("Florence")
+        let town = button(startingWith: "1, Firenze")
+        XCTAssertTrue(town.waitForExistence(timeout: 10))
+        picture("08-town-results", after: 3)
+        town.tap()
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Directions"].exists)
+        picture("09-town-without-map", after: 3)
+    }
+
     @MainActor func testDirections() {
         look(at: "Bologna")
         search("Giardini Margherita")

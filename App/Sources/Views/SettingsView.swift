@@ -205,6 +205,7 @@ private struct AboutView: View {
             Section("Map data") {
                 if let url = URL(string: "https://www.openstreetmap.org/copyright") { Link("© OpenStreetMap contributors", destination: url) }
                 LabeledContent("License", value: "ODbL 1.0")
+                if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with names from Esri Community Maps and LINZ, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }
             Section("Timetables") {

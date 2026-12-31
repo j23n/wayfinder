@@ -102,6 +102,12 @@ final class AppModel {
     /// Where distances are measured from.
     var center: Coordinate { here ?? area?.info.start.coordinate ?? Coordinate(lat: 0, lon: 0) }
 
+    /// Whether an offline map covers a point. Search also finds towns that none covers.
+    func hasMap(at c: Coordinate) -> Bool { library.pack(at: c) != nil }
+
+    /// Without an offline map there are only borders and large cities to see, so the map stays far away.
+    private func zoom(at c: Coordinate) -> Double? { hasMap(at: c) ? nil : 6 }
+
     /// "10 min walk", or the distance when that's a long walk.
     func away(_ meters: Double) -> String {
         let minutes = max(1, Int((meters * 1.3 / 80).rounded()))
@@ -216,7 +222,7 @@ final class AppModel {
         if let pack = library.pack(at: place.coordinate) { change(to: pack) }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
         if size != .middle { size = .middle }
-        move(.go(place.coordinate, zoom: nil))
+        move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
     }
 
     func openLayers() {
@@ -242,13 +248,13 @@ final class AppModel {
         switch screen {
         case .home:
             size = query.isEmpty ? .bar : .middle
-            if was != .layers { query.isEmpty ? move(.go(was.place?.coordinate ?? center, zoom: nil)) : showResults() }
+            if was != .layers { query.isEmpty ? move(.go(was.place.map(\.coordinate).flatMap { hasMap(at: $0) ? $0 : nil } ?? center, zoom: nil)) : showResults() }
         case .directions:
             size = .middle
             showTrip()
         case .place(let p):
             size = .middle
-            move(.go(p.coordinate, zoom: nil))
+            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
         default: size = .middle
         }
@@ -303,7 +309,7 @@ final class AppModel {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let area else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = center, places = area.places, zone = zone, others = library.packs.filter { $0.id != area.id }.map(\.places)
+        let origin = center, places = area.places, zone = zone, others = library.packs.filter { $0.id != area.id }.map(\.places), maps = library.packs.map(\.info.box)
         searching = Task {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
@@ -312,7 +318,8 @@ final class AppModel {
                 // Another map can have the town of that name, or the only place that fits
                 let away = others.map { $0.search(text, from: origin, zone: zone) }
                 let towns = away.flatMap { $0 }.filter { $0.place.kind.group == "place" && $0.place.name.compare(text, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-                return found.isEmpty ? away.first { !$0.isEmpty } ?? [] : towns + found
+                let known = found.isEmpty ? away.first { !$0.isEmpty } ?? [] : towns + found
+                return Towns.world?.add(to: known, asked: text, reading: places.read(text), from: origin, outside: maps) ?? known
             }.value
             guard !Task.isCancelled else { return }
             hits = found
@@ -324,7 +331,7 @@ final class AppModel {
     private func showResults() {
         guard screen == .home, !shown.isEmpty else { return }
         // The first few: one far away shouldn't zoom the map out
-        if let one = shown.first, one.distance > 50000 { move(.go(one.place.coordinate, zoom: 13)); return }
+        if let one = shown.first, one.distance > 50000 { move(.go(one.place.coordinate, zoom: zoom(at: one.place.coordinate) ?? 13)); return }
         let first = shown.prefix(8), near = first.filter { $0.distance < max(1500, (first.first?.distance ?? 0) * 3) }
         move(.show((near.isEmpty ? Array(first) : Array(near)).map(\.place.coordinate), maxZoom: 16))
     }
