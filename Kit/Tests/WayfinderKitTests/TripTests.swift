@@ -13,7 +13,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 @Suite struct TripTests {
     @Test func readsAWalk() throws {
         let t = try trip("walk", .walk)
-        #expect(abs(t.meters - 1965) < 20 && t.steps.count == 21)
+        #expect(abs(t.meters - 1965) < 20 && t.steps.count == 20)
         #expect(t.steps.first?.sign == .start && t.steps.last?.sign == .arrive && t.steps.last?.text == "Arrive at Giardini Margherita")
         #expect(t.steps.allSatisfy { !$0.text.hasSuffix(".") })
         #expect(t.ways.isEmpty && t.limits.isEmpty)
@@ -152,6 +152,19 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let d = t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2027-01-13 09:00"))
         #expect(d.count == 12)
         #expect(zip(d, d.dropFirst()).allSatisfy { $0.time <= $1.time })
+    }
+
+    @Test func walksTakeTheTimeTheyReallyTake() throws {
+        let now = date("2027-01-13 09:00")
+        let j = try #require(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5308, 11.2927), "2027-01-13 09:00").first)
+        let lastWalk = j.legs.count - 1
+        var late = 0.0
+        let same = try #require(j.timed(walks: [lastWalk: 600], notBefore: now, late: &late))
+        guard case .ride(_, _, let stops, _) = same.legs[lastWalk - 1], let off = stops.last else { Issue.record("no ride before the last walk"); return }
+        #expect(late == 0 && same.arrive == off.time.addingTimeInterval(600))
+        #expect(abs(Trip(same, to: "Airport", zone: rome).steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
+        // An hour to the stop is too long for this bus
+        #expect(j.timed(walks: [0: 3600], notBefore: now, late: &late) == nil && late > 1800)
     }
 
     @Test func aJourneyIsATrip() throws {

@@ -31,6 +31,41 @@ public struct Journey: Hashable, Sendable {
     public var walking: Double { legs.reduce(0) { if case .walk(_, _, _, let m, _) = $1 { $0 + m } else { $0 } } }
 }
 
+extension Journey {
+    /// The same journey with the time that its walks really take, by their place among the legs. The search only knows
+    /// about how far apart two stops are. Nil when a ride can't be reached any more: then `late` has by how much.
+    public func timed(walks: [Int: TimeInterval], notBefore now: Date, late: inout TimeInterval) -> Journey? {
+        var out = self
+        for (i, leg) in legs.enumerated() {
+            guard case .walk(let a, let b, let name, let meters, _) = leg, let seconds = walks[i] else { continue }
+            out.legs[i] = .walk(from: a, to: b, toName: name, meters: meters, seconds: seconds)
+        }
+        var clock: Date?, walked = 0.0
+        for leg in out.legs {
+            switch leg {
+            case .walk(_, _, _, _, let seconds): walked += seconds
+            case .ride(_, _, let stops, _):
+                guard let first = stops.first, let last = stops.last else { continue }
+                if let clock {
+                    if clock.addingTimeInterval(walked) > first.time { return nil }
+                } else {
+                    out.leave = first.time.addingTimeInterval(-walked)
+                    // Half a minute is nothing to miss a bus for
+                    let missed = now.timeIntervalSince(out.leave)
+                    if missed > 30 {
+                        late = max(late, missed)
+                        return nil
+                    }
+                }
+                (clock, walked) = (last.time, 0)
+            }
+        }
+        guard let clock else { return self }
+        out.arrive = clock.addingTimeInterval(walked)
+        return out
+    }
+}
+
 /// One area's timetable, and the journey search in it.
 ///
 /// The search is RAPTOR (Delling, Pajor and Werneck, 2012): round by round, it finds the earliest arrival at every

@@ -13,7 +13,7 @@ struct GuidanceView: View {
                     if guide.progress.hasArrived { arrived } else {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(Units.duration(guide.progress.secondsLeft)).font(.title2.bold())
+                                Text(Units.duration(left(guide))).font(.title2.bold())
                                 Text("\(model.settings.units.distance(guide.progress.left)) left, arrive \(Units.clock(arrival(guide), in: model.zone))").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             Spacer(minLength: 0)
@@ -35,7 +35,13 @@ struct GuidanceView: View {
         }
     }
 
-    private func arrival(_ guide: Guide) -> Date { !model.isPreview ? guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) : guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
+    /// With a timetable, waiting for the next bus takes time too.
+    private func left(_ guide: Guide) -> TimeInterval {
+        guard !model.isPreview, let arrive = guide.trip.arrive else { return guide.progress.secondsLeft }
+        return max(0, arrive.timeIntervalSinceNow)
+    }
+
+    private func arrival(_ guide: Guide) -> Date { guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
 
     private func bar(_ guide: Guide) -> some View {
         GeometryReader { g in

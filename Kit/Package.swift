@@ -12,12 +12,12 @@ let package = Package(
             name: "WayfinderKit",
             dependencies: [
                 .target(name: "CSQLite", condition: .when(platforms: [.linux])),
-                "CZlib",
+                "CWayfinderZlib",
             ],
             resources: [.copy("Resources/kinds.json")]
         ),
         .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
-        .systemLibrary(name: "CZlib", providers: [.apt(["zlib1g-dev"])]),
+        .systemLibrary(name: "CWayfinderZlib", providers: [.apt(["zlib1g-dev"])]),
         .testTarget(name: "WayfinderKitTests", dependencies: ["WayfinderKit"], resources: [.copy("Answers")]),
     ]
 )

@@ -13,7 +13,7 @@ public struct Units: Hashable, Sendable {
             if m >= 300 { return String(format: m >= 16093 ? "%.0f mi" : "%.1f mi", m / 1609.344) }
             return "\(Int((m * 3.28084 / 50).rounded()) * 50) ft"
         }
-        if m >= 995 { return String(format: m >= 9950 ? "%.0f km" : "%.1f km", m / 1000) }
+        if m >= 975 { return String(format: m >= 9950 ? "%.0f km" : "%.1f km", m / 1000) }
         return "\(m < 100 ? Int((m / 10).rounded()) * 10 : Int((m / 50).rounded()) * 50) m"
     }
 

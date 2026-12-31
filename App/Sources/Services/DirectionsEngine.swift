@@ -28,16 +28,25 @@ actor DirectionsEngine {
         guard q.mode == .transit else { return [try street(q, in: pack)] }
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: pack.info.timezone) ?? .current
-        let journeys = timetable.journeys(from: q.from, to: q.to, leaving: q.leaving)
-        guard !journeys.isEmpty else { throw DirectionsProblem.noWay }
-        return journeys.map { j in
-            var walks: [Int: Trip] = [:]
-            for (i, leg) in j.legs.enumerated() {
-                guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
-                walks[i] = try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack)
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], late = 0.0
+        func look(leaving: Date) {
+            for j in timetable.journeys(from: q.from, to: q.to, leaving: leaving) {
+                var walks: [Int: Trip] = [:]
+                for (i, leg) in j.legs.enumerated() {
+                    guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
+                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
+                    known[[a, b]] = walks[i]
+                }
+                guard let timed = j.timed(walks: walks.mapValues(\.seconds), notBefore: q.leaving, late: &late) else { continue }
+                let trip = Trip(timed, to: q.name, walks: walks, zone: zone)
+                if !found.contains(trip) { found.append(trip) }
             }
-            return Trip(j, to: q.name, walks: walks, zone: zone)
         }
+        look(leaving: q.leaving)
+        // The way to the stop takes longer than the search thought: look at what comes next
+        if found.count < 3, late > 0 { look(leaving: q.leaving.addingTimeInterval(late.rounded(.up) + 60)) }
+        guard !found.isEmpty else { throw DirectionsProblem.noWay }
+        return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
     }
 
     private func street(_ q: Question, in pack: Pack) throws -> Trip {

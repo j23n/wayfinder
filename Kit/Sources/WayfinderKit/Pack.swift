@@ -1,4 +1,4 @@
-import CZlib
+import CWayfinderZlib
 import Foundation
 
 /// What manifest.json says about an area's offline map.

@@ -226,6 +226,12 @@ public enum Directions {
                 steps[steps.count - 1].seconds += m.time
                 continue
             }
+            // Nobody notices going straight on for a few steps
+            if sign(m) == .straight, next - at < 8, !steps.isEmpty {
+                steps[steps.count - 1].meters += next - at
+                steps[steps.count - 1].seconds += m.time
+                continue
+            }
             let lanes = (m.lanes ?? []).map { l in
                 Lane(arrows: Lane.Arrow.allCases.filter { (l.directions ?? 0) & $0.rawValue != 0 }, isGood: (l.active ?? 0) | (l.valid ?? 0) != 0)
             }
@@ -326,6 +332,7 @@ extension Trip {
             }
             return length - before
         }
+        var clock = journey.leave
         for (i, leg) in journey.legs.enumerated() {
             let at = length
             switch leg {
@@ -334,7 +341,8 @@ extension Trip {
                 if meters < 25, !isLast { continue }
                 let street = walks[i]
                 let m = append([a] + (street?.path.points ?? []) + [b])
-                steps.append(Step(sign: .straight, text: "Walk to " + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: street?.seconds ?? seconds))
+                steps.append(Step(sign: .straight, text: "Walk to " + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds))
+                clock += seconds
             case .ride(let line, let headsign, let stops, let path):
                 guard let first = stops.first, let last = stops.last else { continue }
                 let m = append(path)
@@ -342,7 +350,9 @@ extension Trip {
                 rides.append(Stretch(from: at, to: length, value: line))
                 steps.append(Step(sign: .ride(mode: line.mode), text: label + (headsign.isEmpty ? "" : " towards " + headsign),
                                   detail: "Leaves " + Units.clock(first.time, in: zone) + " from " + first.name + ", get off at " + last.name, at: at, meters: m,
-                                  seconds: last.time.timeIntervalSince(first.time), line: line, stops: stops))
+                                  // With the wait before it
+                                  seconds: last.time.timeIntervalSince(clock), line: line, stops: stops))
+                clock = last.time
             }
         }
         steps.append(Step(sign: .arrive, text: "Arrive at " + name, at: length, meters: 0, seconds: 0))
