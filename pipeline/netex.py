@@ -11,14 +11,17 @@ import datetime
 import gzip
 import io
 import json
+import math
 import re
 import sys
+import tempfile
 import zipfile
 from xml.etree.ElementTree import iterparse
 
 CATALOG = "https://www.cciss.it/nap/mmtis/public/catalog/Dataset"
 ASSET = "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/{}/checkedResource"
 TYPES = {"tram": 0, "metro": 1, "rail": 2, "bus": 3, "coach": 3, "trolleyBus": 3, "water": 4, "ferry": 4, "cableway": 6, "funicular": 7}
+NEAR = 100  # Meters from a stop to the line that goes there
 MOST = 366  # Days since an operator last sent its file. An older one may still claim to be valid
 
 
@@ -55,13 +58,17 @@ def to_gtfs(source, target):
     operators, lines, stops, patterns, points, links, periods, types, trips = {}, {}, {}, {}, {}, {}, {}, {}, 0
     with open(source, "rb") as f:
         packed = f.read(2) == b"\x1f\x8b"
-    with (gzip.open if packed else open)(source, "rb") as f, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+    with (gzip.open if packed else open)(source, "rb") as f, tempfile.TemporaryFile("w+", encoding="utf-8") as later, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         # The times are too many to keep
         times, journeys = io.TextIOWrapper(z.open("stop_times.txt", "w", force_zip64=True), "utf-8", newline=""), []
         write = csv.writer(times, lineterminator="\n")
         write.writerow(["trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence", "pickup_type", "drop_off_type"])
-        later = []
-        for _, e in iterparse(f):
+        above = []
+        for event, e in iterparse(f, ("start", "end")):
+            if event == "start":
+                above.append(e)
+                continue
+            above.pop()
             tag, id_ = e.tag.rpartition("}")[2], e.get("id")
             if tag == "Operator":
                 operators[id_] = text(e, "Name") or text(e, "ShortName")
@@ -91,12 +98,15 @@ def to_gtfs(source, target):
                 if points:
                     trips += write_times(write, id_, row, points, stops)
                 else:
-                    later.append((id_, row))
+                    later.write(json.dumps([id_, row]) + "\n")
             elif tag not in ("PublicationDelivery", "dataObjects", "CompositeFrame", "frames"):
                 continue
             e.clear()
-        for id_, row in later:
-            trips += write_times(write, id_, row, points, stops)
+            if above:
+                above[-1].remove(e)  # Even empty ones are too many to keep
+        later.seek(0)
+        for line in later:
+            trips += write_times(write, *json.loads(line), points, stops)
         times.close()
         if not trips:
             raise ValueError("it has no trips")
@@ -129,20 +139,35 @@ def to_gtfs(source, target):
                     on |= {start + datetime.timedelta(days=i) for i, bit in enumerate(bits) if bit == "1"}
             dates += [[service, f"{d:%Y%m%d}", 1] for d in sorted(on)]
         table("calendar_dates", ["service_id", "date", "exception_type"], dates)
-        shapes = []
-        for id_, (_, order) in patterns.items():
-            line = []
-            for _, stop, link in order[:-1]:
-                here = links.get(link)
-                if not here or stop not in stops:
-                    line = []
-                    break
-                # Some write the latitude first
-                _, lat, lon = stops[stop]
-                turned = abs(here[0][0] - lat) + abs(here[0][1] - lon) < abs(here[0][1] - lat) + abs(here[0][0] - lon)
-                line += [p if turned else p[::-1] for p in here[1 if line else 0:]]
-            shapes += [[id_, *p, i] for i, p in enumerate(line)]
-        table("shapes", ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"], shapes)
+        with io.TextIOWrapper(z.open("shapes.txt", "w", force_zip64=True), "utf-8", newline="") as out:
+            write, ready = csv.writer(out, lineterminator="\n"), {}
+            write.writerow(["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"])
+            for id_, (_, order) in patterns.items():
+                line = []
+                for (_, stop, link), (_, to, _) in zip(order, order[1:]):
+                    if not links.get(link) or stop not in stops or to not in stops:
+                        line = []
+                        break
+                    if link not in ready:
+                        ready[link] = between(links[link], stops[stop][1:], stops[to][1:])
+                    line += ready[link][1 if line else 0:]
+                write.writerows([id_, *p, i] for i, p in enumerate(line))
+
+
+def between(line, a, b):
+    """The part of a line from one stop to the next. Some have the whole route there, and some the longitude first."""
+    apart = lambda p, q: math.hypot(p[0] - q[0], (p[1] - q[1]) * math.cos(math.radians(a[0]))) * 111200
+    if apart(line[0][::-1], a) < apart(line[0], a):
+        line = [p[::-1] for p in line]
+    if apart(line[0], a) < NEAR and apart(line[-1], b) < NEAR:
+        return line
+    best, start = None, None
+    for i, p in enumerate(line):
+        if apart(p, a) < NEAR:
+            start = i
+        if start is not None and i > start and apart(p, b) < NEAR and (not best or i - start < best[1] - best[0]):
+            best = start, i
+    return line[best[0]:best[1] + 1] if best else [a, b]
 
 
 def write_times(write, trip, row, points, stops):
