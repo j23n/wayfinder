@@ -92,8 +92,12 @@ public struct Trait: Sendable, Identifiable {
 
 /// Comparing what people type with what the map says: no accents, no capitals, no punctuation.
 public enum Words {
+    private static let english = Locale(identifier: "en")
+
     public static func fold(_ s: String) -> String {
-        s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en")).lowercased().replacingOccurrences(of: "ß", with: "ss")
+        // Most names are plain, and Foundation takes many times as long
+        if s.utf8.allSatisfy({ $0 < 128 }) { return s.lowercased() }
+        return s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: english).lowercased().replacingOccurrences(of: "ß", with: "ss")
     }
 
     public static func split(_ s: String) -> [String] {
