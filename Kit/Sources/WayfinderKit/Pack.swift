@@ -24,6 +24,12 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var date: String
     public var sizes: [String: Int]
     public var timetables: [Timetable.Feed]
+    /// The day the timetable was built, which is the first one it has.
+    public var timetablesFrom: String?
+
+    enum CodingKeys: String, CodingKey {
+        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from"
+    }
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }
     public var bytes: Int { sizes.values.reduce(0, +) }
@@ -99,7 +105,7 @@ public final class Pack: Sendable, Identifiable {
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
         } catch { throw Problem.damaged("\(error)") }
         timetable = info.sizes["timetable"] == nil ? nil
-            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, timezone: TimeZone(identifier: info.timezone) ?? .current)
+            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
     }
 
     /// The size of a file, or of all files in a folder.

@@ -80,11 +80,13 @@ public final class Timetable: @unchecked Sendable {
     public typealias Walks = (_ place: Coordinate, _ others: [Coordinate], _ back: Bool) -> [TimeInterval?]
 
     public let feeds: [Feed]
+    /// The first day that it has trips for, if the map says it.
+    private let first: Date?
     private let calendar: Calendar
     /// nigiri only reads it, so every thread can.
     private let timetable: OpaquePointer
 
-    public init(folder: URL, feeds: [Feed], timezone: TimeZone) throws {
+    public init(folder: URL, feeds: [Feed], from: String? = nil, timezone: TimeZone) throws {
         var problem = [CChar](repeating: 0, count: 300)
         guard let t = wt_open(folder.path, &problem, Int32(problem.count)) else {
             throw Pack.Problem.damaged(String(decoding: problem.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
@@ -94,6 +96,7 @@ public final class Timetable: @unchecked Sendable {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = timezone
         calendar = c
+        first = from.flatMap { Self.day($0, in: c) }
     }
 
     deinit { wt_close(timetable) }
@@ -106,17 +109,23 @@ public final class Timetable: @unchecked Sendable {
         return (main.isEmpty ? feeds : main).map(\.last).min()
     }
 
-    /// How many weeks to look back for a day after the first timetable has ended, so that every operator's lines are there.
-    private func weeksPast(_ date: Date) -> Int {
-        guard let last else { return 0 }
-        let p = last.split(separator: "-").compactMap { Int($0) }
-        guard p.count == 3, let end = calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) else { return 0 }
-        let days = calendar.dateComponents([.day], from: end, to: calendar.startOfDay(for: date)).day ?? 0
-        return max(0, (days + 6) / 7)
+    private static func day(_ name: String, in calendar: Calendar) -> Date? {
+        let p = name.split(separator: "-").compactMap { Int($0) }
+        return p.count == 3 ? calendar.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) : nil
     }
 
-    /// Whether a day is after the last one that every timetable was published for, so that its times are those of the last weeks.
-    public func isPast(_ date: Date) -> Bool { weeksPast(date) > 0 }
+    private func days(from a: Date, to b: Date) -> Int { calendar.dateComponents([.day], from: a, to: calendar.startOfDay(for: b)).day ?? 0 }
+
+    /// How many weeks to look back for a day after the first timetable has ended, so that every operator's lines are there.
+    /// Never to before the timetable begins, where there is nothing.
+    private func weeksPast(_ date: Date) -> Int {
+        guard let last, let end = Self.day(last, in: calendar) else { return 0 }
+        let weeks = max(0, (days(from: end, to: date) + 6) / 7)
+        return first.map { max(0, min(weeks, days(from: $0, to: date) / 7)) } ?? weeks
+    }
+
+    /// Whether a day is after the last one that every timetable was published for, so that some of its times are those of earlier weeks.
+    public func isPast(_ date: Date) -> Bool { last.flatMap { Self.day($0, in: calendar) }.map { days(from: $0, to: date) > 0 } ?? false }
 
     private func shift(_ date: Date, weeks: Int) -> Date { calendar.date(byAdding: .day, value: weeks * 7, to: date) ?? date }
 
