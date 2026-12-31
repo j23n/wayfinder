@@ -20,7 +20,7 @@ struct SettingsView: View {
                     if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix place information", model.community.mapper) } }
                 }
                 Section("Saved places") {
-                    NavigationLink { ListsView() } label: { LabeledContent("Lists", value: "\(model.store.saved.lists.count)") }
+                    NavigationLink("Import and export") { TransferView() }
                     NavigationLink { SyncPage() } label: {
                         if let sync = model.sync.model { SyncStatusRow(model: sync) } else { Text("Sync") }
                     }
@@ -223,12 +223,10 @@ private struct MapDetail: View {
     }
 }
 
-private struct ListsView: View {
+/// Takes saved places in and out.
+private struct TransferView: View {
     @Environment(AppModel.self) private var model
-    @State private var isNaming = false
     @State private var isImporting = false
-    @State private var name = ""
-    @State private var renamed: SavedList?
     @State private var message = ""
 
     var body: some View {
@@ -238,29 +236,13 @@ private struct ListsView: View {
                 SyncOfferView(model: sync)
             }
             Section {
-                ForEach(model.store.saved.lists) { list in
-                    let count = model.store.saved.places(in: list).count
-                    LabeledContent(list.name, value: count == 1 ? "1 place" : "\(count) places")
-                        .swipeActions {
-                            if model.store.saved.lists.count > 1 { Button("Delete", role: .destructive) { model.store.saved.remove(list) } }
-                            Button("Rename") { renamed = list; name = list.name; isNaming = true }
-                        }
-                }
-                Button("New list…") { renamed = nil; name = ""; isNaming = true }.foregroundStyle(Theme.transit)
-            }
-            Section {
                 Button("Import places…") { isImporting = true }.foregroundStyle(Theme.transit)
                 if !model.store.saved.all.isEmpty { ShareLink("Export places", item: Export(saved: model.store.saved), preview: SharePreview("Wayfinder places")).labelStyle(.titleOnly).foregroundStyle(Theme.transit) }
             } footer: { Text("Reads GeoJSON and KML, from this app and others.") }
         }
         .foregroundStyle(Theme.ink)
-        .navigationTitle("Lists")
+        .navigationTitle("Import and export")
         .navigationBarTitleDisplayMode(.inline)
-        .alert(renamed == nil ? "New list" : "Rename list", isPresented: $isNaming) {
-            TextField("Name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { if let renamed { model.store.saved.rename(renamed, to: name) } else { model.store.saved.add(listNamed: name) } }
-        }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, .xml, UTType(filenameExtension: "geojson") ?? .json, UTType(filenameExtension: "kml") ?? .xml]) { result in
             guard case .success(let url) = result else { return }
             let open = url.startAccessingSecurityScopedResource()

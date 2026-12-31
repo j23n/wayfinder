@@ -34,10 +34,10 @@ The `ground` layer is the area's land and sea (`sea` is 1), from the coast in Op
 
 ## The world around the maps
 
-`world.py` makes the world around the maps, two files in `App/Resources/Style` that are in git. It only has to run again when it changes. It needs `pip install numpy scipy pillow shapely pyshp`.
+`world.py` makes the world around the maps, two files in `App/Resources/Style` that are in git. It only has to run again when it changes. It needs `pip install numpy scipy pillow contourpy shapely pyshp mapbox-vector-tile`.
 
 - `world.json.gz` has the coasts, borders, rivers, lakes and names from [Natural Earth](https://www.naturalearthdata.com).
-- `heights.mbtiles` has pictures of the land in steps of height, up to zoom 6, from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Settings, About has the credits that they ask for.
+- `heights.mbtiles` has the land in steps of height, as shapes in vector tiles up to zoom 6, from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Settings, About has the credits that they ask for.
 
 The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
 

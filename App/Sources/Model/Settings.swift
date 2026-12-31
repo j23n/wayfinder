@@ -10,7 +10,13 @@ final class Settings {
     var isVoiceOn: Bool { didSet { defaults.set(isVoiceOn, forKey: "voice") } }
     var options: RouteOptions { didSet { defaults.set(try? JSONEncoder().encode(options), forKey: "routeOptions") } }
     var overlays: Set<Overlay> { didSet { defaults.set(overlays.map(\.rawValue).sorted(), forKey: "overlays") } }
-    var showsSaved: Bool { didSet { defaults.set(showsSaved, forKey: "showsSaved") } }
+    /// Which lists' pins are on the map.
+    var shownLists: ShownLists {
+        didSet {
+            defaults.set(shownLists.isOn, forKey: "showsSaved")
+            defaults.set(shownLists.hidden.sorted(), forKey: "hiddenLists")
+        }
+    }
     /// Whether maps may be downloaded without Wi-Fi.
     var usesMobileData: Bool { didSet { defaults.set(usesMobileData, forKey: "mobileData") } }
     /// Where the person posts reviews, if they have the account for it.
@@ -31,7 +37,7 @@ final class Settings {
         isVoiceOn = defaults.object(forKey: "voice") as? Bool ?? true
         options = defaults.data(forKey: "routeOptions").flatMap { try? JSONDecoder().decode(RouteOptions.self, from: $0) } ?? RouteOptions()
         overlays = Set((defaults.stringArray(forKey: "overlays") ?? []).compactMap(Overlay.init))
-        showsSaved = defaults.object(forKey: "showsSaved") as? Bool ?? true
+        shownLists = ShownLists(isOn: defaults.object(forKey: "showsSaved") as? Bool ?? true, hidden: Set(defaults.stringArray(forKey: "hiddenLists") ?? []))
         usesMobileData = defaults.bool(forKey: "mobileData")
         reviewsOnMangrove = defaults.object(forKey: "reviewsOnMangrove") as? Bool ?? true
         reviewsOnCartes = defaults.object(forKey: "reviewsOnCartes") as? Bool ?? true

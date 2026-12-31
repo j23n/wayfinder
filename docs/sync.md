@@ -2,7 +2,7 @@
 
 Saved places and lists stay the same on all of a person's devices once they turn on Sync in the settings. [SyncKit](https://github.com/j23n/synckit) does the sync and all of the encryption: its [FORMAT.md](https://github.com/j23n/synckit/blob/main/docs/FORMAT.md) says what is in the store and who can learn what. This page says what Wayfinder puts into it.
 
-Maps, settings, accounts and searches don't sync. Reviews are in the person's AT Protocol account, not here.
+Maps, settings, accounts and searches don't sync, and neither does which lists the map hides. Reviews are in the person's AT Protocol account, not here.
 
 ## Two copies
 
@@ -21,10 +21,12 @@ While a device that just joined fetches the library, nothing is exchanged. What 
 
 | Entity | Name | Holds |
 | --- | --- | --- |
-| `place` | The place's ID, such as `place:n123` for an OpenStreetMap node | `place`: the place as JSON, as the map had it. `list`: the ID of its list. `added`: seconds since 1970 |
-| `list` | A random UUID, or `want-to-go` for the list that every device starts with | `id`, `name`, `added` |
+| `place` | The place's ID, such as `place:n123` for an OpenStreetMap node | `place`: the place as JSON, as the map had it. `list`: the ID of its list. `added`: seconds since 1970. `name`: the person's own name for it, if they gave it one, and empty once they took it away |
+| `list` | A random UUID, or `want-to-go` for the list that every device starts with | `id`, `name`, `added`. `color`: the name of its pins' color, such as `teal`, if one was chosen |
 
 A place's ID is a natural key, so two devices that save the same place have one. SyncKit allows only a few characters in a name: the others are written as `_` and their bytes in hexadecimal. All keys are at the root of the document, so no container needs a `Genesis`.
+
+`name` of a place and `color` came later. A version of the app without them leaves them as they are, and shows neither.
 
 ## Conflicts
 

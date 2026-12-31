@@ -31,19 +31,19 @@ struct SyncDocuments: Sendable {
     func read() async throws -> Saved {
         let lists = try await engine.readAll(engine.entities(kind: Self.listKind)) { _, document -> SavedList? in
             guard let id = try document.text("id"), let name = try document.text("name"), let added = try document.date("added") else { return nil }
-            return SavedList(id: id, name: name, added: added)
+            return try SavedList(id: id, name: name, added: added, color: document.text("color"))
         }
         let places = try await engine.readAll(engine.entities(kind: Self.placeKind)) { _, document -> SavedPlace? in
             guard let list = try document.text("list"), let added = try document.date("added"), let text = try document.text("place"),
                   let place = try? JSONDecoder().decode(Place.self, from: Data(text.utf8)) else { return nil }
-            return SavedPlace(place: place, list: list, added: added)
+            return try SavedPlace(place: place, list: list, added: added, ownName: document.text("name"))
         }
         return Saved(lists: lists.compactMap { $0 ?? nil }, places: places.compactMap { $0 ?? nil })
     }
 
     func title(of id: EntityID) async -> String? {
         try? await engine.read(id) { document in
-            if let name = try document.text("name") { return name }
+            if let name = try document.text("name"), !name.isEmpty { return name }
             return try document.text("place").flatMap { try? JSONDecoder().decode(Place.self, from: Data($0.utf8)).title }
         } ?? nil
     }
@@ -57,6 +57,7 @@ struct SyncDocuments: Sendable {
                 try document.set("id", .String(list.id))
                 try document.set("name", .String(list.name))
                 try document.set("added", .F64(list.added.timeIntervalSince1970))
+                if let color = list.color { try document.set("color", .String(color)) }
             }
         }
         let encoder = JSONEncoder()
@@ -68,6 +69,7 @@ struct SyncDocuments: Sendable {
                 try document.set("place", .String(place))
                 try document.set("list", .String(saved.list))
                 try document.set("added", .F64(saved.added.timeIntervalSince1970))
+                if let name = saved.ownName { try document.set("name", .String(name)) }
             }
         }
         for id in changes.removedLists.compactMap(Self.list) + changes.removedPlaces.compactMap(Self.place) { try await engine.delete(id) }
