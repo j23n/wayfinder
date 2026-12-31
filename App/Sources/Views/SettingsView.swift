@@ -6,10 +6,13 @@ import WayfinderKit
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [Page] = []
+
+    private enum Page { case maps }
 
     var body: some View {
         @Bindable var settings = model.settings
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section("Accounts") {
                     NavigationLink { AccountView() } label: { account("AT Protocol", "To post reviews", model.community.handle.map { "@" + $0 }) }
@@ -22,7 +25,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Offline maps") {
-                    NavigationLink { MapsView() } label: { LabeledContent("Maps", value: size(model.library.bytes)) }
+                    NavigationLink(value: Page.maps) { LabeledContent("Maps", value: size(model.library.bytes)) }
                 }
                 Section {
                     choice("Start directions with", $settings.mode, TravelMode.allCases.map { ($0, $0.label) })
@@ -33,6 +36,11 @@ struct SettingsView: View {
             .foregroundStyle(Theme.ink)
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() } } }
+            .navigationDestination(for: Page.self) { _ in MapsView() }
+        }
+        .onAppear {
+            if model.opensMaps { path = [.maps] }
+            model.opensMaps = false
         }
     }
 
@@ -301,6 +309,19 @@ private struct AboutView: View {
                 if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with data from Microsoft, ODbL 1.0, and Esri Community Maps, LINZ and geoBoundaries, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }
+            Section {
+                Text("ArcticDEM: made from DigitalGlobe imagery, funded under National Science Foundation awards 1043681, 1559691 and 1542736")
+                Text("Australia: © Commonwealth of Australia (Geoscience Australia) 2017")
+                Text("Austria: © offene Daten Österreichs, Digitales Geländemodell (DGM) Österreich")
+                Text("Canada: contains information licensed under the Open Government Licence – Canada")
+                Text("Europe: produced using Copernicus data and information funded by the European Union, EU-DEM layers")
+                Text("Mexico: INEGI, Continental relief, 2016")
+                Text("New Zealand: Copyright 2011 Crown copyright © Land Information New Zealand and the New Zealand Government. All rights reserved")
+                Text("Norway: © Kartverket")
+                Text("United Kingdom: © Environment Agency copyright and/or database right 2015. All rights reserved")
+                Text("United States 3DEP, GMTED2010 and SRTM: courtesy of the U.S. Geological Survey")
+                Text("ETOPO1: U.S. National Oceanic and Atmospheric Administration")
+            } header: { Text("Heights") } footer: { Text("From Terrain Tiles by Mapzen.") }
             Section("Timetables") {
                 Text("ZOU! and Orizo, Licence Ouverte 2.0")
                 Text("TPER and Marconi Express, CC BY 3.0 IT")

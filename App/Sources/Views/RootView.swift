@@ -144,6 +144,7 @@ struct RootView: View {
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 12)
+                if model.isOffMaps { NoMapBar { model.openMaps() }.padding(.horizontal, 12) }
                 if model.size.isLow { NoticeBar() }
             }
             .padding(.leading, left)
@@ -186,6 +187,25 @@ private struct ChoosingPin: View {
         .alignmentGuide(VerticalAlignment.center) { $0[.bottom] }
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+}
+
+/// Says that the map has no more to show here.
+private struct NoMapBar: View {
+    let action: () -> Void
+
+    var body: some View {
+        HStack {
+            Text("No detailed map here").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
+            Spacer()
+            Button("Get maps", action: action).font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 480)
+        .background(.white, in: .rect(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
     }
 }
 

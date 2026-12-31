@@ -9,6 +9,7 @@ import WayfinderKit
 /// network does, so the map never waits for one, and several areas' maps look like one.
 final class PackProtocol: URLProtocol {
     static let host = "wayfinder.map"
+    private static let heights = Bundle.main.resourceURL.flatMap { try? Heights(file: $0.appendingPathComponent("Style/heights.mbtiles")) }
     private static let packs = OSAllocatedUnfairLock<[Pack]>(initialState: [])
 
     /// The maps that tiles come from.
@@ -42,15 +43,15 @@ final class PackProtocol: URLProtocol {
         switch (path.first, path.count) {
         case ("tiles", 4):
             guard let z = Int(path[1]), let x = Int(path[2]), let y = Int(path[3].prefix { $0.isNumber }) else { return nil }
-            for pack in packs.withLock({ $0 }) where pack.covers(z: z, x: x, y: y) {
-                if let tile = pack.tile(z: z, x: x, y: y) { return tile }
-            }
-            return nil
+            return packs.withLock { $0 }.tile(z: z, x: x, y: y)
+        case ("heights", 4):
+            guard let z = Int(path[1]), let x = Int(path[2]), let y = Int(path[3].prefix { $0.isNumber }) else { return nil }
+            return heights?.tile(z: z, x: x, y: y)
         case ("glyphs", 3):
             // The map asks for a list of fonts. The first is ours.
             let font = path[1].split(separator: ",").first.map(String.init) ?? path[1]
             return resource("Glyphs/\(font)/\(path[2])")
-        case ("world.json", 1): return resource("Style/world.json")
+        case ("world.json", 1): return resource("Style/world.json.gz")?.unpacked()
         default: return nil
         }
     }
