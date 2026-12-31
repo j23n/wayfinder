@@ -106,7 +106,7 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one"):
+def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31"):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
@@ -124,7 +124,7 @@ def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one"):
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {}, "timetables": [{"name": "Bus", "last": "2027-03-31"}]}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 
@@ -151,6 +151,11 @@ class Maps(Case):
 
     def test_tiles_gone(self):
         self.assertIn("50 drawn tiles at zoom 14, and 100 before", self.problems(tiles=50))
+
+    def test_older_timetable(self):
+        self.assertEqual(len(self.problems(timetable=b"old", day="2026-12-01")), 1)
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(timetable=b"new", day="2027-01-04"), [])
 
     def test_part_missing(self):
         new = make_map(self.at("new", "town"))

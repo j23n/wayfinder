@@ -256,6 +256,9 @@ def check(new, old, tool=None, today=None):
         left = (datetime.date.fromisoformat(t["last"]) - today).days
         if left < 14:
             notes.append(f"{t['name']}'s timetable {'ended' if left < 0 else 'ends'} on {t['last']}")
+    ages = [x.get("timetables_from", "") if x else "" for x in (info, before)]
+    if ages[0] < ages[1]:
+        problems.append(f"its timetable is from {ages[0] or 'before'}, and the published one from {ages[1]}. Build it again with --only timetable")
     if before and before["bbox"] != info["bbox"]:
         notes.append("the area's box changed, so its size and places aren't compared")
         old_parts = []

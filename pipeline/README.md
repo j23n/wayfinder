@@ -15,7 +15,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 
 | File | What it is | Made by |
 | --- | --- | --- |
-| `manifest.json` | The name, the box, the date of the data and the sizes. `format` is 3 | `build.py` |
+| `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 3 | `build.py` |
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
@@ -67,6 +67,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | Squares of roads | Any that is gone, or that lost half its size |
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
+| The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
 
 The limits come from 19,558 updates of [CoMaps'](https://www.comaps.app) maps: 60 of them shrank by more than 5% or grew by more than 15%. A part that didn't change isn't checked again. The roads need `pip install pyvalhalla`, and `packcheck` needs Swift. `PACKCHECK` may name one that is built.

@@ -245,7 +245,7 @@ def main():
     info = {"format": 3, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], "start": area["start"],
             "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
-            "timetables": ends or old.get("timetables", [])}
+            "timetables": ends or old.get("timetables", []), "timetables_from": datetime.date.today().isoformat() if ends else old.get("timetables_from", "")}
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")
