@@ -21,6 +21,7 @@ MapLibre, ValhallaMobile, nigiri, opening-hours-rs, SyncKit and the Automerge th
 - nigiri, the search in timetables, is a copy in `Kit/Sources/CNigiri/nigiri`, because it has no Swift package. Never edit the copy. `update.sh` next to it takes a newer one, and then the maps' timetables have to be built again with the same version.
 - opening-hours-rs is a Rust library, which Xcode can't build. `Kit/OpeningHours` has its C functions, and `build.sh` there makes the libraries in `Kit/Binaries`, which are in git. Run it after a change to that folder, and commit both together.
 - Look for an established tool before writing something that maps everywhere need, and say why when none fits.
+- Guidance (`Guide.swift`) is our own on purpose. Ferrostar 0.61 did worse on 360 simulated trips with inexact positions: it only goes on step by step, so after a gap in the positions it stayed behind for the rest of about 4 in 10 trips. It also has no public transport.
 - Pins follow the other apps: SyncKit's commit moves in all of them together.
 
 ## Rules
