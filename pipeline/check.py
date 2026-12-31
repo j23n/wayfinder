@@ -9,7 +9,8 @@ one build to the next: of 19,558 updates of CoMaps' maps, 60 shrank by more than
 
 - The parts, their sizes, the places of each kind, the drawn tiles and the squares of the roads.
 - 60 trips between the area's towns, on foot, by bike and by car. Needs `pip install pyvalhalla`.
-- In the app's own code, `packcheck` in the Kit: whether it opens the map, trips by public transport, departures and searches.
+- In the app's own code, `packcheck` in the Kit: whether it opens the map, trips by public transport, departures and searches,
+  the stops in OpenStreetMap that nothing leaves from, and departures picked from the operators' files.
 
 What didn't change isn't checked again. So a map with only a new timetable needs no Valhalla.
 """
@@ -19,6 +20,7 @@ import filecmp
 import gzip
 import hashlib
 import json
+import math
 import os
 import random
 import shutil
@@ -41,27 +43,32 @@ TRIPS = 60
 
 # The published map
 
-def published(area, folder, cache, source=LIST):
-    """Downloads the published map of an area into a folder. Files that the cache has aren't downloaded again.
-    None when the area has no map yet."""
+def list_of(source=LIST):
+    """The published maps. None are when there is no list yet."""
     try:
         with urllib.request.urlopen(source) as r:
-            maps = json.load(r)["maps"]
+            return json.load(r)["maps"]
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
-        maps = []
     except urllib.error.URLError as e:
         if not isinstance(e.reason, FileNotFoundError):
             raise
-        maps = []
-    found = [m for m in maps if m["info"]["id"] == area]
+    return []
+
+
+def published(area, folder, cache, source=LIST, only=None):
+    """Downloads the published map of an area into a folder. Files that the cache has aren't downloaded again.
+    None when the area has no map yet. `only` names the files to get, when not all are needed."""
+    found = [m for m in list_of(source) if m["info"]["id"] == area]
     if not found:
         return None
     os.makedirs(cache, exist_ok=True)
     shutil.rmtree(folder, ignore_errors=True)
     for f in max(found, key=lambda m: m["info"]["format"])["files"]:
         packed, path = os.path.join(cache, f["sha256"] + ".gz"), os.path.normpath(os.path.join(folder, f["path"]))
+        if only and f["path"] not in only:
+            continue
         if not path.startswith(os.path.normpath(folder) + os.sep):
             raise ValueError(f"the list of maps names {f['path']}")
         if not os.path.exists(packed):
@@ -74,6 +81,16 @@ def published(area, folder, cache, source=LIST):
                 raise ValueError(f"{f['path']} didn't arrive whole")
             os.rename(packed + ".part", packed)
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        if f.get("isFolder"):
+            with tarfile.open(packed) as t:
+                for m in t:
+                    target = os.path.normpath(os.path.join(path, m.name))
+                    if not m.isfile() or not target.startswith(path + os.sep):
+                        raise ValueError(f"{f['path']} of the published map has {m.name}")
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    with open(target, "wb") as b:
+                        shutil.copyfileobj(t.extractfile(m), b, 1 << 20)
+            continue
         with gzip.open(packed) as a, open(path, "wb") as b:
             shutil.copyfileobj(a, b, 1 << 20)
     return folder
@@ -200,13 +217,33 @@ def times(zone, today):
     return [at(tuesday, 8), at(day(6, today), 10), at(tuesday + datetime.timedelta(days=21), 8)]
 
 
-def compare_app(new, old, tool, today):
-    """Asks the old and the new map the same."""
+def stops(folder):
+    """Every stop in OpenStreetMap, with the meters to look for a departure around it."""
+    return [(a, b, 400 if kind == "station" else 150) for kind, a, b in
+            rows(os.path.join(folder, "places.sqlite"), "SELECT kind, lat, lon FROM place WHERE kind IN ('bus_stop', 'station') ORDER BY id")]
+
+
+def unserved(all_stops, served, folder):
+    """The part of the stops that nothing leaves from, and the towns where that's half of them."""
+    found = []
+    for name, lat, lon in rows(os.path.join(folder, "places.sqlite"), "SELECT name, lat, lon FROM place WHERE kind IN ('place:city', 'place:town') ORDER BY weight DESC, id"):
+        k = math.cos(math.radians(lat))
+        near = [ok for (a, b, _), ok in zip(all_stops, served) if abs(a - lat) < 0.02 and abs(b - lon) * k < 0.02]
+        if len(near) >= 8 and sum(near) <= len(near) / 2:
+            found.append(name)
+    return 1 - sum(served) / max(1, len(served)), found
+
+
+def compare_app(new, old, tool, today, expected=()):
+    """Asks the old and the new map the same. `expected` has departures from the operators' files, as transit.py picks them."""
     info = json.load(open(os.path.join(new, "manifest.json")))
     places = towns(old or new)
     stations = rows(os.path.join(old or new, "places.sqlite"), "SELECT lat, lon FROM place WHERE kind = 'station' ORDER BY weight DESC, id LIMIT 25")
     questions = {"times": times(info["timezone"], today), "trips": [[a, b, c, d] for (_, a, b), (_, c, d) in pairs(places)],
                  "stops": [list(x) for x in stations] + [[a, b] for _, a, b in places[:15]], "searches": [name for name, _, _ in places[:10]]}
+    if info["timetables"]:
+        morning = questions["times"][0]
+        questions.update(served=stops(new), hours=[morning - 2 * 3600, morning + 4 * 3600, morning + 8 * 3600], expected=[e[:3] for e in expected])
     try:
         b = ask(tool, new, questions)
     except ValueError as e:
@@ -217,6 +254,14 @@ def compare_app(new, old, tool, today):
     days = ["next Tuesday", "next Sunday", "a Tuesday in three weeks"]
     if info["timetables"] and not any(any(d.values()) for d in b["departures"]):
         problems.append("public transport: the main stops have no departures")
+    if b["expected"] and sum(b["expected"]) < 0.95 * len(expected):
+        lost = [e for e, ok in zip(expected, b["expected"]) if not ok]
+        problems.append(f"public transport: {len(lost)} of {len(expected)} departures from the operators' files are missing, such as {lost[0][3]} from {lost[0][4]} at {datetime.datetime.fromtimestamp(lost[0][2], ZoneInfo(info['timezone'])):%Y-%m-%d %H:%M}")
+    elif b["expected"]:
+        notes.append(f"{sum(b['expected'])} of {len(expected)} departures from the operators' files are in the timetable")
+    if b["served"]:
+        part, where = unserved(questions["served"], b["served"], new)
+        notes.append(f"{part:.0%} of the stops in OpenStreetMap have no timetable" + (f", and most of those in {', '.join(where[:12])}{f' and {len(where) - 12} more towns' if len(where) > 12 else ''}" if where else ""))
     try:
         a = ask(tool, old, questions) if old else None
     except ValueError as e:
@@ -226,6 +271,11 @@ def compare_app(new, old, tool, today):
         return problems, notes
     if not b["departures"]:
         return problems + ["public transport: the timetable is gone"], notes
+    if b["served"] and a["served"]:
+        before, there = unserved(questions["served"], a["served"], new)
+        lost = [t for t in where if t not in there]
+        if part > before + 0.03 or lost:
+            problems.append(f"public transport: {part:.0%} of the stops have no timetable, and {before:.0%} before" + (f". Most in {', '.join(lost[:5])} lost theirs" if lost else ""))
     n = len(questions["trips"])
     for i, day in enumerate(days):
         for mode, count in sorted(a["departures"][i].items()):
@@ -241,7 +291,17 @@ def compare_app(new, old, tool, today):
 
 # All of it
 
-def check(new, old, tool=None, today=None):
+def first_roads(new):
+    """Without an older map to compare with, most trips need a way."""
+    found, trips = [], pairs(towns(new))
+    for way, minutes in drive(os.path.join(new, FILES["directions"]), trips).items():
+        lost = sum(m is None for m in minutes)
+        if lost > 0.25 * len(trips):  # Islands have some
+            found.append(f"{lost} of {len(trips)} test trips have no way for a {way}")
+    return found
+
+
+def check(new, old, tool=None, today=None, expected=()):
     """What must be looked at before the new map is published, and what is only worth knowing. `old` may be None."""
     today = today or datetime.date.today()
     problems, notes = [], []
@@ -264,6 +324,8 @@ def check(new, old, tool=None, today=None):
         old_parts = []
     else:
         old_parts = [p for p in parts if before and os.path.exists(path(old, p)) and not same(path(new, p), path(old, p))]
+    if not before and "directions" in info["sizes"]:
+        problems += first_roads(new)
     for p in old_parts:
         if p == "timetable":
             continue  # It gets smaller each day until the operators publish more
@@ -277,7 +339,7 @@ def check(new, old, tool=None, today=None):
         except (sqlite3.Error, tarfile.TarError) as e:
             problems.append(f"{NAMES[p]} can't be read: {e}")
     if old_parts or not before or before["bbox"] != info["bbox"]:
-        more = compare_app(new, old, tool or packcheck(), today)
+        more = compare_app(new, old, tool or packcheck(), today, expected)
         problems += more[0]
         notes += more[1]
     return problems, notes

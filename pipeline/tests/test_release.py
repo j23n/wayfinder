@@ -1,0 +1,191 @@
+"""The timetables and the release of the regions, with small made-up files. `make test-pipeline` runs them."""
+import contextlib
+import datetime
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import build
+import check
+import release
+import transit
+from shapely.geometry import MultiPolygon, box
+
+TODAY = datetime.date(2026, 12, 31)  # A Thursday
+
+
+def region(name, west, east, **more):
+    border = MultiPolygon([box(west, 0, east, 1)])
+    return {"id": name, "name": name.title(), "country": "Italy", "timezone": "Europe/Rome", "extracts": ["europe/italy"], "border": border, "bbox": list(border.bounds), **more}
+
+
+WEST, EAST = region("west", 0, 1), region("east", 1, 2)
+
+
+def gtfs(path, lines, last="20271231"):
+    """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop."""
+    stops, times, trips, shapes = {}, [], [], []
+    for name, places, hours in lines:
+        for x in places:
+            stops[f"s{x}"] = f"s{x},Stop {x},0.5,{x}"
+        shapes += [f"{name},0.5,{places[0] + (places[-1] - places[0]) * i / 100},{i}" for i in range(101)]
+        for h in hours:
+            trips.append(f"{name},daily,{name}-{h},{name}")
+            times += [f"{name}-{h},{h:02}:{10 * i:02}:00,{h:02}:{10 * i:02}:00,s{x},{i}" for i, x in enumerate(places)]
+    with zipfile.ZipFile(path, "w") as z:
+        for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Blue Bus,http://x,Europe/Rome"]),
+                                 ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},3" for n, *_ in lines]),
+                                 ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}"]),
+                                 ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id", trips),
+                                 ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", times), ("shapes", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", shapes)):
+            z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
+    return path
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def at(self, *names):
+        return os.path.join(self.folder, *names)
+
+    def read(self, *names):
+        return [r for r in io.TextIOWrapper(zipfile.ZipFile(self.at(*names[:-1])).open(names[-1])).read().split("\n") if r]
+
+
+class Transit(Case):
+    def split(self, name, lines, **more):
+        return transit.split(gtfs(self.at(name + ".zip"), lines, **more), name, [WEST, EAST], self.at("out"), TODAY)
+
+    def test_keeps_whole_trips(self):
+        self.assertEqual(self.split("bus", [("1", [0.1, 0.2, 1.5], [8, 9]), ("2", [1.6, 1.7], [10]), ("3", [5, 6], [11])]), ["west", "east"])
+        self.assertEqual(len(self.read("out", "west", "bus.zip", "stop_times.txt")), 1 + 6)
+        self.assertEqual([r.split(",")[2] for r in self.read("out", "east", "bus.zip", "trips.txt")[1:]], ["1-8", "1-9", "2-10"])
+        # A straight line needs only its ends
+        self.assertEqual(len(self.read("out", "west", "bus.zip", "shapes.txt")), 1 + 2)
+        info = json.load(open(self.at("out", "west", "bus.json")))
+        self.assertEqual((info["agencies"], info["trips"], len(info["expected"])), (["Blue Bus"], 2 * 28, 4))
+        lat, lon, time, line, stop, _ = info["expected"][0]
+        self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
+
+    def test_leaves_out_what_has_ended(self):
+        self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261230"), [])
+
+    def test_leaves_out_doubles(self):
+        hours = list(range(24))
+        self.split("all", [("1", [0.1, 0.2, 0.3], hours), ("2", [0.6, 0.7], hours)])
+        self.split("city", [("One", [0.1001, 0.2001, 0.3001], hours)])  # 11 m beside, under another name
+        self.split("other", [("1", [0.1, 0.2, 0.4], hours)])
+        lines = []
+        found = transit.choose(self.at("out", "west"), lines.append)
+        names = [f["path"].rpartition("/")[2] for f in found]
+        self.assertEqual([f["isMinor"] for f in found], [False, False])
+        self.assertEqual(names, ["all.zip", "other.zip"])
+        self.assertEqual(lines, ["city is left out: 100% of its departures are in other files"])
+
+    def test_keeps_the_last_good_file(self):
+        many, few = [("1", [0.1, 0.2], range(20))], [("1", [0.1, 0.2], range(5))]
+        said, files = [], {"it_Bus": ("file://" + gtfs(self.at("web.zip"), many), "1")}
+        self.addCleanup(setattr, transit, "listed", transit.listed)
+        transit.listed = lambda countries: files
+        go = lambda *anyway: transit.refresh(self.at("feeds"), {"it"}, TODAY, lambda text, look=False: said.append(text), anyway)["it_Bus"][1]
+        self.assertEqual((go(), said), ("1", []))
+        files["it_Bus"] = ("file://" + gtfs(self.at("web.zip"), few), "2")
+        self.assertEqual((go(), len(said)), ("1", 1))
+        self.assertEqual((go(), len(said)), ("1", 1))  # It isn't downloaded twice
+        files["it_Bus"] = (files["it_Bus"][0], "3")
+        self.assertEqual(go("it_Bus"), "3")
+
+
+class Border(unittest.TestCase):
+    def test_lines(self):
+        border = MultiPolygon([box(0, 0, 1, 1).difference(box(0.4, 0.4, 0.5, 0.5))])
+        self.assertEqual([len(p) for p in build.lines(border)], [2])
+        self.assertEqual(build.lines(MultiPolygon([box(0, 0, 0.000001, 0.000001)])), [["?AA??@@??A"]])
+
+
+class Release(Case):
+    """Which regions are built, held back and published, without building a map."""
+
+    def setUp(self):
+        super().setUp()
+        self.version, self.bad, self.built, self.date = "1", set(), [], "2026-12-30"
+        for module, name, other in ((check, "check", lambda new, *a: (["it's bad"], []) if os.path.basename(new) in self.bad else ([], [])), (check, "packcheck", lambda: ""),
+                                    (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}),
+                                    (release.Run, "cut", lambda run, wanted: None), (release.subprocess, "run", self.build)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+
+    def build(self, args, **more):
+        """Stands in for build.py."""
+        name, out, only = args[2], args[args.index("--out") + 1], "--only" in args
+        folder, r = os.path.join(out, name), {"west": WEST, "east": EAST}[name]
+        self.built.append(name + (" timetable" if only else ""))
+        os.makedirs(os.path.join(folder, "timetable"), exist_ok=True)
+        open(os.path.join(folder, "timetable", "tt.bin"), "w").write(self.version)
+        for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar"):
+            open(os.path.join(folder, part), "w").write(name + self.date)
+        path = os.path.join(folder, "manifest.json")
+        date = json.load(open(path))["date"] if only else self.date
+        info = {"format": build.FORMAT, "id": name, "name": r["name"], "country": "Italy", "bbox": r["bbox"], "border": build.lines(r["border"]), "date": date, "timetables": [], "timetables_from": "2026-12-31",
+                "sizes": {part: build.size(os.path.join(folder, file)) for part, file in check.FILES.items() if os.path.exists(os.path.join(folder, file))}}
+        json.dump(info, open(path, "w"))
+        return type("Done", (), {"returncode": 0})
+
+    def run_it(self, **more):
+        self.built.clear()
+        options = {k: more.pop(k) for k in ("maps", "only_timetables") if k in more}
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY, **more)
+        with contextlib.redirect_stdout(io.StringIO()):
+            run.all([WEST, EAST], **options)
+        self.run = run
+        return sorted(self.built)
+
+    def web(self):
+        return {m["info"]["id"]: m for m in check.list_of("file://" + self.at("web", "maps.json"))}
+
+    def test_builds_only_what_changed(self):
+        self.assertEqual(self.run_it(), ["east", "west"])
+        first = self.web()
+        self.assertEqual(sorted(first), ["east", "west"])
+        self.assertEqual(self.run_it(), [])
+        self.version = "2"
+        self.assertEqual(self.run_it(), ["east timetable", "west timetable"])
+        files = lambda m: {f["path"]: f["sha256"] for f in m["files"]}
+        a, b = files(first["west"]), files(self.web()["west"])
+        self.assertEqual({k for k in a if a[k] != b[k]}, {"manifest.json", "timetable"})
+        self.assertEqual(self.web()["west"]["info"]["sizes"], first["west"]["info"]["sizes"])
+        there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
+        self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
+
+    def test_holds_back_only_the_bad_ones(self):
+        self.bad = {"west"}
+        self.assertEqual(self.run_it(), ["east", "west"])
+        self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
+        # It isn't built again to be published
+        self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+
+    def test_a_dry_run_publishes_nothing(self):
+        self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
+        self.version = "2"  # Meanwhile an operator has a new file
+        self.assertEqual((self.run_it(), sorted(self.web())), (["east timetable", "west timetable"], ["east", "west"]))
+
+    def test_old_maps_are_built_again(self):
+        self.date = "2026-11-20"
+        self.run_it()
+        self.assertEqual(self.run_it(only_timetables=True), [])
+        self.assertEqual(self.run_it(), ["east", "west"])
+        self.date = "2026-12-30"
+        self.run_it()
+        self.assertEqual((self.run_it(), self.run_it(maps=True)), ([], ["east", "west"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

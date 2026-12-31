@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Builds, checks and publishes the maps of all regions, those in regions.geojson. One command does all of it.
+
+    pipeline/release.py                          every region
+    pipeline/release.py molise corsica Austria   some regions, or all of a country's
+    pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
+    pipeline/release.py --timetables             never builds a new map
+    pipeline/release.py --maps                   builds every map again, however new it is
+    pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
+
+1. It looks at what is published. A map that is missing or older than 30 days is built again from OpenStreetMap.
+   Geofabrik (https://download.geofabrik.de) has the files, one for each country.
+2. transit.py gets the operators' files from Transitous and cuts them up. A region with other files than last time gets
+   a new timetable. For that, its map isn't built again.
+3. check.py compares each result with the published map. One with a problem is held back, and the others go on.
+4. publish.py puts each good one up right away, and the app can download it.
+
+It can stop at any time: the next run carries on where it was. It works in .build/release, and report.txt there says
+what happened. It needs about 40 GB there, because a map is deleted once it's published.
+"""
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+import build
+import check
+import publish
+import regions
+import transit
+from build import HERE, ROOT
+
+OLD = 30  # Days after which a map is built again
+FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
+EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
+CODES = {"Austria": "at", "France": "fr", "Germany": "de", "Italy": "it", "Switzerland": "ch"}  # What Transitous calls them
+
+
+class Run:
+    def __init__(self, work, dry=False, anyway=(), to=None, jobs=1, today=None):
+        self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), jobs
+        self.today = today or datetime.date.today()
+        self.place = publish.Folder(to) if to else None
+        self.source = self.place.url(publish.LIST) if to else check.LIST
+        self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
+        self.counts = {"published": [], "good": [], "held back": [], "failed": []}
+        for folder in ("osm", "cut", "feeds", "split", "maps", "old", "logs"):
+            os.makedirs(self.at(folder), exist_ok=True)
+        self.state = self.read("state.json", {})
+
+    def at(self, *names):
+        return os.path.join(self.work, *names)
+
+    def read(self, name, other):
+        return json.load(open(self.at(name))) if os.path.exists(self.at(name)) else other
+
+    def write(self, name, value):
+        with open(self.at(name) + ".new", "w") as f:
+            json.dump(value, f, ensure_ascii=False)
+        os.replace(self.at(name) + ".new", self.at(name))
+
+    def say(self, text, look=False):
+        with self.lock:
+            self.lines.append(("LOOK: " if look else "") + text)
+            self.look = self.look or look
+            print(f"{datetime.datetime.now():%H:%M} {self.lines[-1]}", flush=True)
+            with open(self.at("report.txt"), "w") as f:
+                f.write("\n".join(self.lines) + "\n")
+
+    # The operators' files
+
+    def timetables(self, chosen):
+        """Every region's files, by its ID."""
+        codes = {CODES[r["country"]] for r in chosen}
+        done = self.read("split.json", {})
+        last = datetime.date.fromisoformat(done["day"]) if done else None
+        borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
+        if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
+            shutil.rmtree(self.at("split"))
+            done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
+        day = datetime.date.fromisoformat(done["day"])
+        files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
+        every = [r for r in regions.load() if CODES[r["country"]] in codes]
+        new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
+        self.say(f"{len(files)} files of operators, {len(new)} to cut up")
+        for name in new:
+            for r in every:
+                for end in (".json", ".npy", ".zip"):
+                    if os.path.exists(self.at("split", r["id"], name + end)):
+                        os.remove(self.at("split", r["id"], name + end))
+        with concurrent.futures.ProcessPoolExecutor(self.jobs + 1) as pool:
+            # The largest first, so that none is left for the end
+            waits = {pool.submit(transit.split, path, name, every, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
+            for wait in concurrent.futures.as_completed(waits):
+                name = waits[wait]
+                try:
+                    wait.result()
+                except Exception as e:
+                    self.say(f"{name}: it can't be cut up. {type(e).__name__}: {e}", look=True)
+                done["files"][name] = new[name][1]
+                self.write("split.json", done)
+        out = {}
+        for r in chosen:
+            found = transit.choose(self.at("split", r["id"]), lambda text, r=r: self.log(r, text))
+            for f in found:
+                f["version"] = done["files"].get(os.path.basename(f["path"])[:-4])
+            out[r["id"]] = found
+        return out
+
+    def log(self, r, text):
+        with open(self.at("logs", r["id"] + ".txt"), "a") as f:
+            f.write(text + "\n")
+
+    @staticmethod
+    def print_of(feeds):
+        """What tells one set of files from another."""
+        return hashlib.sha256(json.dumps(sorted([os.path.basename(f["path"]), f["version"]] for f in feeds)).encode()).hexdigest()
+
+    # OpenStreetMap
+
+    def extract(self, name):
+        path = self.at("osm", name.replace("/", "-") + ".osm.pbf")
+        if os.path.exists(path) and time.time() - os.path.getmtime(path) > OLD * 86400:
+            os.remove(path)
+        if not os.path.exists(path):
+            self.say(f"downloading OpenStreetMap's {name}")
+        return build.fetch(EXTRACTS.format(name), path)
+
+    def cut(self, wanted):
+        """Cuts regions of one country out of its file."""
+        wanted = [r for r in wanted if not os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
+        several = max(1, os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 5_000_000_000)
+        names = sorted({x for r in wanted for x in r["extracts"]})
+        piece = lambda r, x: self.at("cut", f"{r['id']}.{x.replace('/', '-')}.osm.pbf")
+        for x in names:
+            here = [r for r in wanted if x in r["extracts"] and not os.path.exists(piece(r, x))]
+            for i in range(0, len(here), several):
+                some = here[i:i + several]
+                self.say(f"cutting {', '.join(r['name'] for r in some)} out of {x}")
+                build.cut(self.extract(x), {piece(r, x): r for r in some})
+        for r in wanted:
+            pieces, out = [piece(r, x) for x in r["extracts"]], self.at("cut", r["id"] + ".osm.pbf")
+            if len(pieces) > 1:
+                build.run("osmium", "merge", *pieces, "-o", out + ".new.osm.pbf", "--overwrite", "--no-progress")
+                os.replace(out + ".new.osm.pbf", out)
+                for p in pieces:
+                    os.remove(p)
+            else:
+                os.replace(pieces[0], out)
+        for x in names:
+            os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
+
+    # One region
+
+    def region(self, r, whole, feeds):
+        """Builds, checks and publishes one region's map, or only its timetable."""
+        name, new, old, cache = r["id"], self.at("maps", r["id"]), self.at("old", r["id"], "map"), self.at("old", r["id"], "files")
+        ready = self.at("maps", name + ".json")
+        goal = {"whole": whole, "timetable": self.print_of(feeds)}
+        there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "timetable"))
+        done = json.load(open(ready)) if os.path.exists(ready) else None
+        if done != goal:
+            began = time.time()
+            if done:
+                os.remove(ready)
+            # A map that waits to be published may only need newer timetables
+            again = whole and done and done["whole"]
+            if not again:
+                shutil.rmtree(new, ignore_errors=True)
+            self.write(f"maps/{name}.feeds.json", feeds)
+            args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json")]
+            if again:
+                args += ["--only", "timetable"]
+            elif whole:
+                args += ["--osm", self.at("cut", name + ".osm.pbf"), "--is-cut"]
+            else:
+                shutil.copytree(old, new, ignore=shutil.ignore_patterns("timetable"))
+                args += ["--only", "timetable"]
+            with open(self.at("logs", name + ".txt"), "a") as log:
+                if subprocess.run([sys.executable, *args], stdout=log, stderr=log).returncode:
+                    raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
+            shutil.rmtree(self.at("build", name), ignore_errors=True)
+            with open(ready, "w") as f:
+                json.dump(goal, f)
+            self.say(f"{r['name']}: built in {(time.time() - began) / 60:.0f} minutes, with {len(feeds)} files of operators")
+        if not whole:
+            for folder in (new, old):
+                self.stub(folder)
+        soon = time.time() + 86400
+        expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
+        problems, notes = check.check(new, there, self.tool, self.today, expected)
+        for n in notes:
+            self.say(f"{r['name']}: {n}")
+        for p in problems:
+            self.say(f"{r['name']}: {p}", look=True)
+        if problems and name not in self.anyway:
+            self.counts["held back"].append(r["name"])
+            return self.say(f"{r['name']}: held back. The new map is in {new}. If it's meant to be like this, run again with --anyway {name}", look=True)
+        if self.dry:
+            self.counts["good"].append(r["name"])
+            return self.say(f"{r['name']}: good, and not published because of --dry-run")
+        if not whole:
+            self.unstub(new, old)
+        with self.publishing:
+            place = self.place or publish.GitHub()
+            publish.publish([new], place, self.say)
+        with self.lock:
+            self.state[name] = {"timetable": goal["timetable"], "feeds": sorted(os.path.basename(f["path"])[:-4] for f in feeds)}
+            self.write("state.json", self.state)
+        self.counts["published"].append(r["name"])
+        for path in (new, self.at("old", name)):
+            shutil.rmtree(path, ignore_errors=True)
+        for path in (ready, self.at("maps", name + ".feeds.json"), self.at("cut", name + ".osm.pbf")):
+            if os.path.exists(path):
+                os.remove(path)
+
+    @staticmethod
+    def stub(folder):
+        """A map with only a new timetable is checked without its other files, which didn't change. An empty drawn map
+        lets the app's code open it."""
+        path = os.path.join(folder, "manifest.json")
+        info = json.load(open(path))
+        info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "timetable")}
+        with open(path, "w") as f:
+            json.dump(info, f)
+        if not os.path.exists(os.path.join(folder, "map.mbtiles")):
+            db = sqlite3.connect(os.path.join(folder, "map.mbtiles"))
+            db.execute("CREATE TABLE tiles(zoom_level, tile_column, tile_row, tile_data)")
+            db.commit()
+            db.close()
+
+    def unstub(self, new, old):
+        """Leaves only what changed, and the manifest of the whole map."""
+        path = os.path.join(new, "manifest.json")
+        info, before = json.load(open(path)), next(m["info"] for m in self.listed if m["info"]["id"] == os.path.basename(new))
+        info["sizes"] = {**{k: v for k, v in before["sizes"].items() if k != "timetable"}, **{k: v for k, v in info["sizes"].items() if k == "timetable"}}
+        with open(path, "w") as f:
+            json.dump(info, f, ensure_ascii=False, indent=2)
+        for name in ("map.mbtiles", "places.sqlite"):
+            os.remove(os.path.join(new, name))
+
+    # All of them
+
+    def all(self, chosen, maps=False, only_timetables=False):
+        """`maps` builds every map again, and `only_timetables` none."""
+        self.listed = check.list_of(self.source)
+        best = {}
+        for m in self.listed:
+            if m["info"]["format"] == build.FORMAT:
+                best[m["info"]["id"]] = m["info"]
+        oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
+        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or best[r["id"]].get("border") != build.lines(r["border"])
+        whole = [] if only_timetables else [r for r in chosen if is_old(r)]
+        feeds = self.timetables(chosen)
+        rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
+        same = len(chosen) - len(whole) - len(rest)
+        self.say(f"{len(whole)} maps to build, {len(rest)} timetables to build, {same} regions without a change")
+        if not whole and not rest:
+            return
+        self.tool = check.packcheck()
+
+        def one(r, is_whole):
+            try:
+                self.region(r, is_whole, feeds[r["id"]])
+            except Exception as e:
+                traceback.print_exc()
+                self.counts["failed"].append(r["name"])
+                self.say(f"{r['name']}: it failed. {e}", look=True)
+
+        with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
+            list(pool.map(lambda r: one(r, False), rest))
+            for country in sorted({r["country"] for r in whole}):
+                here = [r for r in whole if r["country"] == country]
+                self.cut([r for r in here if not self.is_built(r)])
+                list(pool.map(lambda r: one(r, True), here))
+
+    def is_built(self, r):
+        ready = self.at("maps", r["id"] + ".json")
+        return os.path.exists(ready) and json.load(open(ready))["whole"]
+
+    def end(self):
+        self.say("; ".join(f"{len(names)} {what}" + (f" ({', '.join(sorted(names))})" if what != "published" else "") for what, names in self.counts.items() if names) or "nothing to do")
+
+
+def missing():
+    """What this computer lacks."""
+    from importlib.util import find_spec
+    tools = {"osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
+             "gtfsclean": os.environ.get("GTFSCLEAN", "gtfsclean"), "nigiri-import": os.environ.get("NIGIRI_IMPORT", "nigiri-import")}
+    if not os.environ.get("PACKCHECK"):
+        tools["swift"] = "swift"
+    return [name for name, tool in tools.items() if not shutil.which(tool)] + \
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "mapbox_vector_tile", "valhalla") if not find_spec(m)]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("regions", nargs="*", metavar="REGION", help="IDs from regions.geojson, or countries")
+    p.add_argument("--dry-run", action="store_true")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--timetables", action="store_true", help="only new timetables")
+    kind.add_argument("--maps", action="store_true", help="build every map again")
+    p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions or operators' files to take in spite of their problems")
+    p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
+    p.add_argument("--jobs", type=int, default=max(1, os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 12_000_000_000), help="how many maps to build at once. Each takes up to 10 GB of memory")
+    p.add_argument("--work", default=os.path.join(ROOT, ".build/release"))
+    a = p.parse_args()
+    every = regions.load()
+    chosen = [r for r in every if not a.regions or r["id"] in a.regions or r["country"] in a.regions]
+    unknown = set(a.regions) - {r["id"] for r in every} - {r["country"] for r in every}
+    if unknown:
+        sys.exit(f"regions.geojson has no {', '.join(sorted(unknown))}")
+    if missing():
+        sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.jobs)
+    held = publish.lock()  # Until the program ends
+    run.say(f"{run.today}: {len(chosen)} regions")
+    try:
+        run.all(chosen, a.maps, a.timetables)
+    except Exception as e:
+        traceback.print_exc()
+        run.say(f"it stopped: {e}. Run it again to carry on.", look=True)
+    run.end()
+    sys.exit(run.look)
+
+
+if __name__ == "__main__":
+    main()
