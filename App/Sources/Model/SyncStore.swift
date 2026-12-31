@@ -234,4 +234,9 @@ final class PushListener: NSObject, UIApplicationDelegate {
         await sync()
         return .newData
     }
+
+    /// Maps have arrived while the app wasn't open. The app has gone on with them as it started (Downloads.swift).
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        Downloads.eventsHandled = completionHandler
+    }
 }
