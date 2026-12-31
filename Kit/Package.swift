@@ -13,11 +13,23 @@ let package = Package(
             dependencies: [
                 .target(name: "CSQLite", condition: .when(platforms: [.linux])),
                 "CWayfinderZlib",
+                "CNigiri",
             ],
             resources: [.copy("Resources/kinds.json")]
         ),
         .systemLibrary(name: "CSQLite", providers: [.apt(["libsqlite3-dev"])]),
         .systemLibrary(name: "CWayfinderZlib", providers: [.apt(["zlib1g-dev"])]),
+        // The search in timetables, nigiri. Sources/CNigiri/update.sh copies it.
+        .target(
+            name: "CNigiri",
+            exclude: ["update.sh", "VERSION"],
+            cxxSettings: [
+                .define("FMT_HEADER_ONLY", to: "1"), .define("CISTA_FMT"), .define("CISTA_FNV1A", to: "1"), .define("USE_OS_TZDB", to: "0"),
+                .define("OPENTELEMETRY_ABI_VERSION_NO", to: "1"), .define("OPENTELEMETRY_STL_VERSION", to: "2020"),
+                .headerSearchPath("shim"), .headerSearchPath("nigiri/include"),
+            ] + ["ctx", "utl", "geo", "cista", "fmt", "date", "unordered_dense", "opentelemetry-cpp/api", "oh"].map { .headerSearchPath("nigiri/deps/\($0)/include") }
+        ),
         .testTarget(name: "WayfinderKitTests", dependencies: ["WayfinderKit"], resources: [.copy("Answers")]),
-    ]
+    ],
+    cxxLanguageStandard: .cxx2b
 )

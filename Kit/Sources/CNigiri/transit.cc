@@ -1,0 +1,233 @@
+#include "transit.h"
+
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+#include "geo/latlng.h"
+
+#include "nigiri/routing/raptor/raptor_state.h"
+#include "nigiri/routing/raptor_search.h"
+#include "nigiri/rt/frun.h"
+#include "nigiri/shapes_storage.h"
+#include "nigiri/timetable.h"
+
+namespace n = nigiri;
+namespace r = nigiri::routing;
+
+struct wt_timetable {
+  cista::wrapped<n::timetable> tt_;
+  std::unique_ptr<n::shapes_storage> shapes_;
+};
+
+struct wt_result {
+  std::vector<wt_journey> journeys_;
+  std::vector<wt_leg> legs_;
+  std::vector<wt_call> calls_;
+  std::vector<wt_point> points_;
+  std::vector<wt_departure> departures_;
+};
+
+namespace {
+
+wt_text text(std::string_view const s) { return {s.data(), static_cast<std::int32_t>(s.size())}; }
+
+std::int64_t seconds(n::unixtime_t const t) {
+  return std::chrono::duration_cast<std::chrono::seconds>(t.time_since_epoch()).count();
+}
+
+n::unixtime_t minute(std::int64_t const s) {
+  return n::unixtime_t{std::chrono::duration_cast<n::i32_minutes>(std::chrono::seconds{s})};
+}
+
+std::int32_t color(n::route_color const c) {
+  auto const v = to_idx(c.color_);
+  return (v >> 24U) == 0U ? -1 : static_cast<std::int32_t>(v & 0xFFFFFFU);
+}
+
+n::location_idx_t loc(std::uint32_t const i) { return n::location_idx_t{i}; }
+
+}  // namespace
+
+extern "C" {
+
+wt_timetable* wt_open(char const* folder, char* problem, std::int32_t const size) {
+  try {
+    auto const p = std::filesystem::path{folder};
+    auto t = std::make_unique<wt_timetable>(wt_timetable{n::timetable::read(p / "tt.bin"), nullptr});
+    if (std::filesystem::exists(p / "shapes")) {
+      t->shapes_ = std::make_unique<n::shapes_storage>(p / "shapes", cista::mmap::protection::READ);
+    }
+    return t.release();
+  } catch (std::exception const& e) {
+    std::snprintf(problem, static_cast<std::size_t>(size), "%s", e.what());
+    return nullptr;
+  }
+}
+
+void wt_close(wt_timetable* t) { delete t; }
+
+void wt_interval(wt_timetable const* t, std::int64_t* from, std::int64_t* to) {
+  auto const i = t->tt_->external_interval();
+  *from = seconds(i.from_);
+  *to = seconds(i.to_);
+}
+
+std::int32_t wt_sources(wt_timetable const* t) { return static_cast<std::int32_t>(t->tt_->src_end_date_.size()); }
+
+std::int32_t wt_source_end(wt_timetable const* t, std::int32_t const s) {
+  return static_cast<std::int32_t>(t->tt_->src_end_date_.at(n::source_idx_t{s}).time_since_epoch().count());
+}
+
+std::int32_t wt_stops_near(wt_timetable const* t, double const lat, double const lon, double const meters, wt_place* out, std::int32_t const limit) {
+  auto const& l = t->tt_->locations_;
+  auto const at = geo::latlng{lat, lon};
+  auto found = std::vector<std::pair<double, n::location_idx_t>>{};
+  l.rtree_.search(geo::box{at, meters}.min_.lnglat_float(), geo::box{at, meters}.max_.lnglat_float(),
+                  [&](auto, auto, n::location_idx_t const i) {
+                    if (!l.is_virt(i) && !t->tt_->location_routes_[i].empty()) {
+                      if (auto const d = geo::distance(at, l.coordinates_[i]); d <= meters) {
+                        found.emplace_back(d, i);
+                      }
+                    }
+                    return true;
+                  });
+  std::sort(found.begin(), found.end());
+  auto const count = std::min(static_cast<std::size_t>(limit), found.size());
+  for (auto i = 0U; i != count; ++i) {
+    auto const s = found[i].second;
+    out[i] = {to_idx(s), text(t->tt_->get_default_name(s)), l.coordinates_[s].lat(), l.coordinates_[s].lng()};
+  }
+  return static_cast<std::int32_t>(count);
+}
+
+wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count,
+                     std::int64_t const from, std::int64_t const to, std::int32_t const wanted, std::int32_t const transfers) {
+  try {
+    auto const& tt = *t->tt_;
+    auto q = r::query{};
+    q.start_time_ = n::interval<n::unixtime_t>{minute(from), minute(to)};
+    q.start_match_mode_ = q.dest_match_mode_ = r::location_match_mode::kIntermodal;
+    for (auto const& w : std::span{starts, static_cast<std::size_t>(starts_count)}) {
+      q.start_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
+    }
+    for (auto const& w : std::span{ends, static_cast<std::size_t>(ends_count)}) {
+      q.destination_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
+    }
+    q.max_transfers_ = static_cast<std::uint8_t>(transfers);
+    q.min_connection_count_ = static_cast<unsigned>(wanted);
+    q.extend_interval_later_ = true;
+
+    auto search = r::search_state{};
+    auto raptor = r::raptor_state{};
+    auto const found = r::raptor_search(tt, nullptr, search, raptor, std::move(q), n::direction::kForward);
+
+    auto out = std::make_unique<wt_result>();
+    for (auto const& j : *found.journeys_) {
+      if (j.error_) {
+        continue;
+      }
+      auto journey = wt_journey{seconds(j.departure_time()), seconds(j.arrival_time()), 0, static_cast<std::int32_t>(out->legs_.size()), 0};
+      for (auto const& leg : j.legs_) {
+        auto x = wt_leg{};
+        auto const place = [&](n::location_idx_t const l) { return tt.locations_.coordinates_[l]; };
+        x.from = to_idx(leg.from_);
+        x.to = to_idx(leg.to_);
+        x.leave = seconds(leg.dep_time_);
+        x.arrive = seconds(leg.arr_time_);
+        auto const a = place(leg.from_), b = place(leg.to_);
+        x.from_lat = a.lat(), x.from_lon = a.lng(), x.to_lat = b.lat(), x.to_lon = b.lng();
+        x.to_name = text(tt.get_default_name(leg.to_));
+        x.color = -1;
+        x.first_call = static_cast<std::int32_t>(out->calls_.size());
+        x.first_point = static_cast<std::int32_t>(out->points_.size());
+        if (auto const ride = leg.get_run(); ride.has_value()) {
+          auto const run = n::rt::frun{tt, nullptr, ride->r_};
+          auto const on = run[ride->stop_range_.from_];
+          x.is_ride = true;
+          x.line = text(on.route_short_name(n::event_type::kDep, n::lang_t{}));
+          x.line_name = text(on.route_long_name(n::event_type::kDep, n::lang_t{}));
+          x.headsign = text(on.direction(n::lang_t{}, n::event_type::kDep));
+          x.kind = static_cast<std::int32_t>(on.get_clasz(n::event_type::kDep));
+          x.color = color(on.get_route_color(n::event_type::kDep));
+          for (auto const i : ride->stop_range_) {
+            auto const s = run[i];
+            auto const p = s.pos();
+            auto const first = i == ride->stop_range_.from_, last = i + 1 == ride->stop_range_.to_;
+            out->calls_.push_back({text(s.name(n::lang_t{})), p.lat(), p.lng(), seconds(s.time(first ? n::event_type::kDep : n::event_type::kArr)),
+                                   seconds(s.time(last ? n::event_type::kArr : n::event_type::kDep))});
+          }
+          run.for_each_shape_point(t->shapes_.get(), ride->stop_range_, [&](geo::latlng const& p) { out->points_.push_back({p.lat(), p.lng()}); });
+          ++journey.rides;
+        }
+        x.calls = static_cast<std::int32_t>(out->calls_.size()) - x.first_call;
+        x.points = static_cast<std::int32_t>(out->points_.size()) - x.first_point;
+        out->legs_.push_back(x);
+        ++journey.legs;
+      }
+      out->journeys_.push_back(journey);
+    }
+    return out.release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+wt_result* wt_departures(wt_timetable const* t, std::uint32_t const* stops, std::int32_t const stops_count, std::int64_t const from, std::int64_t const to,
+                         std::int32_t const limit) {
+  try {
+    auto const& tt = *t->tt_;
+    auto out = std::make_unique<wt_result>();
+    auto const first = tt.day_idx_mam(minute(from)).first, last = tt.day_idx_mam(minute(to)).first;
+    for (auto const stop : std::span{stops, static_cast<std::size_t>(stops_count)}) {
+      n::for_each_route_at_stop(tt, loc(stop), [&](n::location_idx_t const here, n::route_idx_t const route) {
+        auto const seq = tt.route_location_seq_[route];
+        for (auto i = 0U; i + 1U < seq.size(); ++i) {
+          auto const s = n::stop{seq[i]};
+          if (s.location_idx() != here || !s.in_allowed()) {
+            continue;
+          }
+          for (auto const tr : tt.route_transport_ranges_[route]) {
+            auto const& days = tt.bitfields_[tt.transport_traffic_days_[tr]];
+            auto const mam = tt.event_mam(route, tr, static_cast<n::stop_idx_t>(i), n::event_type::kDep);
+            for (auto d = static_cast<int>(to_idx(first)) - mam.days(); d <= static_cast<int>(to_idx(last)) - mam.days(); ++d) {
+              if (d < 0 || !days.test(static_cast<std::size_t>(d))) {
+                continue;
+              }
+              auto const trip = n::transport{tr, n::day_idx_t{d}};
+              auto const at = seconds(tt.event_time(trip, static_cast<n::stop_idx_t>(i), n::event_type::kDep));
+              if (at < from || at >= to) {
+                continue;
+              }
+              auto const x = n::rt::frun::from_t(tt, nullptr, trip)[static_cast<n::stop_idx_t>(i)];
+              out->departures_.push_back({text(x.route_short_name(n::event_type::kDep, n::lang_t{})), text(x.route_long_name(n::event_type::kDep, n::lang_t{})),
+                                          text(x.direction(n::lang_t{}, n::event_type::kDep)), static_cast<std::int32_t>(x.get_clasz(n::event_type::kDep)),
+                                          color(x.get_route_color(n::event_type::kDep)), at});
+            }
+          }
+        }
+      });
+    }
+    std::sort(out->departures_.begin(), out->departures_.end(), [](auto const& a, auto const& b) { return a.time < b.time; });
+    if (out->departures_.size() > static_cast<std::size_t>(limit)) {
+      out->departures_.resize(static_cast<std::size_t>(limit));
+    }
+    return out.release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+std::int32_t wt_journeys(wt_result const* r, wt_journey const** out) {
+  *out = r->journeys_.data();
+  return static_cast<std::int32_t>(r->journeys_.size());
+}
+wt_leg const* wt_legs(wt_result const* r) { return r->legs_.data(); }
+wt_call const* wt_calls(wt_result const* r) { return r->calls_.data(); }
+wt_point const* wt_points(wt_result const* r) { return r->points_.data(); }
+std::int32_t wt_departure_list(wt_result const* r, wt_departure const** out) {
+  *out = r->departures_.data();
+  return static_cast<std::int32_t>(r->departures_.size());
+}
+void wt_free(wt_result* r) { delete r; }
+}
