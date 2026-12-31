@@ -85,8 +85,8 @@ actor DirectionsEngine {
             }
             chains = next
         }
-        let trips = chains.compactMap { Trip($0, stops: names, from: q.firstStop) }.filter { !$0.rides.isEmpty }
-        guard !trips.isEmpty else { throw DirectionsProblem.noWay }
+        let all = chains.compactMap { Trip($0, stops: names, from: q.firstStop) }, trips = all.filter { !$0.rides.isEmpty }
+        guard !trips.isEmpty else { throw all.isEmpty ? DirectionsProblem.noWay : .walkingIsFaster }
         return trips
     }
 

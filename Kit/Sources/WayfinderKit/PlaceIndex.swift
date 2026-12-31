@@ -184,10 +184,11 @@ public final class PlaceIndex: Sendable {
                 out.append(hit)
             }
         }
-        let reading = read(text)
         // For "café" the closest one is best, for a name the one that fits best
-        if reading.rest.isEmpty || !reading.kinds.isEmpty { out.sort { $0.distance < $1.distance } }
-        return Array(out.prefix(limit))
+        if read(text).rest.isEmpty { return Array(out.sorted { $0.distance < $1.distance }.prefix(limit)) }
+        let whole = Words.split(text)
+        let isExact = Dictionary(grouping: out) { Words.split($0.place.name) == whole }
+        return Array(((isExact[true] ?? []).sorted { $0.distance < $1.distance } + (isExact[false] ?? [])).prefix(limit))
     }
 
     private func kinds(_ reading: Reading, from center: Coordinate, now: Date, zone: TimeZone) -> [Hit] {

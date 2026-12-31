@@ -94,7 +94,7 @@ struct LayersView: View {
 }
 
 private struct Dashes: Shape {
-    func path(in r: CGRect) -> Path { Path { $0.move(to: CGPoint(x: r.minX, y: r.midY)); $0.addLine(to: CGPoint(x: r.maxX, y: r.midY)) } }
+    func path(in r: CGRect) -> SwiftUI.Path { SwiftUI.Path { $0.move(to: CGPoint(x: r.minX, y: r.midY)); $0.addLine(to: CGPoint(x: r.maxX, y: r.midY)) } }
 }
 
 private struct LayerTile: View {

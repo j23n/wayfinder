@@ -30,6 +30,11 @@ import Testing
         #expect(hits.first?.place.kindID == "bar" && (hits.first?.distance ?? 9999) < 500)
     }
 
+    @Test func findsAStopByItsName() throws {
+        let a = bologna.info.start.coordinate, path = Path([a.moved(300, bearing: 300), a.moved(2500, bearing: 120)])
+        #expect(bologna.places.search("Basilica di San Domenico", along: path).first?.place.name == "Basilica di San Domenico")
+    }
+
     @Test func findsStopsAlongTheWay() throws {
         let a = bologna.info.start.coordinate, path = Path([a, a.moved(4000, bearing: 100)])
         let hits = bologna.places.search("Cafés", along: path)
