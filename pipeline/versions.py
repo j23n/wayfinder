@@ -26,6 +26,7 @@ TRAIN = 0.9  # OFTEN for an operator's trains and buses that have no line names 
 SAME = 0.7  # Of a network's departures that the other file has too, if it's the same network
 WAY = 0.8  # And of a trip's
 HALF = 0.4  # Of a train's, at the same minutes, if the rest is served too. South Tyrol's file has other times there
+HOPS = 3  # From one station to the next that two operators' trains need at the same minutes, to be one train
 NAMES = 0.5  # Of its lines that the other file has too. A small operator's bus may only use the same stops as the city's
 
 
@@ -91,7 +92,7 @@ def choose(files, say=print):
             older = other["good"] // 7 > n["good"] // 7
             lines = {tidy(x) for x in n["lines"]} - {"", "BUS"}
             known = n["mode"] != "train" and len(lines & other["lines"]) >= NAMES * max(1, len(lines))
-            alike = n["name"].upper() in other["names"]  # Trenitalia's buses have no line names
+            alike = any(x.startswith(n["name"].upper()) or n["name"].upper().startswith(x) for x in other["names"] if x)  # Trenitalia's buses have no line names
             often = (LESS if older else OFTEN) if known or not alike else OFTEN if older else TRAIN
             near = theirs.near(n["at"])
             has = (near >= often * whole) & (whole > 0)
@@ -112,11 +113,14 @@ def choose(files, say=print):
                     continue
             gone = np.zeros(7)
             for d in range(7):
-                network = max(same[d], back[d]) >= SAME
+                # Italo goes where Trenitalia does, but not the other way around. The trains around Naples have two names
+                network = (max if alike or n["mode"] != "train" else min)(same[d], back[d]) >= SAME
                 runs = n["counts"][:, d] > 0
                 size = np.bincount(n["way"], runs)
                 share = lambda x: np.bincount(n["way"], x[:, d] & runs) / np.maximum(size, 1)
-                ways = np.flatnonzero((network & (share(has) >= WAY) | (share(timed) >= HALF) & (share(half) >= WAY)) & (size > 0))
+                # From Rome's main station to the next, an Italo leaves a minute after a regional train
+                enough = np.bincount(n["way"], timed[:, d] & runs) >= (1 if alike else HOPS)
+                ways = np.flatnonzero((network & (share(has) >= WAY) | enough & (share(timed) >= HALF) & (share(half) >= WAY)) & (size > 0))
                 left_out = np.isin(n["way"], ways)
                 gone[d] = n["counts"][left_out, d].sum()
                 n["counts"][left_out, d] = 0

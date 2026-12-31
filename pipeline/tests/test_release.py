@@ -266,8 +266,9 @@ class Versions(Case):
         # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains
         found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
         self.assertEqual(found["it_nap-city"]["without"], {})
-        found = self.compare(self.LINES, [(name, at, [8, 10, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
-        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-13", "3-13"])
+        lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
