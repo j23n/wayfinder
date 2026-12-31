@@ -24,10 +24,16 @@ public struct MapSearch: Sendable {
     private static func far(_ d: Double) -> Double { log2(1 + d / 1000) * 1.6 + (d > near ? 6 : 0) }
 
     public func read(_ text: String, from origin: Coordinate? = nil) -> Reading {
-        PlaceIndex.read(text) { phrase in
-            let towns = maps.compactMap { $0.town(phrase) }
-            let score = { (p: Place) in p.weight - (origin.map { Self.far(p.coordinate.distance(to: $0)) } ?? 0) }
-            return towns.max { score($0) < score($1) }
+        PlaceIndex.read(text) { name, isSaid in
+            let away = { (p: Place) in origin.map { p.coordinate.distance(to: $0) } ?? 0 }
+            // Far away, "café central" isn't about a hamlet called Central
+            let towns = maps.flatMap { $0.towns(name) }.filter { isSaid || away($0) <= Self.near || ["place:city", "place:town", "place:village"].contains($0.kindID) }
+            let score = { (p: Place) in p.weight - Self.far(away(p)) }
+            if let best = towns.max(by: { score($0) < score($1) }) { return best }
+            // The map may have it under another name only: "Rome" is Roma
+            guard !maps.isEmpty, let known = Towns.world?.search(name.split(separator: " ").map(String.init), from: origin).first, known.isExact,
+                  maps.contains(where: { $0.home.contains(known.hit.place.coordinate) }) else { return nil }
+            return known.hit.place
         }
     }
 
@@ -40,27 +46,34 @@ public struct MapSearch: Sendable {
         guard !maps.isEmpty else { return [] }
         var reading = read(text, from: origin)
         let center = reading.town?.coordinate ?? origin
-        var named = names(text, reading, from: center)
+        var named = names(reading, from: center)
         if Task.isCancelled { return [] }
         if reading.kinds.isEmpty, reading.traits.isEmpty, !reading.rest.isEmpty, !named.contains(where: \.good) {
             // Whole words that nothing knows: ask what they're close to
             reading.kinds = guess(text)
             reading.rest = []
         }
+        let isKind = !(reading.kinds.isEmpty && reading.traits.isEmpty)
         let isOpen = { (p: Place) in !reading.openNow || p.openingHours?.isOpen(at: now, in: zone) ?? false }
         var found: [Hit] = []
-        if !reading.kinds.isEmpty || !reading.traits.isEmpty { found = kinds(reading, from: center, limit: limit, isOpen: isOpen) }
+        if isKind { found = kinds(reading, from: center, limit: limit, isOpen: isOpen) }
         let whole = Words.split(text).joined(separator: " ")
         let isTown = { (h: Hit) in h.place.kind.group == "place" && Words.split(h.place.name).joined(separator: " ") == whole }
-        if !reading.kinds.isEmpty, let closest = (found + named.map(\.hit)).map(\.distance).min() {
+        if isKind, let closest = (found + named.map(\.hit)).map(\.distance).min() {
             named = named.filter { $0.hit.distance <= Self.reach(closest) || isTown($0.hit) }
         }
         // "Terminus" is a name. "Café" is a kind, though many names start with it, and a café may be called just that. A
         // place called "Bar" at the other end of town isn't what "bar" asks for, but a town called "Port" may be.
         let exact = named.filter { Words.split($0.hit.place.name).joined(separator: " ") == whole && !reading.kinds.contains($0.hit.place.kindID)
-            && (reading.kinds.isEmpty || $0.hit.distance < 1000 || $0.hit.place.kind.group == "place") }
-        let first = reading.kinds.isEmpty || !reading.rest.isEmpty ? named : exact
-        let last = !reading.kinds.isEmpty && reading.rest.isEmpty ? Array(named.filter(\.good).prefix(10)) : []
+            && (!isKind || $0.hit.distance < 1000 || $0.hit.place.kind.group == "place") }
+        var first = isKind && reading.rest.isEmpty ? exact : named
+        // "Bar Roma" is also a bar's name. One around here comes before the bars in Rome.
+        if reading.town != nil, isKind {
+            var asked = reading
+            (asked.town, asked.words) = (nil, Words.split(text))
+            first = names(asked, from: origin).filter { $0.good && $0.hit.distance <= Self.near } + first
+        }
+        let last = isKind && reading.rest.isEmpty ? Array(named.filter(\.good).prefix(10)) : []
         var seen: Set<String> = []
         let before = first.map(\.hit).filter { isOpen($0.place) }, after = last.map(\.hit).filter { isOpen($0.place) }
         return Array((before + found + after).filter { seen.insert($0.id).inserted }.prefix(limit))
@@ -105,11 +118,9 @@ public struct MapSearch: Sendable {
 
     // MARK: Names
 
-    private func names(_ text: String, _ reading: Reading, from center: Coordinate) -> [(hit: Hit, good: Bool)] {
-        var words = Words.split(text)
-        if words.count == 1, let w = words.first, w.count < 2 { return [] }
-        if let town = reading.town { words = Array(words.dropLast(Words.split(town.name).count)) }
-        guard !words.isEmpty else { return [] }
+    private func names(_ reading: Reading, from center: Coordinate) -> [(hit: Hit, good: Bool)] {
+        let words = reading.words
+        guard !words.isEmpty, words.count > 1 || words[0].count > 1 else { return [] }
         let numbers = words.filter { $0.first?.isNumber == true && $0.count <= 5 }
         let letters = words.filter { !numbers.contains($0) }, meaning = words.filter { !Words.empty.contains($0) }
         let whole = words.joined(separator: " ")
