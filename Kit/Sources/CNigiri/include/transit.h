@@ -43,7 +43,7 @@ int32_t wt_stops_near(const wt_timetable* _Nonnull, double lat, double lon, doub
 
 /// The best journeys that leave between two times: none of them leaves later, arrives earlier and changes less often than another.
 /// Looks past `to`, up to `latest`, until there are as many as wanted.
-/// - Parameter on_foot: minutes for walking the whole way, or 0. A journey that is no faster isn't in the result.
+/// - Parameter on_foot: minutes for walking the whole way. A journey that is no faster isn't in the result. With 0, there is no such limit.
 wt_result* _Nullable wt_search(const wt_timetable* _Nonnull, const wt_walk* _Nonnull starts, int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count,
                                int64_t from, int64_t to, int64_t latest, int32_t wanted, int32_t on_foot);
 wt_result* _Nullable wt_departures(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count, int64_t from, int64_t to, int32_t limit);
