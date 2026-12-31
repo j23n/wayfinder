@@ -8,6 +8,7 @@
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import shutil
@@ -77,13 +78,47 @@ def kinds_lua(path):
         f.write("KIND_KEYS={" + ",".join(f'"{k}"' for k in keys) + "}\nKIND_RULES={" + ",\n".join(lines) + "}\n")
 
 
+def heights(area, work):
+    """The heights around an area, as files of one degree each."""
+    folder = os.path.join(work, "heights")
+    w, s, e, n = area["bbox"]
+    m = 0.1
+    files = []
+    for lat in range(math.floor(s - m), math.floor(n + m) + 1):
+        for lon in range(math.floor(w - m), math.floor(e + m) + 1):
+            row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
+            name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
+            os.makedirs(os.path.join(folder, row), exist_ok=True)
+            files.append(fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(folder, name)))
+    return folder, files
+
+
+def contours(area, work):
+    """Lines of the same height, every 100 m and every 20 m in between. Smoothed a little, or trees and houses make them ragged."""
+    _, files = heights(area, work)
+    w, s, e, n = area["bbox"]
+    box = [w - 0.02, s - 0.02, e + 0.02, n + 0.02]
+    at = lambda name: os.path.join(work, name)
+    run("gdalwarp", "-q", "-overwrite", "-te", *box, "-tr", 1 / 1800, 1 / 1800, "-r", "average", "-ot", "Float32", *("/vsigzip/" + f for f in files), at("coarse.tif"))
+    run("gdalwarp", "-q", "-overwrite", "-tr", 1 / 3600, 1 / 3600, "-r", "cubicspline", at("coarse.tif"), at("smooth.tif"))
+    run("gdal_contour", "-q", "-a", "ele", "-i", 20, at("smooth.tif"), at("contours.shp"))
+    for name, rule in (("contours-100", "="), ("contours-20", "<>")):
+        run("ogr2ogr", "-q", "-overwrite", "-dialect", "sqlite", "-sql", f"SELECT geometry, CAST(ele AS INTEGER) AS ele FROM contours WHERE CAST(ele AS INTEGER) % 100 {rule} 0",
+            at(name + ".shp"), at("contours.shp"))
+
+
 def build_map(osm, area, out, work):
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
+    contours(area, work)
+    # The config names the lines' files, which are in the work folder.
+    config = os.path.join(work, "config.json")
+    with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
+        g.write(f.read().replace('"contours-', f'"{work}/contours-'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
-    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", f"{HERE}/tiles/config.json",
+    run(os.environ.get("TILEMAKER", "tilemaker"), "--input", osm, "--output", out, "--skip-integrity", "--bbox", box, "--config", config,
         "--process", f"{HERE}/tiles/process.lua", stdout=subprocess.DEVNULL, env={**os.environ, "WAYFINDER_KINDS": kinds})
 
 
@@ -91,15 +126,7 @@ def build_directions(osm, area, out, work):
     tiles = os.path.join(work, "valhalla")
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
-    heights = os.path.join(work, "heights")
-    w, s, e, n = area["bbox"]
-    m = 0.1
-    for lat in range(int(s - m), int(n + m) + 1):
-        for lon in range(int(w - m), int(e + m) + 1):
-            name = f"N{lat:02d}/N{lat:02d}E{lon:03d}.hgt.gz"
-            os.makedirs(os.path.dirname(os.path.join(heights, name)), exist_ok=True)
-            fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(heights, name))
-    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights,
+    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights(area, work)[0],
                                         "--mjolnir-concurrency", str(os.cpu_count())], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
