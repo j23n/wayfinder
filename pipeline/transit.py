@@ -500,6 +500,11 @@ def choose(folder, say=print):
                 continue
         there.append(test)
         out.append((info, len(test)))
+    # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
+    seen = set()
+    for info, _ in out:
+        once = lambda e: (round(e[0], 2), round(e[1], 2), e[2] % 86400)
+        info["expected"] = [e for e in info["expected"] if once(e) not in seen and not seen.add(once(e))]
     total, before, taken = sum(n for _, n in out), 0, {}
     feeds = []
     for info, n in out:

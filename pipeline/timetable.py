@@ -34,6 +34,11 @@ def last_day(path):
     return datetime.datetime.strptime(max(found), "%Y%m%d").date().isoformat()
 
 
+def has_trips(path):
+    with zipfile.ZipFile(path) as z:
+        return "trips.txt" in z.namelist() and z.read("trips.txt").strip().count(b"\n") > 0
+
+
 def build(feeds, area, out, work, run):
     w, s, e, n = area["bbox"]
     ready = os.path.join(work, "timetables")
@@ -52,10 +57,17 @@ def build(feeds, area, out, work, run):
             path = os.path.join(ready, f"{i}.zip")
             run(os.environ.get("GTFSCLEAN", "gtfsclean"), feed["path"], "--fix-zip", "--check-null-coords", "--fix", "--delete-orphans", "--min-shapes", "--remove-red-shapes",
                 "--drop-single-stop-trips", "--drop-too-fast-trips", "--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}", "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if not has_trips(path):  # nigiri would stop
+                print(f"  WARNING: {feed['name']} has no trips left once it's clean", flush=True)
+                os.remove(path)
+                continue
         ends.append({"name": feed["name"], "last": feed.get("last") or last_day(path)} | {k: feed[k] for k in ("repeated", "isMinor") if feed.get(k)})
         print(f"  {feed['name']}: until {ends[-1]['last']}", flush=True)
         for line, end in reader.Feed(path).early().items() if path.endswith(".zip") and "last" not in feed else []:
             print(f"  WARNING: {line} only until {end}. Look for a newer file before you publish the map.", flush=True)
+    if not ends:
+        shutil.rmtree(out)
+        return []
     today = datetime.date.today()
     # Some files run for years, and nigiri has room for 512 days.
     days = min((datetime.date.fromisoformat(max(x.get("repeated") or x["last"] for x in ends)) - today).days + 2, 400)

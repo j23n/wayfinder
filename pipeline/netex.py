@@ -47,6 +47,8 @@ def listed(get, today):
             blob = next((a["value"] for a in asset["attributes"] if a["name"] == "checkedResource" and a.get("value")), None)
             if blob and (today - datetime.date.fromisoformat(blob["uploadDate"][:10])).days <= MOST:
                 who = re.sub(r" - Profilo NeTEx| livello 1", "", asset["name"])
+                if "VOLI" in who:
+                    continue  # Turin airport's flights, which the file calls buses
                 out["it_nap-" + re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")] = (ASSET.format(asset["objectId"]), blob["blobId"])
     return out
 
@@ -85,7 +87,7 @@ def to_gtfs(source, target):
                 order = []
                 for p in e.iter():
                     if p.tag.endswith("}StopPointInJourneyPattern"):
-                        points[p.get("id")] = (ref(p, "ScheduledStopPointRef"), text(p, "ForBoarding") != "false", text(p, "ForAlighting") != "false")
+                        points[p.get("id")] = (ref(p, "ScheduledStopPointRef"), text(p, "ForBoarding") != "false", text(p, "ForAlighting") != "false", int(p.get("order") or 0))
                         order.append((int(p.get("order") or 0), ref(p, "ScheduledStopPointRef"), ref(p, "OnwardServiceLinkRef")))
                 patterns[id_] = (ref(e, "LineRef"), sorted(order))
             elif tag == "UicOperatingPeriod":
@@ -176,9 +178,16 @@ def between(line, a, b):
 
 def write_times(write, trip, row, points, stops):
     """The times of one trip. After midnight they go on from 24."""
-    out, last, days = [], 0, 0
+    out, last, days, nowhere = [], 0, 0, ("", True, True, 0)
+
+    def takes(row):
+        clocks = [int(h) * 60 + int(m) for h, m in ((x[1] or x[2])[:5].split(":") for x in row if x[1] or x[2])]
+        return sum((b - a) % 1440 for a, b in zip(clocks, clocks[1:]))
+
+    # Some files list the 10th stop before the 2nd, and a few others number them wrongly. The right order is quicker
+    row = min(row, sorted(row, key=lambda x: points.get(x[0], nowhere)[3]), key=takes)
     for i, (point, arrive, leave) in enumerate(row):
-        stop, on, off = points.get(point, ("", True, True))
+        stop, on, off, _ = points.get(point, nowhere)
         if stop not in stops or not (arrive or leave):
             continue
         two = []
