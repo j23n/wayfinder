@@ -44,7 +44,7 @@ from build import HERE, ROOT
 OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
-DISK = 6  # Times the size of a region's OpenStreetMap file, for its map and the working files, which go once it's built
+DISK = 4_000_000_000  # The same for its disk space, for the map and its working files, which go once it's built. Lombardy took 3.7 GB
 SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
 EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
@@ -60,7 +60,7 @@ class Run:
     def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
-        self.room, self.taken = threading.Condition(), {}  # What the maps that are being built may need of the disk
+        self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
         self.source = self.place.url(publish.LIST) if to else check.LIST
@@ -178,19 +178,18 @@ class Run:
     @contextlib.contextmanager
     def space(self, r):
         """Waits until the disk has room for a region's map besides those that are being built. With none of them, it goes ahead."""
-        need = DISK * os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
         with self.room:
-            full = lambda: need and self.taken and free(self.work) < sum(self.taken.values()) + need + SPARE
+            full = lambda: self.taken and free(self.work) < (len(self.taken) + 1) * DISK + SPARE
             if full():
                 self.say(f"{r['name']}: waits for room on the disk, which has {free(self.work) / 1e9:.0f} GB free")
             while full():
                 self.room.wait(60)  # Others may free some too
-            self.taken[r["id"]] = need
+            self.taken.add(r["id"])
         try:
             yield
         finally:
             with self.room:
-                del self.taken[r["id"]]
+                self.taken.remove(r["id"])
                 self.room.notify_all()
 
     # One region
@@ -325,7 +324,9 @@ class Run:
             for country in sorted({r["country"] for r in whole}):
                 here = [r for r in whole if r["country"] == country]
                 self.cut([r for r in here if not self.is_built(r)])
-                list(pool.map(lambda r: one(r, True), here))
+                # The largest first, so that none is left for the end
+                size = lambda r: os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
+                list(pool.map(lambda r: one(r, True), sorted(here, key=size, reverse=True)))
 
     def is_built(self, r):
         ready = self.at("maps", r["id"] + ".json")
