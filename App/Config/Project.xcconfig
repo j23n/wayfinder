@@ -3,7 +3,8 @@
 
 APP_BUNDLE_IDENTIFIER = com.j23n.wayfinder
 DEVELOPMENT_TEAM =
-// The app's ID on openstreetmap.org, which isn't a secret. Without it, "Fix information" doesn't show.
-OSM_CLIENT_ID =
+// The app's ID on openstreetmap.org, which isn't a secret. Without it, "Fix information" doesn't show. The application
+// there has the redirect com.j23n.wayfinder:/openstreetmap and isn't confidential, because an app can't keep a secret.
+OSM_CLIENT_ID = kyOSbxpFvN7kb3zdmgpV7Eu3_QRVXHQjup32aMBOjLE
 
 #include? "../../Signing.xcconfig"
