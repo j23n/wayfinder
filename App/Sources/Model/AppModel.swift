@@ -348,6 +348,8 @@ final class AppModel {
     private(set) var isSearching = false
     var openOnly = false { didSet { if openOnly != oldValue { showResults() } } }
     private var searching: Task<Void, Never>?
+    /// Whether another letter may follow. A search that the person tapped is whole.
+    private var isTyping = true
 
     /// The results, with the filter.
     var shown: [Hit] {
@@ -365,10 +367,8 @@ final class AppModel {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { hits = []; openOnly = false; isSearching = false; return }
         isSearching = true
-        let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info.box)
+        let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info.box), waits = isTyping
         searching = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
             let found = await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
@@ -378,7 +378,9 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             hits = found
             isSearching = false
-            showResults()
+            // The list keeps up with each letter. The map would only stutter, so it waits for a pause.
+            if waits { try? await Task.sleep(for: .milliseconds(400)) }
+            if !Task.isCancelled { showResults() }
         }
     }
 
@@ -394,7 +396,9 @@ final class AppModel {
     }
 
     func search(for text: String) {
+        isTyping = false
         query = text
+        isTyping = true
         size = .middle
     }
 
@@ -550,8 +554,6 @@ final class AppModel {
         isSearchingSpot = true
         let origin = center, zone = zone, path = spot.isStop ? trip?.path : nil
         searchingSpot = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
             let found = await Self.off {
                 path.map { places.search(text, along: $0, zone: zone, guess: Guesser.kinds) } ?? places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
             }
