@@ -2,6 +2,7 @@
 import contextlib
 import gzip
 import io
+import json
 import os
 import sqlite3
 import sys
@@ -19,7 +20,7 @@ AREA = {"bbox": [12.0, 41.0, 12.1, 41.1], "country": "Italy"}
 class File:
     """An OpenStreetMap file in XML."""
     def __init__(self):
-        self.nodes, self.ways = [], []
+        self.nodes, self.ways, self.relations = [], [], []
 
     @staticmethod
     def tags(tags):
@@ -38,9 +39,12 @@ class File:
     def square(self, lon, lat, size, **tags):
         self.way([(lon, lat), (lon + size, lat), (lon + size, lat + size), (lon, lat + size)], **tags)
 
+    def relation(self, ways, **tags):
+        self.relations.append(f'<relation id="{len(self.relations) + 1}" version="1">{"".join(f"<member type={chr(34)}way{chr(34)} ref={chr(34)}{w}{chr(34)} role={chr(34)}{chr(34)}/>" for w in ways)}{self.tags(tags)}</relation>')
+
     def write(self, path):
         with open(path, "w") as f:
-            f.write(f'<osm version="0.6">{"".join(self.nodes + self.ways)}</osm>')
+            f.write(f'<osm version="0.6">{"".join(self.nodes + self.ways + self.relations)}</osm>')
 
 
 def setUpModule():
@@ -85,6 +89,70 @@ class Places(unittest.TestCase):
             "Duomo": ["church", "Westtown", places.QUIET], "Museo": ["museum", "Westtown", places.QUIET],
             "Easttown": ["place:town", "", 0], "Via Uno": ["street", "Westtown", 0]})
         self.assertEqual(numbers, [("7",)])
+
+    def kinds(self, file):
+        """The places with an article: their kind and Wikidata's ID."""
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            file.write(os.path.join(folder, "a.osm"))
+            places.build(os.path.join(folder, "a.osm"), AREA, os.path.join(folder, "places.sqlite"))
+            db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
+            found = sorted((name, kind, json.loads(tags).get("wikidata", "") if tags else "") for name, kind, tags in db.execute("SELECT name, kind, tags FROM place"))
+            self.links = {a: kind for a, kind in db.execute("SELECT wikidata, kind FROM article JOIN place ON place = id")}
+            db.close()
+        return found
+
+    def test_something_with_an_article_is_a_place(self):
+        """The kinds of things that are worth a page all over the world."""
+        things = {
+            "Burj Khalifa": ("building", dict(building="skyscraper")), "Hawa Mahal": ("castle", dict(building="palace")),
+            "Great Wall": ("ruins", dict(barrier="city_wall")), "Borobudur": ("church", dict(building="temple")),
+            "Hoover Dam": ("dam", dict(waterway="dam")), "Yellowstone": ("national_park", dict(boundary="national_park", leisure="nature_reserve")),
+            "Serengeti": ("reserve", dict(boundary="protected_area")), "Robben Island": ("island", dict(place="island")),
+            "Halong Bay": ("coast", dict(natural="bay")), "Copper Canyon": ("landscape", dict(natural="valley")),
+            "Perito Moreno": ("landscape", dict(natural="glacier")), "CN Tower": ("landmark", dict(man_made="communications_tower")),
+            "Sensoji": ("ruins", dict(historic="wayside_place", building="yes"))}
+        f = File()
+        for i, (name, (_, tags)) in enumerate(things.items()):
+            f.square(12.001 + 0.005 * i, 41.01, 0.001, name=name, wikidata=f"Q{i + 1}", **tags)
+        for i, (name, tags) in enumerate({"Mount Fuji": dict(natural="volcano"), "Cape Point": dict(natural="cape"), "Cordouan": dict(man_made="lighthouse")}.items()):
+            f.node(12.001 + 0.005 * i, 41.03, name=name, wikidata=f"Q{i + 21}", **tags)
+        # None of these is a sight, or it has no article
+        f.square(12.001, 41.05, 0.001, building="office", office="company", name="A Company", wikidata="Q31")
+        f.square(12.01, 41.05, 0.001, building="yes", name="Plain House")
+        f.square(12.02, 41.05, 0.001, building="yes", wikidata="Q33")
+        f.square(12.03, 41.05, 0.001, building="no", name="Gone", wikidata="Q34")
+        self.assertEqual(self.kinds(f), sorted([(n, k, f"Q{i + 1}") for i, (n, (k, _)) in enumerate(things.items())]
+                                              + [("Cape Point", "coast", "Q22"), ("Cordouan", "lighthouse", "Q23"), ("Mount Fuji", "peak", "Q21")]))
+
+    def test_a_line_is_one_place(self):
+        """A river, a bridge and a famous street are many ways. The river's place is close to the largest town."""
+        f = File()
+        f.node(12.08, 41.08, place="city", name="Bigtown", wikidata="Q1")
+        f.way([(12.01, 41.01), (12.03, 41.01)], waterway="river", name="Mekong")
+        f.way([(12.07, 41.07), (12.08, 41.07)], waterway="river", name="Mekong", wikipedia="en:Mekong")
+        f.relation([1, 2], type="waterway", name="Mekong", wikidata="Q2", wikipedia="en:Mekong")
+        f.way([(12.04, 41.04), (12.05, 41.04)], highway="primary", bridge="yes", name="Howrah Bridge", wikidata="Q3")
+        f.way([(12.02, 41.02), (12.03, 41.02)], highway="primary", name="Route 66", wikidata="Q4")
+        f.way([(12.03, 41.02), (12.031, 41.02)], highway="primary", bridge="yes", name="Creek Bridge", wikidata="Q4")
+        f.way([(12.05, 41.05), (12.06, 41.05)], railway="rail", bridge="yes", name="Tokaido Line", wikidata="Q5")
+        self.assertEqual(self.kinds(f), [("Bigtown", "place:city", "Q1"), ("Creek Bridge", "street", ""), ("Howrah Bridge", "bridge", "Q3"), ("Howrah Bridge", "street", ""),
+                                         ("Mekong", "river", "Q2"), ("Route 66", "street", "Q4")])
+
+    def test_a_district_or_square_is_there_once(self):
+        f = File()
+        f.node(12.02, 41.02, place="suburb", name="Harlem")
+        f.square(12.01, 41.01, 0.02, place="suburb", name="Harlem", wikidata="Q1")
+        f.square(12.05, 41.05, 0.001, place="square", name="Times Square", wikidata="Q2")
+        f.square(12.06, 41.05, 0.001, place="square", tourism="attraction", name="Red Square", wikidata="Q3")
+        f.node(12.0501, 41.0501, highway="bus_stop", name="Times Square", wikidata="Q2")
+        self.assertEqual(self.kinds(f), [("Harlem", "place:suburb", "Q1"), ("Red Square", "attraction", "Q3"), ("Times Square", "bus_stop", "Q2"), ("Times Square", "place:square", "Q2")])
+        self.assertEqual(self.links, {"Q1": "place:suburb", "Q2": "place:square", "Q3": "attraction"})
+
+    def test_a_small_basin_is_only_a_place_as_a_fountain(self):
+        f = File()
+        f.square(12.01, 41.01, 0.0001, natural="water", name="A Pond")
+        f.square(12.02, 41.01, 0.0001, natural="water", amenity="fountain", name="Fountain of the Four Rivers")
+        self.assertEqual([k[:2] for k in self.kinds(f)], [("Fountain of the Four Rivers", "fountain")])
 
     def test_a_file_that_cannot_be_read_stops_the_build(self):
         with self.assertRaises(places.subprocess.CalledProcessError), contextlib.redirect_stderr(io.StringIO()):

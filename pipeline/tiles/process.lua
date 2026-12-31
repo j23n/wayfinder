@@ -42,18 +42,29 @@ local function first(table)
   end
 end
 
-local function kind()
+local function kind_in(keys, rules, any)
   local best
-  for _, key in ipairs(KIND_KEYS) do
+  for _, key in ipairs(keys) do
     local v = Find(key)
-    if v ~= "" then
-      for one in string.gmatch(v, "[^;]+") do
-        local k = KIND_RULES[key .. "=" .. one]
+    if v ~= "" and v ~= "no" then
+      for one in string.gmatch(any and "*" or v, "[^;]+") do
+        local k = rules[key .. "=" .. one]
         if k and (not best or k.order < best.order) then best = k end
       end
     end
   end
   return best
+end
+
+-- The same as notable_kind in places.py: what only counts with a name and an article
+local function notable()
+  if Find("name") == "" or (Find("wikidata") == "" and Find("wikipedia") == "") then return nil end
+  if (Find("office") ~= "" or Find("shop") ~= "") and Find("historic") == "" and Find("tourism") == "" then return nil end
+  return kind_in(NOTABLE_KEYS, NOTABLE_RULES) or kind_in(NOTABLE_KEYS, NOTABLE_RULES, true)
+end
+
+local function kind()
+  return kind_in(KIND_KEYS, KIND_RULES) or notable()
 end
 
 local function poi(prefix)

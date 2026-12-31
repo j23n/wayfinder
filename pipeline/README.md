@@ -30,6 +30,15 @@ A timetable in `timetables` with `isMinor` has few of the area's trips. The app 
 
 Format 4 brought both, and a timetable that is downloaded as one file.
 
+## What gets a page
+
+`kinds.json` sorts OpenStreetMap's places into kinds, with rules in two lists.
+
+- `match` is for places that anybody may look for, such as cafés. All of them are in the map.
+- `notable` is for what is only worth a page when it's known: buildings, bridges, dams, city walls, rivers, islands, valleys, protected areas. They are in the map when they have a name and an article on Wikipedia or an entry in Wikidata. `historic=*` takes every value that no other rule names, so the kinds work all over the world. An office's article is about the company, so it doesn't count.
+
+Districts and squares can be points or outlines, and are in the map either way. A river, a wall or a bridge is many ways, and becomes one place, close to the area's largest town. A street has its article in each town that it goes through. The `article` table says which place an entry in Wikidata is about.
+
 ## The tools in C++
 
 `native/` has the two steps that were too slow in Python. The pipeline builds them into `.build/native` by itself, on their first use and after a change. That downloads [Clipper2](https://github.com/AngusJohnson/Clipper2).
