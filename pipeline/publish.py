@@ -122,8 +122,11 @@ def pack(source, target):
     """The same content always gives the same file, so that it keeps its name."""
     with open(source, "rb") as a, open(target, "wb") as raw, gzip.GzipFile("", "wb", 9, raw, mtime=0) as b:
         shutil.copyfileobj(a, b, 1 << 20)
+    sha = hashlib.sha256()
     with open(target, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        for piece in iter(lambda: f.read(1 << 20), b""):
+            sha.update(piece)
+    return sha.hexdigest()
 
 
 def main():
