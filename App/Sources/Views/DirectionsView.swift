@@ -266,16 +266,24 @@ private struct EndsCard: View {
 private struct LeavingRow: View {
     @Environment(AppModel.self) private var model
 
+    /// The person's own, with 24 hours like all times in the app.
+    private static let locale: Locale = {
+        var parts = Locale.Components(locale: .current)
+        parts.hourCycle = .zeroToTwentyThree
+        return Locale(components: parts)
+    }()
+
     var body: some View {
         HStack(spacing: 8) {
             Text("Leave").font(.subheadline).foregroundStyle(Theme.muted)
-            Chip(label: "Now", isOn: model.leaving == nil) { model.leave(at: nil) }
+            Chip(label: "Now", isOn: model.leaving == nil) { model.leave(at: nil) }.fixedSize()
             if let time = model.leaving {
                 DatePicker("Leave at", selection: Binding { time } set: { model.leave(at: $0) }, in: min(time, Date())..., displayedComponents: [.date, .hourAndMinute])
                     .labelsHidden()
                     .datePickerStyle(.compact)
                     // The times are those of the place, not of the device
                     .environment(\.timeZone, model.zone)
+                    .environment(\.locale, Self.locale)
                     .tint(Theme.accent)
             } else {
                 // The next full quarter of an hour, at least half an hour away

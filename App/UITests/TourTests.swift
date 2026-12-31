@@ -195,6 +195,28 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
         app.swipeUp()
         picture("12-departures")
+        // A village with few buses, where the next one is often on another day
+        tap("Close")
+        tap("Clear search")
+        tap("Cancel")
+        look(at: "Gordes", in: "France")
+        search("Gordes Place du Château")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Place du Château' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        app.swipeUp()
+        picture("13-departures-in-gordes")
+        tap("Close")
+        tap("Clear search")
+        tap("Cancel")
+        search("Cavaillon")
+        button(startingWith: "1, ").tap()
+        tap("Directions")
+        tap("Choose a start")
+        // The stop is among the last places
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Place du Château'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
+        picture("14-directions-from-gordes", after: 3)
     }
 
     /// Downloads a map that follows a region's borders, and looks at its frame. Only runs with a list of maps, as
