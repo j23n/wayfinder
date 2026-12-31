@@ -10,9 +10,14 @@ struct PlaceView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if let from = model.cameFrom {
+                    Button { model.back() } label: { Label(from.title, systemImage: "chevron.left").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect) }
+                        .buttonStyle(.plain).padding(.top, 14).padding(.bottom, -14).accessibilityLabel("Back to \(from.title)")
+                }
                 header
                 buttons.padding(.bottom, 14)
                 if !hasMap { MapOffer(place: place).padding(.bottom, 14) }
+                About(place: place).padding(.bottom, 6)
                 facts
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
@@ -28,7 +33,7 @@ struct PlaceView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.title(of: place)).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text([model.store.saved.places[place.id]?.isRenamed == true ? place.title : "", place.name.isEmpty || place.kindID == "point" ? "" : place.kind.label, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
+                Text([model.store.saved.places[place.id]?.isRenamed == true ? place.title : "", place.name.isEmpty || place.kindID == "point" ? "" : place.kindLabel, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
                 if let hours = place.openingHours {
                     Text(hours.summary(at: Date(), in: model.zone)).font(.subheadline.weight(.semibold)).foregroundStyle(hours.isOpen(at: Date(), in: model.zone) ? Theme.green : Theme.red)
                 }

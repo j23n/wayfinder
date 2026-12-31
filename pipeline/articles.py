@@ -1,0 +1,524 @@
+#!/usr/bin/env python3
+"""Gets the Wikipedia articles about places, and puts each map's into its articles.sqlite.
+
+    pipeline/articles.py italy.osm.pbf --country Italy   gets the articles about everything in an OpenStreetMap file
+    pipeline/build.py rome --only articles               gets those of one map, and builds its file
+
+The articles come from Wikimedia Enterprise (https://enterprise.wikimedia.com), as structured contents: sections,
+paragraphs and lists instead of a page's code. A free account is enough. Its name and password are in the Mac's
+Keychain: `security add-generic-password -s wikimedia-enterprise -a <name> -w` asks for the password.
+
+.build/articles.sqlite keeps every article that a map has asked for. After 30 days it's fetched again. A few articles come
+one by one, of which the account has 50,000 a month. For more, `refresh` reads a snapshot of the whole Wikipedia in that
+language as it downloads it, and keeps only the wanted ones. It never stores the snapshot, which has up to 40 GB.
+
+A map has the text of its places' articles, without tables, notes, references and pictures.
+"""
+import argparse
+import concurrent.futures
+import contextlib
+import datetime
+import gzip
+import http.client
+import io
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+STORE = os.path.join(ROOT, ".build/articles.sqlite")
+OLD = 30  # Days after which an article is fetched again
+FEW = 3000  # Articles in one language that come one by one. A snapshot brings more
+SERVICE = "wikimedia-enterprise"  # In the Keychain
+API = "https://api.enterprise.wikimedia.com/v2/"
+LOGIN = "https://auth.enterprise.wikimedia.com/v1/login"
+WIKIDATA = "https://www.wikidata.org/w/api.php"
+AGENT = "OfflineMapBuilder/1.0 (Python urllib)"
+# The languages of each country's Wikipedias. Every map has English too, for everybody else
+LANGUAGES = {"Austria": ["de"], "France": ["fr"], "Germany": ["de"], "Italy": ["it"], "Switzerland": ["de", "fr", "it"]}
+# Sections that only list sources and other pages. The names are the usual ones in each Wikipedia
+SKIP = {name.lower() for name in (
+    "References", "Notes", "Notes and references", "References and notes", "Footnotes", "Citations", "Sources", "Works cited", "Bibliography", "Further reading", "External links", "See also", "Gallery",
+    "Note", "Bibliografia", "Voci correlate", "Altri progetti", "Collegamenti esterni", "Riferimenti", "Fonti", "Annotazioni", "Esplicative", "Bibliografiche", "Galleria d'immagini", "Galleria fotografica",
+    "Notes et références", "Références", "Voir aussi", "Annexes", "Bibliographie", "Articles connexes", "Liens externes", "Lien externe", "Pour approfondir", "Galerie", "Galerie de photos",
+    "Einzelnachweise", "Weblinks", "Literatur", "Siehe auch", "Anmerkungen", "Quellen", "Fußnoten", "Belege", "Bilder", "Galerie", "Bildergalerie",
+    "Referencias", "Véase también", "Enlaces externos", "Notas", "Bibliografía", "Referências", "Ver também", "Ligações externas", "Zie ook", "Externe links", "Referenties", "Bronnen")}
+
+
+# Wikimedia
+
+class Failed(Exception):
+    """Wikimedia said no, in a way that trying again won't change."""
+
+    def __init__(self, status, text):
+        super().__init__(text)
+        self.status = status
+
+
+class Account:
+    """A signed-in Wikimedia Enterprise account. Nothing here prints or stores the password."""
+
+    def __init__(self, open_url=urllib.request.urlopen):
+        self.open, self.token, self.until, self.lock = open_url, None, 0, threading.Lock()
+
+    @staticmethod
+    def secret():
+        """The account's name and password, or None when the Keychain has none."""
+        find = ["security", "find-generic-password", "-s", SERVICE]
+        try:
+            about = subprocess.run(find, capture_output=True, text=True, check=True).stdout
+            password = subprocess.run([*find, "-w"], capture_output=True, text=True, check=True).stdout.rstrip("\n")
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        name = re.search(r'"acct"<blob>="([^"]*)"', about)
+        return (name[1].lower(), password) if name and password else None
+
+    def bearer(self):
+        with self.lock:
+            if time.time() > self.until:
+                found = self.secret()
+                if not found:
+                    raise Failed(401, f"the Keychain has no account called {SERVICE}, or doesn't give it")
+                body = json.dumps(dict(zip(("username", "password"), found))).encode()
+                try:
+                    with self.open(urllib.request.Request(LOGIN, body, {"Content-Type": "application/json", "User-Agent": AGENT}), timeout=60) as r:
+                        self.token = json.load(r)["access_token"]
+                except urllib.error.HTTPError as e:
+                    raise Failed(e.code, f"Wikimedia Enterprise doesn't take the account: {e.code}") from None
+                self.until = time.time() + 20 * 3600  # It's good for a day
+            return self.token
+
+    def ask(self, path, body=None):
+        """The answer in JSON."""
+        for wait in (2, 10, 60, None):
+            headers = {"Authorization": "Bearer " + self.bearer(), "User-Agent": AGENT, "Accept-Encoding": "gzip", "Content-Type": "application/json"}
+            try:
+                with self.open(urllib.request.Request(API + path, json.dumps(body).encode() if body is not None else None, headers), timeout=120) as r:
+                    data = r.read()
+                    return json.loads(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 500, 502, 503, 504) or wait is None:
+                    raise Failed(e.code, f"Wikimedia Enterprise answers {e.code} to {path.split('/')[0]}") from None
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+                if wait is None:
+                    raise Failed(0, f"Wikimedia Enterprise can't be reached: {type(e).__name__}") from None
+            time.sleep(wait)
+
+    def one(self, lang, title):
+        """One article, or None when Wikipedia has none with this name."""
+        try:
+            found = self.ask("structured-contents/" + urllib.parse.quote(title.replace(" ", "_"), safe=""), {"filters": [{"field": "is_part_of.identifier", "value": lang + "wiki"}]})
+        except Failed as e:
+            if e.status == 404:
+                return None
+            raise
+        return found[0] if found else None
+
+    def snapshot(self, lang):
+        return Download(self, f"snapshots/structured-contents/{lang}wiki_namespace_0/download")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+class Download(io.RawIOBase):
+    """Reads a file from start to end, and goes on where it was when the connection breaks."""
+
+    def __init__(self, account, path):
+        self.account, self.path, self.at, self.size, self.tag, self.answer = account, path, 0, None, None, None
+
+    def address(self):
+        """A signed one, good for a minute. The account's token isn't for that server."""
+        headers = {"Authorization": "Bearer " + self.account.bearer(), "User-Agent": AGENT}
+        try:
+            urllib.request.build_opener(NoRedirect).open(urllib.request.Request(API + self.path, headers=headers), timeout=120).close()
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                return e.headers["Location"]
+            if e.code in (401, 403, 404, 429):
+                raise Failed(e.code, f"Wikimedia Enterprise answers {e.code} to a snapshot") from None
+            raise
+        raise Failed(0, "Wikimedia Enterprise gave no address for a snapshot")
+
+    def connect(self):
+        r = urllib.request.urlopen(urllib.request.Request(self.address(), headers={"Range": f"bytes={self.at}-", "User-Agent": AGENT}), timeout=120)
+        tag, whole = r.headers.get("ETag"), r.headers.get("Content-Range", "").rpartition("/")[2]
+        if self.at and (r.status != 206 or tag != self.tag):
+            raise Failed(0, "the snapshot changed while it was being read. Run it again")
+        self.tag, self.size, self.answer = tag, int(whole) if whole.isdigit() else int(r.headers["Content-Length"]) + self.at, r
+
+    def readable(self):
+        return True
+
+    def readinto(self, into):
+        for wait in (1, 5, 30, 120, 300, None):
+            try:
+                if self.size is not None and self.at >= self.size:
+                    return 0
+                if not self.answer:
+                    self.connect()
+                n = self.answer.readinto(into)
+                if n:
+                    self.at += n
+                    return n
+                self.answer = None  # It ended too soon
+            except (OSError, http.client.HTTPException) as e:
+                self.answer = None
+                if wait is None:
+                    raise Failed(0, f"the snapshot's download broke off: {type(e).__name__}") from None
+            time.sleep(wait or 0)
+        raise Failed(0, "the snapshot's download broke off")
+
+
+NAME = re.compile(rb'^\{"name":("(?:[^"\\]|\\.)*")')
+
+
+def lines_of(file, titles):
+    """The articles with these names in a snapshot, a .tar.gz with one article in JSON on each line."""
+    with tarfile.open(fileobj=io.BufferedReader(file, 1 << 20), mode="r|gz") as t:
+        for part in t:
+            if part.isfile():
+                for line in t.extractfile(part):
+                    name = NAME.match(line)
+                    # Reading only the name is a lot faster than all of the line
+                    if name and json.loads(name[1]) not in titles:
+                        continue
+                    article = json.loads(line)
+                    if article["name"] in titles:
+                        yield article
+
+
+def wikidata(params, open_url=urllib.request.urlopen):
+    url = WIKIDATA + "?" + urllib.parse.urlencode({"action": "wbgetentities", "props": "sitelinks", "format": "json", **params})
+    for wait in (2, 10, 60, None):
+        try:
+            with open_url(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
+                answer = json.load(r)
+            if "error" not in answer:
+                return answer["entities"]
+            if answer["error"].get("code") == "no-such-entity" and "|" in params.get("ids", ""):  # One of them spoils all
+                return {k: v for x in params["ids"].split("|") for k, v in wikidata({**params, "ids": x}, open_url).items()}
+            if answer["error"].get("code") == "no-such-entity":
+                return {}
+        except (OSError, http.client.HTTPException) as e:
+            if wait is None:
+                raise Failed(0, f"Wikidata can't be reached: {type(e).__name__}") from None
+        if wait is None:
+            raise Failed(0, "Wikidata is too busy")
+        time.sleep(wait)
+
+
+def titles_of(ids, langs, ask=wikidata):
+    """The names of the entries' articles in each language: {"it": {"Q99309": "Pantheon (Roma)"}}. An entry that was joined
+    with another one is under its old ID."""
+    out = {lang: {} for lang in langs}
+    ids = sorted(ids)
+    pieces = [ids[i:i + 50] for i in range(0, len(ids), 50)]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for piece, found in zip(pieces, pool.map(lambda p: ask({"ids": "|".join(p), "sitefilter": "|".join(l + "wiki" for l in langs)}), pieces)):
+            for key, entry in found.items():
+                old = entry.get("redirects", {}).get("from", key)
+                for lang in langs:
+                    link = entry.get("sitelinks", {}).get(lang + "wiki")
+                    if link and old in piece:
+                        out[lang][old] = link["title"]
+    return out
+
+
+def ids_of(pages, ask=wikidata):
+    """The entries of pages such as "it:Pantheon (Roma)"."""
+    out = {}
+    for page in sorted(pages):  # They are few
+        lang, _, title = page.partition(":")
+        if re.fullmatch(r"[a-z][a-z-]+", lang) and title:
+            for key in ask({"sites": lang.replace("-", "_") + "wiki", "titles": title.replace("_", " ")}):
+                if key.startswith("Q"):
+                    out[page] = key
+    return out
+
+
+# The text
+
+def target(url, lang):
+    """The name of the article that a link goes to."""
+    found = re.match(rf"(?:https?:)?//{lang}(?:\.m)?\.wikipedia\.org/wiki/([^?#]+)", url or "") or re.match(r"(?:\./|/wiki/)([^?#]+)", url or "")
+    return urllib.parse.unquote(found[1]).replace("_", " ") if found else None
+
+
+def tidy(text):
+    """Without the marks of notes, and what a left out sound or a script leaves behind."""
+    text = re.sub(r"\[(?:\d+|[a-z]|N \d+|note \d+|A \d+|Anm\. \d+)\]", "", text or "")
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\(\s*(?:[;,:]\s*)+", "(", text)
+    text = re.sub(r"\s*\(\s*\)", "", text)
+    return re.sub(r" ([,.)])(?=\s|$)", r"\1", text).strip()
+
+
+def words(node, lang):
+    """A paragraph's text and its links: where each starts, its length and the article's name."""
+    text, links, at = tidy(node.get("value")), [], 0
+    for link in node.get("links") or []:
+        name, shown = target(link.get("url"), lang), tidy(link.get("text"))
+        start = text.find(shown, at) if name and shown else -1
+        if start >= 0:
+            links.append([start, len(shown), name])
+            at = start + len(shown)
+    return text, links
+
+
+def text_of(article, lang):
+    """The article's parts, as ArticleIndex reads them: h is a heading, s one below it, p a paragraph and i an item of a list."""
+    out = []
+
+    def add(kind, node):
+        text, links = words(node, lang)
+        if text:
+            out.append({kind: text, **({"l": links} if links else {})})
+
+    def walk(node, depth):
+        kind, inside = node.get("type"), node.get("has_parts") or []
+        if kind == "section":
+            name = tidy(node.get("name"))
+            if name.lower() in SKIP:
+                return
+            if name and name.lower() != "abstract":
+                out.append({"h" if depth == 0 else "s": name})
+            for x in inside:
+                walk(x, depth + 1)
+        elif kind == "paragraph":
+            add("p", node)
+        elif kind in ("list_item", "definition", "definition_term"):
+            add("i", node)
+            for x in inside:
+                walk(x, depth)
+        elif kind in ("list", "ordered_list", "definition_list"):
+            for x in inside:
+                walk(x, depth)
+        # The rest are tables, galleries and pictures
+
+    for section in article.get("sections") or []:
+        walk(section, 0)
+    # A heading with nothing below it had a table or a gallery
+    kept, below = [], None  # below: what the next part is
+    for part in reversed(out):
+        if "h" in part and below in (None, "h") or "s" in part and below in (None, "h", "s"):
+            continue
+        kept.append(part)
+        below = next(k for k in ("h", "s", "p", "i") if k in part)
+    return kept[::-1]
+
+
+def lead_of(article, parts):
+    """The start of the article for the place's page: its first paragraph, and the next one after a very short one."""
+    out = ""
+    for part in parts:
+        if "p" not in part or len(out) >= 200:
+            break
+        out = f"{out} {part['p']}".strip()
+    return out or tidy(article.get("abstract"))
+
+
+# The store
+
+class Store:
+    """Every article that a map has asked for, with the names of the articles that it links to."""
+
+    def __init__(self, path=STORE):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=600)  # Several maps may be built at once
+        self.db.executescript("""PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS article(lang TEXT, wikidata TEXT, title TEXT, url TEXT, date TEXT, lead TEXT, body BLOB, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS article_title ON article(lang, title);
+            -- When an article was last asked for, also when there is none
+            CREATE TABLE IF NOT EXISTS checked(lang TEXT, wikidata TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.db.close()
+
+    def missing(self, ids, lang, today):
+        oldest = (today - datetime.timedelta(days=OLD)).isoformat()
+        fresh = {x for x, in self.db.execute("SELECT wikidata FROM checked WHERE lang=? AND day>?", (lang, oldest))}
+        return {x for x in ids if x not in fresh}
+
+    def put(self, id, lang, article):
+        parts = text_of(article, lang)
+        lead = lead_of(article, parts)
+        if not lead:
+            return False
+        body = gzip.compress(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+        self.db.execute("INSERT OR REPLACE INTO article VALUES(?,?,?,?,?,?,?)", (lang, id, article["name"], article["url"], (article.get("date_modified") or "")[:10], lead, body))
+        return True
+
+    def check(self, ids, lang, today):
+        self.db.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)", [(lang, x, today.isoformat()) for x in ids])
+        self.db.commit()
+
+
+def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata):
+    """Gets the articles that the store lacks or that are old."""
+    today, account = today or datetime.date.today(), account or Account()
+    todo = {lang: store.missing(ids, lang, today) for lang in langs}
+    every = set().union(*todo.values())
+    if not every:
+        return
+    titles = titles_of(every, langs, ask)
+    for lang, wanted in todo.items():
+        by_title = {}
+        for id in wanted:
+            if id in titles[lang]:
+                by_title.setdefault(titles[lang][id], []).append(id)
+        gone = [x for x in wanted if x not in titles[lang]]
+        store.db.executemany("DELETE FROM article WHERE lang=? AND wikidata=?", [(lang, x) for x in gone])
+        store.check(gone, lang, today)
+        if not by_title:
+            continue
+        whole = len(by_title) > FEW
+        say(f"{len(by_title):,} articles from Wikipedia in {lang}{', out of all of it' if whole else ''}")
+        got, empty = set(), 0
+        if whole:
+            best = {}
+            for article in lines_of(account.snapshot(lang), by_title):
+                version = (article.get("version") or {}).get("identifier") or 0
+                if version < best.get(article["name"], 0):
+                    continue  # A snapshot can have an article twice
+                best[article["name"]] = version
+                got.add(article["name"])
+                for id in by_title[article["name"]]:
+                    store.put(id, lang, article)
+                store.db.commit()  # Another map may wait for the store
+            say(f"  {len(got):,} of them were in it")
+        # The few that a snapshot lacks, or all
+        rest = [t for t in by_title if t not in got][:FEW]
+        # Ten a second are allowed
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for title, article in zip(rest, pool.map(lambda t: account.one(lang, t), rest)):
+                got |= {title} if article else set()
+                empty += bool(article) and not all([store.put(id, lang, article) for id in by_title[title]])
+                store.db.commit()
+        store.check([x for ids in by_title.values() for x in ids], lang, today)
+        say(f"  {len(got):,} came, {empty:,} of them without a text")
+
+
+# A map's file
+
+def ids_in(osm):
+    """Every entry in Wikidata that an OpenStreetMap file names. Some aren't about a place on the map."""
+    run = subprocess.Popen(["osmium", "tags-filter", "-R", osm, "nwr/wikidata", "-f", "opl", "--no-progress"], stdout=subprocess.PIPE, text=True)
+    found = {m[1] for line in run.stdout for m in [re.search(r"[T,]wikidata=(Q\d+)", line)] if m}
+    if run.wait():
+        raise RuntimeError("osmium can't read " + osm)
+    return found
+
+
+def wanted(places):
+    """The entries in Wikidata of a map's places, and the pages of those that name no entry."""
+    db = sqlite3.connect(places)
+    try:
+        ids, pages = set(), set()
+        for text, in db.execute("SELECT tags FROM place WHERE tags LIKE '%\"wikidata\"%' OR tags LIKE '%\"wikipedia\"%'"):
+            tags = json.loads(text)
+            id = tags.get("wikidata", "").split(";")[0].strip()
+            if re.fullmatch(r"Q\d+", id):
+                ids.add(id)
+            elif tags.get("wikipedia"):
+                pages.add(tags["wikipedia"])
+        return ids, pages
+    finally:
+        db.close()
+
+
+def write(store, ids, pages, langs, out):
+    """`pages` has the entries of pages. The file says which ones they are, because their places don't."""
+    if os.path.exists(out):
+        os.remove(out)
+    named = {}
+
+    def id_of(lang, title):
+        """A link counts when its article is about a place in some map."""
+        if (lang, title) not in named:
+            row = store.db.execute("SELECT wikidata FROM article WHERE lang=? AND title=?", (lang, title)).fetchone()
+            named[lang, title] = row[0] if row else None
+        return named[lang, title]
+
+    db, count = sqlite3.connect(out), 0
+    with contextlib.closing(db):
+        db.executescript("""PRAGMA page_size=4096;
+            CREATE TABLE article(wikidata TEXT, lang TEXT, title TEXT, url TEXT, date TEXT, lead TEXT, body BLOB, PRIMARY KEY(wikidata, lang)) WITHOUT ROWID;
+            CREATE TABLE page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
+        for id in sorted(ids | set(pages.values())):
+            for lang in langs:
+                row = store.db.execute("SELECT title, url, date, lead, body FROM article WHERE lang=? AND wikidata=?", (lang, id)).fetchone()
+                if not row:
+                    continue
+                parts = json.loads(gzip.decompress(row[4]))
+                for part in parts:
+                    links = [[start, n, id_of(lang, title)] for start, n, title in part.pop("l", [])]
+                    links = [x for x in links if x[2] and x[2] != id]
+                    if links:
+                        part["l"] = links
+                body = gzip.compress(json.dumps(parts, ensure_ascii=False, separators=(",", ":")).encode(), 9, mtime=0)
+                db.execute("INSERT INTO article VALUES(?,?,?,?,?,?,?)", (id, lang, *row[:4], body))
+                count += 1
+        db.executemany("INSERT INTO page VALUES(?,?)", sorted(pages.items()))
+        db.commit()
+        db.execute("VACUUM")
+    return count
+
+
+def languages(country):
+    return list(dict.fromkeys([*LANGUAGES.get(country, []), "en"]))
+
+
+def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata):
+    """Without an account, a map gets what the store has."""
+    ids, pages = wanted(places)
+    langs = languages(country)
+    with Store(path) as store:
+        known = dict(store.db.execute("SELECT name, wikidata FROM page"))
+        try:
+            new = ids_of(pages - set(known), ask)
+            store.db.executemany("INSERT OR REPLACE INTO page VALUES(?,?)", new.items())
+            store.db.commit()
+            known.update(new)
+            refresh(store, ids | {known[p] for p in pages if p in known}, langs, today, account, lambda text: print("  " + text, flush=True), ask)
+        except Failed as e:
+            print(f"  LOOK: some articles are missing or old. {e}", flush=True)
+        count = write(store, ids, {p: known[p] for p in pages if p in known}, langs, out)
+    if not count:
+        os.remove(out)
+    print(f"  articles: {count:,} about {len(ids) + len(pages):,} places, in {', '.join(langs)}", flush=True)
+    return count
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("osm", nargs="+", help="OpenStreetMap files of one country")
+    p.add_argument("--country", required=True, help="such as Italy, for the languages")
+    a = p.parse_args()
+    ids = set().union(*map(ids_in, a.osm))
+    try:
+        with Store() as store:
+            refresh(store, ids, languages(a.country))
+            print(f"The store has {store.db.execute('SELECT count(*) FROM article').fetchone()[0]:,} articles.")
+    except Failed as e:
+        sys.exit(f"It stopped: {e}. What came so far stays.")
+
+
+if __name__ == "__main__":
+    main()

@@ -106,7 +106,7 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31"):
+def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31", articles=100):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
@@ -118,13 +118,19 @@ def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="202
     db.executemany("INSERT INTO tiles VALUES (14, 'x')", [()] * tiles)
     db.commit()
     db.close()
+    if articles:
+        db = sqlite3.connect(os.path.join(folder, "articles.sqlite"))
+        db.execute("CREATE TABLE article(wikidata, lang)")
+        db.executemany("INSERT INTO article VALUES ('Q1', 'it')", [()] * articles)
+        db.commit()
+        db.close()
     with tarfile.open(os.path.join(folder, "routing.tar"), "w") as t:
         for i in range(squares):
             t.addfile(tarfile.TarInfo(f"2/000/{i}.gph"))
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if p != "articles" or articles}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 
@@ -151,6 +157,15 @@ class Maps(Case):
 
     def test_tiles_gone(self):
         self.assertIn("50 drawn tiles at zoom 14, and 100 before", self.problems(tiles=50))
+
+    def test_articles_gone(self):
+        self.assertIn("80 articles in it, and 100 before", self.problems(articles=80))
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(articles=0), ["the articles: missing"])
+
+    def test_the_first_articles(self):
+        self.old = make_map(self.at("older", "town"), articles=0)
+        self.assertEqual(self.problems(), [])
 
     def test_older_timetable(self):
         self.assertEqual(len(self.problems(timetable=b"old", day="2026-12-01")), 1)

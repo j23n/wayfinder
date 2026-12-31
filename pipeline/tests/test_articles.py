@@ -1,0 +1,140 @@
+"""Tests of pipeline/articles.py: what a map keeps of Wikipedia's articles, and which ones it asks for."""
+import datetime
+import gzip
+import io
+import json
+import os
+import sqlite3
+import sys
+import tarfile
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import articles
+
+TODAY = datetime.date(2027, 1, 1)
+SITE = "https://en.wikipedia.org/wiki/"
+
+
+def paragraph(text, *links):
+    # The mark of a note is a link without a text
+    return {"type": "paragraph", "value": text, "links": [{"url": SITE + "This#cite_note-1"}, *({"url": SITE + to, "text": words} for words, to in links)]}
+
+
+def section(name, *parts):
+    return {"type": "section", "name": name, "has_parts": list(parts)}
+
+
+def article(name, *sections, version=1):
+    return {"name": name, "url": SITE + name.replace(" ", "_"), "date_modified": "2026-12-01T10:00:00Z", "version": {"identifier": version}, "sections": list(sections)}
+
+
+BATHS = article(
+    "Baths of Agrippa",
+    section("Abstract", paragraph("The Baths of Agrippa[1] stood near the Pantheon ( ; Latin: Thermae).", ("Pantheon", "Pantheon,_Rome"), ("Latin", "Latin")) | {"citations": [{"identifier": "cite_note-1", "text": "[1]"}]}),
+    section("History", paragraph("Agrippa built them. The Pantheon is north of them.", ("Agrippa", "Marcus_Agrippa"), ("Pantheon", "Pantheon,_Rome#Dome")),
+            section("Later", {"type": "list", "has_parts": [{"type": "list_item", "value": "Restored in 80", "links": []}, {"type": "list_item", "value": "Lost by 1000"}]}),
+            section("Pictures", {"type": "gallery", "has_parts": [{"type": "image"}]})),
+    section("Visitors by year", {"type": "table"}),
+    section("References", {"type": "list", "has_parts": [{"type": "list_item", "value": "A book"}]}))
+PANTHEON = article("Pantheon, Rome", section("Abstract", paragraph("The Pantheon is a temple." + " It is old." * 20)))
+SITELINKS = {"Q1": {"enwiki": "Baths of Agrippa", "itwiki": "Terme di Agrippa"}, "Q2": {"enwiki": "Pantheon, Rome"}, "Q3": {}}
+
+
+def ask(params):
+    """Stands in for Wikidata."""
+    if "titles" in params:
+        found = [id for id, links in SITELINKS.items() if links.get(params["sites"]) == params["titles"]]
+        return {found[0]: {}} if found else {"-1": {"missing": ""}}
+    return {id: {"sitelinks": {site: {"title": t} for site, t in SITELINKS[id].items() if site in params["sitefilter"].split("|")}} for id in params["ids"].split("|")}
+
+
+class Account:
+    """Stands in for Wikimedia."""
+
+    def __init__(self, *found):
+        self.found, self.asked = found, []
+
+    def one(self, lang, title):
+        self.asked.append((lang, title))
+        return next((a for a in self.found if lang == "en" and a["name"] == title), None)
+
+    def snapshot(self, lang):
+        self.asked.append(lang)
+        packed, data = io.BytesIO(), "\n".join(json.dumps(a, separators=(",", ":")) for a in self.found).encode()
+        with tarfile.open(fileobj=packed, mode="w:gz") as t:
+            info = tarfile.TarInfo("enwiki_0.ndjson")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        packed.seek(0)
+        return packed
+
+
+class Articles(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = lambda name: os.path.join(folder.name, name)
+        db = sqlite3.connect(self.at("places.sqlite"))
+        db.execute("CREATE TABLE place(tags TEXT)")
+        db.executemany("INSERT INTO place VALUES(?)", [(json.dumps(t, separators=(",", ":")),) for t in ({"wikidata": "Q1;Q9"}, {"wikipedia": "en:Pantheon, Rome"}, {"wikidata": "Q3"}, {"cuisine": "pizza"})])
+        db.commit()
+        db.close()
+
+    def build(self, account, today=TODAY):
+        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask)
+        db = sqlite3.connect(self.at("articles.sqlite"))
+        self.addCleanup(db.close)
+        return count, db
+
+    def test_text(self):
+        parts = articles.text_of(BATHS, "en")
+        self.assertEqual(parts, [
+            {"p": "The Baths of Agrippa stood near the Pantheon (Latin: Thermae).", "l": [[36, 8, "Pantheon, Rome"], [46, 5, "Latin"]]},
+            {"h": "History"},
+            {"p": "Agrippa built them. The Pantheon is north of them.", "l": [[0, 7, "Marcus Agrippa"], [24, 8, "Pantheon, Rome"]]},
+            {"s": "Later"}, {"i": "Restored in 80"}, {"i": "Lost by 1000"}])
+        self.assertEqual(articles.lead_of(BATHS, parts), parts[0]["p"])
+
+    def test_builds_a_map(self):
+        account = Account(BATHS, PANTHEON)
+        count, db = self.build(account)
+        self.assertEqual(count, 2)
+        self.assertEqual(sorted(account.asked), [("en", "Baths of Agrippa"), ("en", "Pantheon, Rome"), ("it", "Terme di Agrippa")])
+        self.assertEqual(db.execute("SELECT * FROM page").fetchall(), [("en:Pantheon, Rome", "Q2")])
+        title, url, date, body = db.execute("SELECT title, url, date, body FROM article WHERE wikidata='Q1' AND lang='en'").fetchone()
+        self.assertEqual((title, url, date), ("Baths of Agrippa", SITE + "Baths_of_Agrippa", "2026-12-01"))
+        # Links only go to articles that some map has
+        self.assertEqual([p["l"] for p in json.loads(gzip.decompress(body)) if "l" in p], [[[36, 8, "Q2"]], [[24, 8, "Q2"]]])
+
+    def test_asks_again_after_a_month(self):
+        self.build(Account(BATHS, PANTHEON))
+        for days, asked in ((20, 0), (31, 3)):
+            account = Account(BATHS, PANTHEON)
+            self.build(account, TODAY + datetime.timedelta(days=days))
+            self.assertEqual(len(account.asked), asked)
+
+    def test_takes_many_out_of_a_snapshot(self):
+        self.addCleanup(setattr, articles, "FEW", articles.FEW)
+        articles.FEW = 1
+        account = Account(PANTHEON, article("Another"), BATHS, article("Baths of Agrippa", section("Abstract", paragraph("Old.")), version=0))
+        count, db = self.build(account)
+        self.assertEqual(account.asked, [("it", "Terme di Agrippa"), "en"])
+        self.assertTrue(db.execute("SELECT lead FROM article WHERE wikidata='Q1'").fetchone()[0].startswith("The Baths"))
+
+    def test_without_an_account_it_takes_what_is_there(self):
+        self.build(Account(BATHS, PANTHEON))
+
+        class Closed(Account):
+            def one(self, *_):
+                raise articles.Failed(401, "no account")
+
+        self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
+
+    def test_reads_an_entry_that_was_joined_with_another(self):
+        self.assertEqual(articles.titles_of({"Q5"}, ["it"], lambda _: {"Q6": {"redirects": {"from": "Q5", "to": "Q6"}, "sitelinks": {"itwiki": {"title": "Pantheon"}}}}), {"it": {"Q5": "Pantheon"}})
+
+
+if __name__ == "__main__":
+    unittest.main()

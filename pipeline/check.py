@@ -36,8 +36,8 @@ from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
-NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "timetable": "the timetable"}
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
+NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "timetable": "the timetable", "articles": "the articles"}
 SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
@@ -128,6 +128,12 @@ def compare_places(new, old):
         if (n >= 50 and m < 0.9 * n) or (n >= 10 and m < 0.5 * n):
             found.append(f"{m:,} places of the kind {kind}, and {n:,} before")
     return found
+
+
+def compare_articles(new, old):
+    query = "SELECT lang, count(*) FROM article GROUP BY lang"
+    a, b = dict(rows(old, query)), dict(rows(new, query))
+    return [f"{b.get(lang, 0):,} articles in {lang}, and {n:,} before" for lang, n in sorted(a.items()) if n >= 10 and b.get(lang, 0) < 0.9 * n]
 
 
 def compare_tiles(new, old):
@@ -344,7 +350,8 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     info = json.load(open(os.path.join(new, "manifest.json")))
     before = json.load(open(os.path.join(old, "manifest.json"))) if old else None
     path = lambda folder, part: os.path.join(folder, FILES[part])
-    parts = [p for p in FILES if p != "timetable" or info["timetables"] or (before and before["timetables"])]
+    has = lambda p: any(x and (x["timetables"] if p == "timetable" else p in x["sizes"]) for x in (info, before))
+    parts = [p for p in FILES if p not in ("timetable", "articles") or has(p)]
     missing = [p for p in parts if not os.path.exists(path(new, p))]
     if missing:
         return [f"{NAMES[p]}: missing" for p in missing], []
@@ -360,6 +367,8 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         old_parts = []
     else:
         old_parts = [p for p in parts if before and os.path.exists(path(old, p)) and not same(path(new, p), path(old, p))]
+    if "directions" in info["sizes"] and "articles" not in info["sizes"]:
+        notes.append("it has no articles")
     if not before and "directions" in info["sizes"]:
         problems += first_roads(new)
     for p in old_parts:
@@ -369,7 +378,7 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         if not SHRINK <= b / a <= GROW:
             problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
         try:
-            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places}[p](path(new, p), path(old, p))
+            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "articles": compare_articles}[p](path(new, p), path(old, p))
             if p == "directions":
                 problems += compare_roads(path(new, p), path(old, p), pairs(towns(old)))
         except (sqlite3.Error, tarfile.TarError) as e:

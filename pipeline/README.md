@@ -10,6 +10,7 @@ brew install cmake libosmium geos              # on Linux: apt install cmake lib
 pipeline/build.py gordes                       # downloads the OpenStreetMap extract first
 pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
+pipeline/build.py gordes --only articles       # needs a sign-in, see "The articles"
 ```
 
 It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
@@ -23,6 +24,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
+| `articles.sqlite` | The Wikipedia articles about its places | `articles.py` |
 
 The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
 
@@ -38,6 +40,25 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 - `notable` is for what is only worth a page when it's known: buildings, bridges, dams, city walls, rivers, islands, valleys, protected areas. They are in the map when they have a name and an article on Wikipedia or an entry in Wikidata. `historic=*` takes every value that no other rule names, so the kinds work all over the world. An office's article is about the company, so it doesn't count.
 
 Districts and squares can be points or outlines, and are in the map either way. A river, a wall or a bridge is many ways, and becomes one place, close to the area's largest town. A street has its article in each town that it goes through. The `article` table says which place an entry in Wikidata is about.
+
+## The articles
+
+A place whose tags name an entry in Wikidata or a page on Wikipedia gets the article, in the country's own languages and in English. `articles.py` has the list of languages. The app translates on the device.
+
+The articles come from [Wikimedia Enterprise](https://enterprise.wikimedia.com), as sections, paragraphs and lists. A free account is enough. Save its name and password once in the Mac's Keychain, where the pipeline finds them. The command asks for the password.
+
+```sh
+security add-generic-password -s wikimedia-enterprise -a <name> -w
+```
+
+- `.build/articles.sqlite` keeps what was fetched, and asks again after 30 days. Without an account, a map gets what is there.
+- Up to 3,000 articles in a language come one by one. More come out of a snapshot of the whole Wikipedia, which is read while it downloads and never stored. A free account can do that 30 times a month.
+- A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead.
+- The text leaves out tables, pictures, notes, and sections that only list sources.
+
+In `articles.sqlite`, the table `article` has a row for each entry in Wikidata and language: `title`, `url`, `date`, `lead`, which is the start for the place's page, and `body`, JSON in gzip. The body is a list of parts: `h` is a heading, `s` one below it, `p` a paragraph and `i` an item of a list. `l` has the links to other articles in the maps, each with its start and length in Unicode code points and the entry in Wikidata. The table `page` has the entries of places that only name a page.
+
+The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The app names the article, its date and its license, says that it's shortened, and links to it.
 
 ## The tools in C++
 

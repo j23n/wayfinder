@@ -5,6 +5,7 @@
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
     pipeline/build.py gordes --only map places    rebuilds some parts
     pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
+    pipeline/build.py gordes --only articles      nor does this
 
 The areas are in areas.json and regions.geojson. release.py builds the regions, and finds their timetables.
 """
@@ -24,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 FORMAT = 4  # Pack.swift has the newest that the app can read
-PARTS = ["map", "directions", "places", "timetable"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
+PARTS = ["map", "directions", "places", "timetable", "articles"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
 
 
 def run(*cmd, **kw):
@@ -258,7 +259,7 @@ def main():
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)
     os.makedirs(out, exist_ok=True)
-    from_osm = set(a.only) != {"timetable"}
+    from_osm = bool(set(a.only) - {"timetable", "articles"})
     if from_osm:
         src = osm = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
         if not a.is_cut:
@@ -273,6 +274,9 @@ def main():
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))
+    if "articles" in a.only:
+        import articles
+        articles.build(path("places"), area["country"], path("articles"))
     ends = None
     if "timetable" in a.only:
         import timetable

@@ -70,7 +70,7 @@ public struct Border: Codable, Hashable, Sendable {
     }
 }
 
-/// One area's offline map: a folder with the drawn map, the places, the directions and the timetable.
+/// One area's offline map: a folder with the drawn map, the places, the directions, the timetable and the articles.
 public final class Pack: Sendable, Identifiable {
     public static let format = 4
 
@@ -84,6 +84,8 @@ public final class Pack: Sendable, Identifiable {
     public let folder: URL
     public let places: PlaceIndex
     public let timetable: Timetable?
+    /// Older maps have none.
+    public let articles: ArticleIndex?
     private let tiles: Database
 
     public var id: String { info.id }
@@ -104,6 +106,7 @@ public final class Pack: Sendable, Identifiable {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
         } catch { throw Problem.damaged("\(error)") }
+        articles = info.sizes["articles"] == nil ? nil : try? ArticleIndex(file: folder.appendingPathComponent("articles.sqlite"))
         timetable = info.sizes["timetable"] == nil ? nil
             : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
     }
@@ -117,7 +120,7 @@ public final class Pack: Sendable, Identifiable {
         }
     }
 
-    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"]
+    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable", "articles": "articles.sqlite"]
 
     /// A map tile, unpacked, or nil when the area has nothing there.
     public func tile(z: Int, x: Int, y: Int) -> Data? {

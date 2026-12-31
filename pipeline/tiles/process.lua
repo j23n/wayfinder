@@ -256,6 +256,8 @@ function way_function()
     if Find("name") ~= "" and a > 20000 then
       LayerAsCentroid("place"); Attribute("class", "lake"); Attribute("name", Find("name")); AttributeNumeric("rank", 6); AttributeNumeric("people", 0); MinZoom(12)
     end
+    -- The basin of a fountain, or a lake to swim in
+    if kind_in(KIND_KEYS, KIND_RULES) then poi(Find("type") == "multipolygon" and "r" or "w") end
     return
   end
 
