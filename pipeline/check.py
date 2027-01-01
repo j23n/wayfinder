@@ -135,6 +135,12 @@ def compare_places(new, old):
     return found
 
 
+def without_pictures(path):
+    """The size of the articles' file without its pictures. They come later than the articles, and then take the most room."""
+    has = rows(path, "SELECT 1 FROM sqlite_master WHERE name='picture'")
+    return os.path.getsize(path) - (int(rows(path, "SELECT total(length(data)) FROM picture")[0][0]) if has else 0)
+
+
 def compare_articles(new, old):
     query = "SELECT lang, count(*) FROM article GROUP BY lang"
     a, b = dict(rows(old, query)), dict(rows(new, query))
@@ -441,7 +447,7 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     for p in old_parts:
         if p == "timetable":
             continue  # It gets smaller each day until the operators publish more
-        a, b = os.path.getsize(path(old, p)), os.path.getsize(path(new, p))
+        a, b = (without_pictures(path(f, p)) if p == "articles" else os.path.getsize(path(f, p)) for f in (old, new))
         # A few lines take so little room that one more is a large part of it
         if p != "railways" and not SHRINK <= b / a <= GROW:
             problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")

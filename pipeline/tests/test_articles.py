@@ -16,6 +16,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import articles
+import check
 
 TODAY = datetime.date(2027, 1, 1)
 SITE = "https://en.wikipedia.org/wiki/"
@@ -161,6 +162,15 @@ class Articles(unittest.TestCase):
         _, db = self.build(Account(BATHS, PANTHEON))
         self.assertEqual({x for x, in db.execute("SELECT wikidata FROM article")}, {"Q2"})
         self.assertEqual(db.execute("SELECT wikidata, data, author FROM picture").fetchall(), [("Q2", b"webp", "Ada")])  # Q3 has no article
+
+    def test_a_map_that_gets_its_pictures_is_not_held_back(self):
+        self.build(Account(BATHS, PANTHEON))
+        before = check.without_pictures(self.at("articles.sqlite"))
+        self.assertEqual(before, os.path.getsize(self.at("articles.sqlite")))
+        self.pictures = {"Q2": (b"w" * 1_000_000, "Ada", "CC0", "", "https://commons.example/a")}
+        self.build(Account(BATHS, PANTHEON))
+        self.assertGreater(os.path.getsize(self.at("articles.sqlite")), 1_000_000)
+        self.assertLess(abs(check.without_pictures(self.at("articles.sqlite")) - before), 20_000)
 
     def test_asks_again_after_a_month(self):
         self.build(Account(BATHS, PANTHEON))
