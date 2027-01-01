@@ -378,9 +378,10 @@ final class Downloads {
     fileprivate func ended(_ key: String, _ task: URLSessionTask, _ error: (any Error)?) {
         let id = Self.id(of: key)
         // Stopped by the person, maybe to start it again
-        guard tasks[key] == nil || tasks[key] === task, FileManager.default.fileExists(atPath: place(id).path) else { return }
+        guard tasks[key] == nil || tasks[key] === task else { return }
         tasks[key] = nil
         received[key] = nil
+        guard FileManager.default.fileExists(atPath: place(id).path) else { return goOn() }
         let wasRefused = refused.remove(key) != nil, wait = Date().timeIntervalSince(asked.removeValue(forKey: key) ?? .distantPast)
         // The last parts can arrive together. Then the map opens before iOS has said that all of them ended
         guard installs[id] == nil else { return goOn() }
