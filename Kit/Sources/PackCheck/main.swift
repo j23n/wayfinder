@@ -74,11 +74,14 @@ do {
             }
             answers.departures.append(count)
             for s in questions.once ?? [] where s.count == 2 {
-                var seen: Set<String> = []
+                var seen: [String: [Coordinate]] = [:]
                 for d in timetable.departures(near: Coordinate(lat: s[0], lon: s[1]), within: 40, after: time, limit: 200) {
                     answers.departed += 1
                     let line = d.line.ref.isEmpty ? d.line.name : d.line.ref
-                    if !seen.insert("\(plain(line)) \(d.headsign) \(Int(d.time.timeIntervalSince1970) / 60)").inserted {
+                    let key = "\(plain(line)) \(d.headsign) \(Int(d.time.timeIntervalSince1970) / 60)", others = seen[key] ?? []
+                    seen[key, default: []].append(d.from)
+                    // Two trains that were joined on the way are there twice, but they began at different stations
+                    if d.line.mode == "train" ? others.contains(where: { $0.distance(to: d.from) < 1000 }) : !others.isEmpty {
                         answers.twice += 1
                         if answers.again.count < 50 { answers.again.append("\(line) to \(d.headsign) at \(s[0]), \(s[1])") }
                     }

@@ -32,7 +32,8 @@ typedef struct {
 typedef struct { int64_t leave, arrive; int32_t rides, first_leg, legs; } wt_journey;
 /// A line in the operator's file that it is from. Only this timetable knows the numbers.
 typedef struct { uint32_t source, line; } wt_line;
-typedef struct { wt_text line, line_name, headsign; int32_t kind, color; int64_t time; wt_line id; } wt_departure;
+/// `from_lat` and `from_lon` are where the trip begins.
+typedef struct { wt_text line, line_name, headsign; int32_t kind, color; int64_t time; wt_line id; double from_lat, from_lon; } wt_departure;
 /// The stops that a line calls at on its way to one of its ends, without times, and how often it goes there in the whole timetable.
 typedef struct { wt_text line, line_name; int32_t kind, color; wt_line id; int32_t runs, first_call, calls, first_point, points; } wt_way;
 

@@ -250,7 +250,8 @@ public final class Timetable: @unchecked Sendable {
         return Journey(leave: date(j.leave), arrive: date(j.arrive), legs: legs)
     }
 
-    public typealias Departure = (line: Journey.Line, headsign: String, time: Date)
+    /// `from` is where the trip begins.
+    public typealias Departure = (line: Journey.Line, headsign: String, time: Date, from: Coordinate)
 
     /// What leaves next near a point. For a stop's page. When nothing leaves within a day, it's from the next day in the
     /// week after it that has anything.
@@ -273,7 +274,8 @@ public final class Timetable: @unchecked Sendable {
         var list: UnsafePointer<wt_departure>?
         let count = Int(wt_departure_list(r, &list))
         return UnsafeBufferPointer(start: list, count: count).map {
-            (Self.line($0.line, $0.line_name, $0.kind, $0.color, $0.id), Self.tidy($0.headsign.string), shift(Date(timeIntervalSince1970: TimeInterval($0.time)), weeks: weeks))
+            (Self.line($0.line, $0.line_name, $0.kind, $0.color, $0.id), Self.tidy($0.headsign.string), shift(Date(timeIntervalSince1970: TimeInterval($0.time)), weeks: weeks),
+             Coordinate(lat: $0.from_lat, lon: $0.from_lon))
         }
     }
 
