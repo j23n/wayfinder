@@ -44,6 +44,20 @@ final class TourTests: XCTestCase {
         field.typeText(text + "\n")
     }
 
+    /// Whether the panel is at the side.
+    @MainActor private var isWide: Bool { app.windows.firstMatch.frame.width > 620 }
+
+    /// Pulls a place's card up to the rest of its page. A swipe in the middle of the screen would move the map. An iPad shows
+    /// all of the page at the side.
+    @MainActor private func pullUp() {
+        let window = app.windows.firstMatch, top = app.buttons["Close"].firstMatch
+        guard !isWide else { return }
+        XCTAssertTrue(top.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.midX, dy: top.frame.midY)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
     /// Shows another map, from the settings.
     @MainActor private func look(at map: String, in country: String = "Italy") {
         tap("Settings")
@@ -115,6 +129,7 @@ final class TourTests: XCTestCase {
         picture("88-on-the-map", after: 3)
         search("Briciole golose")
         button(startingWith: "1, ").tap()
+        pullUp()
         tap("Fix information")
         tap("How to write opening hours")
         picture("89-fix-opening-hours")
@@ -205,12 +220,38 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// The part of the map that no card or button covers.
+    @MainActor private func mapPicture() -> Data? {
+        guard let all = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let part = CGRect(x: 0, y: all.height / 5, width: all.width * 3 / 4, height: all.height / 4)
+        return all.cropping(to: part).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
+    /// Opens places on the map. It only moves for the one that the card would cover, and not when a card closes.
+    @MainActor func testMapStaysStill() {
+        look(at: "Bologna")
+        let map = app.windows.firstMatch
+        picture("60-map", after: 3)
+        let before = mapPicture()
+        for (name, at) in [("free", CGVector(dx: 0.6, dy: 0.35)), ("covered", isWide ? CGVector(dx: 0.2, dy: 0.5) : CGVector(dx: 0.4, dy: 0.86))] {
+            map.coordinate(withNormalizedOffset: at).press(forDuration: 0.8)
+            XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
+            picture("61-\(name)")
+            pullUp()
+            picture("62-\(name)-page")
+            tap("Close")
+            picture("63-\(name)-closed")
+            if name == "free" { XCTAssertEqual(mapPicture(), before, "the map moved") } else { XCTAssertNotEqual(mapPicture(), before, "the card covers the place") }
+        }
+    }
+
     /// Reads the article about a church in two languages, and goes to another church that it names.
     @MainActor func testArticle() {
         look(at: "Bologna")
         search("Basilica di San Petronio")
         button(startingWith: "1, Basilica di San Petronio").tap()
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
+        pullUp()
         picture("12-about")
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
@@ -348,6 +389,8 @@ final class TourTests: XCTestCase {
         search("Bologna Centrale")
         button(startingWith: "1, ").tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        picture("12-station")
+        pullUp()
         app.swipeUp()
         picture("12-departures")
         // A village with few buses, where the next one is often on another day
@@ -358,6 +401,7 @@ final class TourTests: XCTestCase {
         search("Gordes Gendarmerie")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        pullUp()
         app.swipeUp()
         picture("13-departures-in-gordes")
         tap("Close")
@@ -427,6 +471,7 @@ final class TourTests: XCTestCase {
         look(for: "Roma Termini", "Station")
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
         picture("52-station", after: 3)
+        pullUp()
         app.swipeUp()
         picture("52-station-departures")
         app.swipeUp()
@@ -457,6 +502,7 @@ final class TourTests: XCTestCase {
         look(for: "C.so Vittorio Emanuele/Argentina", "Bus stop")
         XCTAssertTrue(app.buttons["Bus 64"].waitForExistence(timeout: 20))
         picture("55-bus-stop", after: 4)
+        pullUp()
         app.swipeUp()
         picture("55-bus-stop-departures")
         app.swipeDown()

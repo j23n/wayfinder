@@ -359,7 +359,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("railways", "Metro, tram and train lines"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("railways", "Metro, tram, train and boat lines"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -478,6 +478,9 @@ private struct AboutView: View {
                 Text("United States 3DEP, GMTED2010 and SRTM: courtesy of the U.S. Geological Survey")
                 Text("ETOPO1: U.S. National Oceanic and Atmospheric Administration")
             } header: { Text("Heights") } footer: { Text("From Terrain Tiles by Mapzen.") }
+            Section("Forests, deserts and ice") {
+                Text("© ESA WorldCover project, contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium, CC BY 4.0")
+            }
             Section("Timetables") {
                 Text("ZOU! and Orizo, Licence Ouverte 2.0")
                 Text("TPER and Marconi Express, CC BY 3.0 IT")

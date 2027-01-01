@@ -12,8 +12,9 @@ struct HomeView: View {
                 field
                 if !isResting, model.query.isEmpty { Button("Cancel") { close() }.foregroundStyle(Theme.transit).frame(minHeight: 44).padding(.horizontal, 6) }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
+            // As far from every edge of the bar, whose ends are round like the field's
+            .padding(.horizontal, model.size == .bar ? 12 : 20)
+            .padding(.top, model.size == .bar ? 12 : 20)
             .padding(.bottom, 12)
             if !model.query.isEmpty { results } else if model.size != .bar { ideas }
         }
@@ -53,10 +54,10 @@ struct HomeView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
         .frame(minHeight: 46)
-        .background(Theme.soft, in: .rect(cornerRadius: 12))
+        .background(Theme.soft, in: .capsule)
     }
 
     /// Whether something about sync waits for the person.

@@ -1,25 +1,24 @@
 import SwiftUI
 import WayfinderKit
 
+/// A place's card, and the rest of its page below it.
 struct PlaceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let place: Place
     @State private var showsWeek = false
+    /// Nil until they're found.
+    @State private var departures: NextDepartures?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if let from = model.cameFrom {
-                    Button { model.back() } label: { Label(from.title, systemImage: "chevron.left").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect) }
-                        .buttonStyle(.plain).padding(.top, 14).padding(.bottom, -14).accessibilityLabel("Back to \(from.title)")
-                }
-                header
-                buttons.padding(.bottom, 14)
+                card
+                    // The panel is as high as this at first, so the rest comes when it's pulled up
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.showed(card: $0) }
                 if let new = model.community.addition(of: place) { addition(new) }
-                if !hasMap { MapOffer(at: place.coordinate).padding(.bottom, 14) }
                 // At a stop, what leaves next matters more than its history
-                if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
+                if isStop { Departures(place: place, next: $departures).padding(.bottom, 14) }
                 About(place: place).padding(.bottom, 6)
                 facts
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
@@ -30,6 +29,25 @@ struct PlaceView: View {
     }
 
     private var hasMap: Bool { model.hasMap(at: place.coordinate) }
+    private var isStop: Bool { ["station", "bus_stop", "ferry_stop"].contains(place.kindID) }
+
+    /// What most people open a place for, in as little room as it needs.
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let from = model.cameFrom {
+                Button { model.back() } label: { Label(from.title, systemImage: "chevron.left").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect) }
+                    .buttonStyle(.plain).padding(.top, 14).padding(.bottom, -14).accessibilityLabel("Back to \(from.title)")
+            }
+            header
+            // Keeps its room while it looks, so that the card doesn't grow under the person's finger
+            if isStop, departures?.lines.isEmpty == false || departures == nil && model.library.pack(at: place.coordinate)?.timetable != nil {
+                SoonestDepartures(next: departures ?? NextDepartures()).frame(height: 24).padding(.top, 10)
+            }
+            buttons.padding(.top, 14)
+            if !hasMap { MapOffer(at: place.coordinate).padding(.top, 14) }
+        }
+        .padding(.bottom, 26)
+    }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -52,7 +70,6 @@ struct PlaceView: View {
                 .accessibilityLabel("Close")
         }
         .padding(.top, 20)
-        .padding(.bottom, 14)
     }
 
     private var buttons: some View {
@@ -170,13 +187,68 @@ struct MapOffer: View {
     }
 }
 
+/// What leaves next at a stop, by line and direction, and when that was so.
+private struct NextDepartures {
+    var lines: [Timetable.Next] = []
+    var now = Date()
+
+    private func minutes(_ time: Date) -> Int { Int((time.timeIntervalSince(now) / 60).rounded(.down)) }
+
+    func wait(_ time: Date, in zone: TimeZone) -> String {
+        let m = minutes(time)
+        return m < 1 ? "Now" : m < 60 ? "\(m) min" : Units.time(time, in: zone, now: now).capitalizedFirst
+    }
+
+    func later(_ time: Date, in zone: TimeZone) -> String {
+        let m = minutes(time)
+        return m < 60 ? "\(m)" : Units.clock(time, in: zone)
+    }
+
+    /// The first one of each line, whichever way it goes.
+    var soonest: [Timetable.Next] {
+        var seen: Set<String> = []
+        return lines.filter { seen.insert($0.line.sign).inserted }
+    }
+
+    func wait(for next: Timetable.Next, in zone: TimeZone) -> String { next.times.first.map { wait($0, in: zone) } ?? "" }
+}
+
+/// The next lines at a stop in one row, as many as fit.
+private struct SoonestDepartures: View {
+    @Environment(AppModel.self) private var model
+    let next: NextDepartures
+
+    var body: some View {
+        let soonest = next.soonest
+        ViewThatFits(in: .horizontal) {
+            ForEach([3, 2, 1], id: \.self) { row(soonest.prefix($0)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(soonest.isEmpty ? "" : "Next: " + soonest.prefix(3).map { "\($0.line.sign) \(next.wait(for: $0, in: model.zone))" }.joined(separator: ", "))
+        .accessibilityHidden(soonest.isEmpty)
+    }
+
+    private func row(_ soonest: ArraySlice<Timetable.Next>) -> some View {
+        HStack(spacing: 14) {
+            ForEach(soonest, id: \.self) { n in
+                HStack(spacing: 6) {
+                    LineBadge(line: n.line)
+                    Text(next.wait(for: n, in: model.zone)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+}
+
 /// The lines at a stop, and what leaves next.
 private struct Departures: View {
     @Environment(AppModel.self) private var model
     let place: Place
+    @Binding var next: NextDepartures?
     @State private var lines: [TransitLine] = []
-    @State private var next: [Timetable.Next] = []
-    @State private var now = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -196,36 +268,43 @@ private struct Departures: View {
                 .padding(.horizontal, -20)
                 .padding(.vertical, -6)
             }
-            if !next.isEmpty {
+            if let next, !next.lines.isEmpty {
                 SectionTitle("Next departures")
-                ForEach(next, id: \.self) { n in
+                ForEach(next.lines, id: \.self) { n in
                     Line()
-                    Button { model.open(n, from: place.coordinate) } label: { row(n) }.buttonStyle(.plain)
+                    Button { model.open(n, from: place.coordinate) } label: { row(n, of: next) }.buttonStyle(.plain)
                 }
-                if let time = next.flatMap(\.times).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
+                if let time = next.lines.flatMap(\.times).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
             }
         }
         // Again when a new timetable arrives, whose lines have other numbers
         .task(id: [AnyHashable(place.id), AnyHashable(model.library.pack(at: place.coordinate)?.timetable.map(ObjectIdentifier.init))]) {
-            let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0, railways = model.railways, id = place.id, isStation = place.kindID == "station"
+            let c = place.coordinate, railways = model.railways, id = place.id, isStation = place.kindID == "station", isFerry = place.kindID == "ferry_stop", name = place.name
             let timetable = model.library.pack(at: c)?.timetable
-            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
+            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30, boats: isFerry) }.value
             lines = rails
-            let buses = await model.buses(at: place)
+            let others = await model.buses(at: place)
             guard !Task.isCancelled else { return }
-            lines += buses
+            // A large ferry stop has several piers, and the timetable knows which boats leave from this one
+            lines = !isFerry || others.isEmpty ? rails + others : others.map { line in
+                var line = line
+                line.line.color = rails.first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame }?.line.color ?? line.line.color
+                return line
+            }
             guard let timetable else { return }
+            let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c, named: name) }.value : isStation ? 200 : 40
             // What has left goes away, also while the page stays open
             repeat {
                 let time = Date()
-                next = await Task.detached { timetable.nextByLine(near: c, within: reach, after: time, limit: 16, railways: rails) }.value
-                now = time
+                let found = await Task.detached { timetable.nextByLine(near: c, within: reach, after: time, limit: 16, railways: rails) }.value
+                guard !Task.isCancelled else { return }
+                next = NextDepartures(lines: found, now: time)
                 try? await Task.sleep(for: .seconds(20))
-            } while !Task.isCancelled && !next.isEmpty
+            } while !Task.isCancelled && next?.lines.isEmpty == false
         }
     }
 
-    private func row(_ n: Timetable.Next) -> some View {
+    private func row(_ n: Timetable.Next, of next: NextDepartures) -> some View {
         HStack(spacing: 10) {
             LineBadge(line: n.line)
             VStack(alignment: .leading, spacing: 1) {
@@ -234,8 +313,8 @@ private struct Departures: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 1) {
-                if let first = n.times.first { Text(wait(first)).font(.subheadline.weight(.semibold)) }
-                if n.times.count > 1 { Text("then " + n.times.dropFirst().map(later).joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted) }
+                if let first = n.times.first { Text(next.wait(first, in: model.zone)).font(.subheadline.weight(.semibold)) }
+                if n.times.count > 1 { Text("then " + n.times.dropFirst().map { next.later($0, in: model.zone) }.joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted) }
             }
             .monospacedDigit()
             .lineLimit(1)
@@ -245,18 +324,6 @@ private struct Departures: View {
         .frame(minHeight: 46)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-    }
-
-    private func minutes(_ time: Date) -> Int { Int((time.timeIntervalSince(now) / 60).rounded(.down)) }
-
-    private func wait(_ time: Date) -> String {
-        let m = minutes(time)
-        return m < 1 ? "Now" : m < 60 ? "\(m) min" : Units.time(time, in: model.zone, now: now).capitalizedFirst
-    }
-
-    private func later(_ time: Date) -> String {
-        let m = minutes(time)
-        return m < 60 ? "\(m)" : Units.clock(time, in: model.zone)
     }
 }
 

@@ -244,7 +244,7 @@ struct TrailView: View {
         let found = await Task.detached(priority: .userInitiated) { () -> ([Passed], [Passed]) in
             let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200).map { Passed(place: $0.place, at: $0.at, off: $0.off) }
             let door = TrailLine([[start, start.moved(1, bearing: 0)]])
-            let stops = index.places(ofKinds: ["station", "bus_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
+            let stops = index.places(ofKinds: ["station", "bus_stop", "ferry_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
             // The closest of each kind
             var kinds: Set<String> = []
             return (way, stops.filter { kinds.insert($0.place.kindID).inserted })
