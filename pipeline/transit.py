@@ -496,6 +496,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             with zipfile.ZipFile(target + ".zip.new", "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
                 for x in sorted(os.listdir(work[k])):
                     z.write(os.path.join(work[k], x), x)
+            shutil.rmtree(work[k])  # Each region has all of a country's stops, which is gigabytes for Germany's
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
