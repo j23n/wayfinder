@@ -202,7 +202,7 @@ actor DirectionsEngine {
         try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
-            let times = try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options)))
+            let times = try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to])))
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
             return times
         }.find()
@@ -232,7 +232,7 @@ actor DirectionsEngine {
             (part.from, part.to) = (piece.from, piece.to)
             if i > 0 { part.heading = nil }
             if i < way.pieces.count - 1 { part.name = "" }
-            return try street(part, on: roads)
+            return try street(part, on: roads, trip: [q.from, q.to])
         }
         guard let trip = Trip(pieces: pieces) else { throw DirectionsProblem.noWay }
         return trip
@@ -240,11 +240,12 @@ actor DirectionsEngine {
 
     private func street(_ q: Question, in pack: Pack) throws -> Trip { try street(q, on: Roads(pack)) }
 
-    private func street(_ q: Question, on roads: Roads) throws -> Trip {
+    /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
+    private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
         let engine = try engine(for: roads)
         let answer: String
         do {
-            answer = try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading))
+            answer = try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip))
         } catch {
             Self.log.info("No way: \(String(describing: error), privacy: .public)")
             throw DirectionsProblem.noWay
