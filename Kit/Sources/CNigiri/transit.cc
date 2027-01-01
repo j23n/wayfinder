@@ -387,9 +387,11 @@ wt_result* wt_departures(wt_timetable const* t, std::uint32_t const* stops, std:
               }
               auto const run = n::rt::frun::from_t(tt, nullptr, trip);
               auto const x = run[static_cast<n::stop_idx_t>(i)];
+              auto const start = run[n::stop_idx_t{0U}].pos();
               out->departures_.push_back({text(x.route_short_name(n::event_type::kDep, n::lang_t{})), text(x.route_long_name(n::event_type::kDep, n::lang_t{})),
                                           headsign(run, x), static_cast<std::int32_t>(x.get_clasz(n::event_type::kDep)),
-                                          color(x.get_route_color(n::event_type::kDep)), at, line(tt, x.get_trip_idx(n::event_type::kDep))});
+                                          color(x.get_route_color(n::event_type::kDep)), at, line(tt, x.get_trip_idx(n::event_type::kDep)),
+                                          start.lat(), start.lng()});
             }
           }
         }
