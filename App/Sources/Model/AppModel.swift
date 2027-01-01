@@ -880,6 +880,48 @@ final class AppModel {
         choose(.to)
     }
 
+    // MARK: Links from other apps
+
+    /// Opens what another app asks the default navigation app for.
+    func open(_ link: MapLink) {
+        showsSettings = false
+        editsSaved = nil
+        guard guide == nil else {
+            say("Stop these directions and open the link?", button: "Open") { [weak self] in
+                self?.goHome()
+                self?.open(link)
+            }
+            return
+        }
+        goHome()
+        let end: MapLink.Point = switch link { case .place(let p), .directions(_, _, let p): p }
+        // An address may fit several places, so the person chooses
+        guard case .at(let c, let name) = end else {
+            if case .text(let text) = end { search(for: text) }
+            return
+        }
+        let place = place(at: c, name: name)
+        open(place)
+        // Without a map there are no directions, and the place's page offers the one to download
+        guard case .directions(let from, let stops, _) = link, hasMap(at: c) else { return }
+        directions(to: place)
+        let start = from.flatMap(self.end), between = stops.compactMap(self.end).prefix(Self.mostStops)
+        change(to: [start ?? .here] + Array(between) + [.place(place)])
+        if (from != nil && start == nil) || between.count < stops.count { say("The link’s start or a stop is missing here. Add it yourself.") }
+    }
+
+    /// Nil for an address or a name.
+    private func end(_ point: MapLink.Point) -> End? {
+        if case .at(let c, let name) = point { .place(place(at: c, name: name)) } else { nil }
+    }
+
+    /// A position from a link, with the street it's on.
+    private func place(at c: Coordinate, name: String) -> Place {
+        var place = library.pack(at: c).map { point(at: c, in: $0) } ?? .point(c)
+        if !name.isEmpty { place.name = name }
+        return place
+    }
+
     // MARK: The ends and the stops of the way
 
     func choose(_ spot: Spot) {
