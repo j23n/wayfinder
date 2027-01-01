@@ -86,6 +86,25 @@ class Lines(unittest.TestCase):
         self.assertEqual((marks["North"]["low"], marks["North"]["high"], marks["North"]["lines"]), (-0.5, 0.5, 2))
         self.assertEqual({about["ref"] for _, about in m.badges()}, {"A", "B"})
 
+    def test_regional_trains_are_one_quiet_line_below_the_others(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("North", at(40))], ref="S1", route="train")
+        w.line(2, [up(0, 40, 12.05 + SIDE)], [("South", at(0)), ("North", at(40))], ref="S2", route="train")
+        for n in range(3, 8):
+            w.line(n, [up(0, 80, 12.05 - SIDE)], [("South", at(0)), ("Far", at(80))], ref=f"RB {n}", route="train", colour="#ff0000")
+        m = w.map()
+        slots = {(about["ref"], about["mode"], abs(about["slot"])) for _, about in m.features()}
+        self.assertEqual(slots, {("S1", "train", 0.5), ("S2", "train", 0.5), *((f"RB {n}", "regional", 0) for n in range(3, 8))})
+        south, far = (next(s for s in m.stations if s["name"] == name) for name in ("South", "Far"))
+        self.assertEqual([(p["low"], p["high"]) for s in (south, far) for p in s["parts"]], [(-0.5, 0.5), (0, 0)])
+        self.assertEqual(len(south["lines"]), 7)
+
+    def test_who_is_regional(self):
+        train = lambda **tags: [{"route": "train", **tags}]
+        for tags in (train(ref="RB16", colour="#ff0000"), train(ref="RE 2"), train(ref="R4"), train(ref="REG"), train(ref="R4", service="regional")):
+            self.assertTrue(railways.is_regional(tags), tags)
+        for tags in (train(ref="FL3", colour="#88aca0", service="regional"), train(ref="LEX", service="commuter"), train(ref="S5"), train(ref="R1", colour="#ff0000"), [{"route": "light_rail", "ref": "RB"}]):
+            self.assertFalse(railways.is_regional(tags), tags)
+
     def test_two_cities_have_a_line_1(self):
         w = World().line(1, [up(0, 30)], [("A", at(0)), ("B", at(30))], route="tram", ref="1").line(2, [up(0, 30, 12.3)], [("C", at(0, 12.3)), ("D", at(30, 12.3))], route="tram", ref="1")
         self.assertEqual([l["id"] for l in w.map().lines], ["r1", "r2"])
@@ -94,7 +113,8 @@ class Lines(unittest.TestCase):
         fine = {"route": "train", "ref": "FL1"}
         self.assertTrue(railways.is_line(fine))
         for more in ({"service": "long_distance"}, {"service": "long_distance;night"}, {"ref": "REG2377"}, {"ref": ""}, {"route": "bus"}, {"state": "proposed"},
-                     {"name": "Frecciarossa Torino - Salerno"}, {"name": "InterCity Notte"}, {"ref": "IC 2"}, {"network": "Intercity"}):
+                     {"name": "Frecciarossa Torino - Salerno"}, {"name": "InterCity Notte"}, {"ref": "IC 2"}, {"network": "Intercity"},
+                     {"by_night": "only"}, {"description": "Runs to the MVG Museum only on open days of the museum"}):
             self.assertFalse(railways.is_line({**fine, **more}), more)
         for more in ({"name": "FL1 (Orte)"}, {"ref": "Icaro"}, {"name": "En Avant"}, {"network": "City"}):
             self.assertTrue(railways.is_line({**fine, **more}), more)
@@ -117,6 +137,13 @@ class Stations(unittest.TestCase):
         termini = next(s for s in m.stations if s["name"] == "Termini")
         self.assertEqual((termini["lines"], termini["id"], sorted(termini["ids"]), len(termini["parts"])), (["r1", "r2"], "n8", ["n7", "n8"], 2))
         self.assertEqual(len(list(m.links())), 1)
+
+    def test_a_main_station(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("Hauptbahnhof", at(20))])
+        w.line(2, [east(-30, 30, 41 + STEP * 22)], [("West, Gleis 2", (12.02, 41.022)), ("Roma Hbf Gleis 27-36", (12.05, 41.022))], ref="RB 1", route="train")
+        m = w.map()
+        self.assertEqual(sorted((s["name"], len(s["lines"])) for s in m.stations), [("Roma Hbf", 2), ("South", 1), ("West", 1)])
+        self.assertEqual([railways.PLATFORM.sub("", n) for n in ("Donauwörth Gleis 3", "Via Roma 12", "Gleisdreieck", "Milano Binario 2 Tronco")], ["Donauwörth", "Via Roma 12", "Gleisdreieck", "Milano"])
 
     def test_names(self):
         self.assertEqual({railways.core(n, {"roma"}) for n in ("Termini", "Roma Termini", "Termini (MA-MB-FS)", "Stazione Termini")}, {"termini"})

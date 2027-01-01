@@ -42,6 +42,7 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 
 - All ways of a line, there, back and to each branch, become one line with one color. Trains that only pass through, such as Intercitys and night trains, are left out, and so is a line without stops or without a sign.
 - Lines that share a track share its points, and lie next to each other. In the tiles' layer `railway`, `slot` says how many lines' widths a stretch is to the right of the track, in the direction of its points. A stretch where a line changes its slot is many short ones. The app multiplies the slot by the width of a line, so the lines touch at every zoom.
+- Regional trains, which go from town to town, have the mode `regional` in `railway`, one gray and the slot 0. Around Munich there are 30 of them on the same tracks. They are drawn below the others, as one thin line. Night trams and museum lines are left out.
 - The layer `badge` has the places for the lines' signs, with the zoom `from` which there is room for each. Lines on one track take turns.
 - A station is all stops that have one name and are close. The layer `station` has a mark for each track of it, with the slots from `low` to `high` that it covers and the compass direction of the track, `turn`. Lines of the mode `link` join the marks of one station.
 - A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.

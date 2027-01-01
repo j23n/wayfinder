@@ -32,9 +32,14 @@ NAMED = {"red": "E3000F", "green": "2E8B3D", "blue": "1C63B7", "yellow": "F2C500
 FAR = {"long_distance", "high_speed", "night", "international", "national", "car", "car_shuttle", "tourism"}
 # Many of them don't say so, but their names do
 FAR_NAMES = re.compile(r"frecci(a|e)|inter ?city|euro ?(city|night|star)|night ?(jet|train)|high.speed|italo treno|ouigo|thalys|\bTGV\b|(?-i:^(ICE|IC|ICN|EC|ECE|EN|NJ|AVE)\b)", re.I)
+# Regional trains go from town to town. Munich has 30 of them on a few tracks, so they are one quiet line on the map
+REGIONAL = re.compile(r"(RB|RE|IRE|MEX|REX|REG|RV|TER)\b|(RB|RE|IRE|MEX|REX|RV)\s?\d")
+LOCAL = {"commuter", "urban", "suburban", "light_rail", "s-bahn"}
+QUIET = "7D8A95"
 TRACKS = {"rail", "subway", "light_rail", "tram", "narrow_gauge", "monorail", "funicular"}
 STATION = {"station", "halt", "tram_stop"}
-WORDS = {"station", "bahnhof", "bf", "hbf", "gare", "stazione", "staz", "ne", "fs", "s", "u"}
+PLATFORM = re.compile(r"[\s,]*\b(gleise?|gl\.|bahnsteige?|bstg\.?|binari[oi]|platforms?|voies?|quai)\s*\d[\w\s/–-]*$", re.I)
+WORDS = {"station", "bahnhof", "bf", "hbf", "hauptbahnhof", "gare", "stazione", "staz", "ne", "fs", "s", "u"}
 
 STEP = 12  # Meters between two points of a line
 REACH = {"rail": 34, "tram": 26}  # Tracks that are closer are drawn as one
@@ -67,9 +72,15 @@ def full(tags):
     return name if "(" in name else None
 
 
+def is_regional(tags):
+    """Whether a line's trains go from town to town. Their sign says so, or nobody gave them a color or called them local."""
+    return any(t["route"] == "train" for t in tags) and (bool(REGIONAL.match(short(tags[0]))) or not any(color(t, "") or LOCAL & set(t.get("service", "").split(";")) or re.match(r"S\s?\d", short(t)) for t in tags))
+
+
 def is_line(tags):
     mode, name = MODES.get(tags.get("route")), short(tags)
-    return bool(mode and name) and tags.get("state", "") in ("", "permanent") and not any(k in tags for k in ("proposed", "construction", "disused", "abandoned")) \
+    return bool(mode and name) and tags.get("state", "") in ("", "permanent") and tags.get("by_night") != "only" and not re.search(r"museums?\b", tags.get("description", ""), re.I) \
+        and not any(k in tags for k in ("proposed", "construction", "disused", "abandoned")) \
         and not (mode == "train" and (not tags.get("ref") or FAR & set(tags.get("service", "").split(";")) or re.search(r"\d{4}", name)
                                      or any(FAR_NAMES.search(tags.get(k, "")) for k in ("ref", "name", "network"))))  # Four digits are one train's number
 
@@ -116,7 +127,7 @@ def plain(name):
 def core(name, cities):
     """The part of a station's name that tells it from others: "Roma Termini" and "Termini (MA-MB-FS)" are one."""
     words = plain(name).split()
-    return " ".join(w for w in words if w not in WORDS and w not in cities) or " ".join(words)
+    return " ".join(w for w in words if w not in WORDS and w not in cities) or ("hauptbahnhof" if {"hbf", "hauptbahnhof"} & set(words) else " ".join(words))
 
 
 # Lines from relations
@@ -284,20 +295,22 @@ class Map:
             ids = sorted(ids, key=lambda i: (-sum(map(length, tracks[i])), i))
             tags = [self.relations[i][0] for i in ids]
             mode = MODES[tags[0]["route"]]
-            self.lines.append({"id": f"r{min(ids)}", "ids": ids, "ref": short(tags[0]), "name": full(tags[0]), "mode": mode, "network": text(tags[0], "network", "operator", most=80),
+            self.lines.append({"id": f"r{min(ids)}", "ids": ids, "ref": short(tags[0]), "name": full(tags[0]), "mode": mode, "is_quiet": is_regional(tags), "network": (text(tags[0], "network", "operator", most=80) or "").split(";")[0].strip() or None,
                                "color": next(filter(None, (color(t, mode) for t in tags)), COLORS[mode]), "tracks": [tracks[i] for i in ids]})
         digits = lambda ref: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", ref)]
-        self.lines.sort(key=lambda l: (ORDER.index(l["mode"]), digits(l["ref"]), l["id"]))
+        self.lines.sort(key=lambda l: (ORDER.index(l["mode"]), l["is_quiet"], digits(l["ref"]), l["id"]))
         self.draw()
         self.find_stations()
 
     def name_stops(self):
-        """Gives the stops without a name the one of their station."""
+        """Gives the stops without a name the one of their station, and takes the platform out of the others."""
         cells = defaultdict(list)
         for name, (x, y) in self.places.values():
             cells[int(x * 100), int(y * 100)].append((name, (x, y)))
         for key, (name, (x, y)) in self.stops.items():
-            if not name:
+            if name:
+                self.stops[key] = PLATFORM.sub("", name) or name, (x, y)
+            else:
                 near = [(meters(p, (x, y)), n) for a in (-1, 0, 1) for b in (-1, 0, 1) for n, p in cells[int(x * 100) + a, int(y * 100) + b]]
                 self.stops[key] = min(near)[1] if near and min(near)[0] < 300 else None, (x, y)
 
@@ -347,6 +360,7 @@ class Map:
         for n, line in enumerate(self.lines):
             for i in {i for path in line["paths"] for i in path}:
                 self.users[self.plan_of(line)][i].append(n)
+        self.loud = {name: {i: [n for n in users if not self.lines[n]["is_quiet"]] for i, users in points.items()} for name, points in self.users.items()}
         self.turns = {name: turned(plan, [p for l in self.lines if self.plan_of(l) == name for p in l["paths"]]) for name, plan in self.plans.items()}
         for n, line in enumerate(self.lines):
             plan, line["drawn"] = self.plans[self.plan_of(line)], []
@@ -367,8 +381,11 @@ class Map:
         return np.array(self.plans[name].along[i]) * self.turns[name][self.plans[name].part[i]]
 
     def slot(self, n, i):
-        """A line's place among those at a point, from the middle to the right of the track's direction."""
-        users = self.users[self.plan_of(self.lines[n])][i]
+        """A line's place among those at a point, from the middle to the right of the track's direction. The regional trains are
+        all in the middle, below the others."""
+        if self.lines[n]["is_quiet"]:
+            return 0
+        users = self.loud[self.plan_of(self.lines[n])][i]
         return (users.index(n) - (len(users) - 1) / 2) * min(1, WIDEST / len(users))
 
     def features(self):
@@ -382,8 +399,8 @@ class Map:
                     if i == len(steps) or steps[i] != steps[start]:
                         points = middle[start:i + 1]
                         if len(points) > 1:
-                            yield self.round(LineString(points).simplify(1).coords), {"id": line["id"], "ref": line["ref"][:16], "mode": line["mode"], "color": "#" + line["color"],
-                                                                                     "slot": float(steps[start]) / PARTS}
+                            yield self.round(LineString(points).simplify(1).coords), {"id": line["id"], "ref": line["ref"][:16], "mode": "regional" if line["is_quiet"] else line["mode"],
+                                                                                     "color": "#" + (QUIET if line["is_quiet"] else line["color"]), "slot": float(steps[start]) / PARTS}
                         start = i
 
     def badges(self):
@@ -397,12 +414,12 @@ class Map:
                 every = meters_apart // STEP
                 for i in range(every // 2, len(plan.points), every):
                     x, y = plan.points[i]
-                    users = self.users[name].get(i)
+                    users = self.loud[name].get(i) or self.users[name].get(i)
                     close = (p for a in (-1, 0, 1) for b in (-1, 0, 1) for p in near[int(x // 1000) + a, int(y // 1000) + b])
                     if not users or any(math.dist(p, (x, y)) < min(900, meters_apart * 0.2) for p in close):
                         continue
                     line = self.lines[users[i // every % len(users)]]
-                    yield self.round([(x, y)])[0], {"ref": line["ref"][:16], "mode": line["mode"], "color": "#" + line["color"], "from": zoom, "id": line["id"]}
+                    yield self.round([(x, y)])[0], {"ref": line["ref"][:16], "mode": line["mode"], "color": "#" + (QUIET if line["is_quiet"] else line["color"]), "from": max(zoom, 11) if line["is_quiet"] else zoom, "id": line["id"]}
 
     # Stations
 
@@ -451,7 +468,9 @@ class Map:
             close = [c for c in sorted(close) if c[1] < (150 if c[0] else 500)]
             for s in spots:
                 number[s["n"]] = len(self.stations)
-            self.stations.append({"id": close[0][2] if close else None, "ids": [id for differs, off, id, _ in close if not differs or off < 60], "name": re.sub(r"\s*\([^)]*\)$", "", spots[0]["name"]), "at": (x, y), "parts": self.parts(spots),
+            # A city's main station is "Hauptbahnhof" for its metro, but a train to there needs the city
+            name = next((s["name"] for s in spots if s["core"] == "hauptbahnhof" and self.cities & set(plain(s["name"]).split())), spots[0]["name"])
+            self.stations.append({"id": close[0][2] if close else None, "ids": [id for differs, off, id, _ in close if not differs or off < 60], "name": re.sub(r"\s*\([^)]*\)$", "", name), "at": (x, y), "parts": self.parts(spots),
                                   "lines": list(dict.fromkeys(self.lines[s["line"]]["id"] for s in spots)), "mode": self.lines[spots[0]["line"]]["mode"],
                                   "where": {s["line"]: s["at"] for s in reversed(spots)}})
         for n, line in enumerate(self.lines):
@@ -476,6 +495,8 @@ class Map:
             part = next((p for p in out if p["plan"] == self.plan_of(line) and math.dist(p["at"], s["at"]) < 70 and abs(np.dot(p["along"], along)) > 0.8
                          and s["line"] in self.users[p["plan"]][p["i"]]), None)
             if part:
+                if line["is_quiet"]:
+                    continue  # It's below the others
                 slot = self.slot(s["line"], part["i"])
                 part["low"], part["high"] = min(part["low"], slot), max(part["high"], slot)
             elif not any(math.dist(p["at"], s["at"]) < 25 for p in out):
