@@ -87,6 +87,8 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         picture("80-nothing-found")
         add.tap()
+        // A touch would stop the map on its way here
+        Thread.sleep(forTimeInterval: 3)
         // Away from the dot for where the person is
         let map = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         map.press(forDuration: 0.1, thenDragTo: map.withOffset(CGVector(dx: 60, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
