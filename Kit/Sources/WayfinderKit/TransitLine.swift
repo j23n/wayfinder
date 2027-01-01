@@ -33,7 +33,7 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
     public var title: String {
         guard !line.ref.isEmpty else { return line.name }
         // "Metromare" says it already
-        if line.ref.count > 6 { return line.ref }
+        if line.ref.count > 6 { return line.name.isEmpty ? line.ref : line.name }
         return switch line.mode {
         case "subway": "Metro \(line.ref)"
         case "tram": "Tram \(line.ref)"
@@ -80,6 +80,8 @@ public final class RailwayIndex: Sendable {
     private struct Stored: Decodable {
         var ref, mode, color: String
         var network: String?
+        /// Only where its sign leaves something out.
+        var name: String?
         var line: [String]
         /// For each way, its stops: the station, the latitude and the longitude.
         var ways: [[[Double]]]
@@ -120,7 +122,7 @@ public final class RailwayIndex: Sendable {
         }
         // The file has each way once, and the trains also come back
         let back = ways.map { TransitLine.Way(stops: $0.stops.reversed()) }.filter { way in !ways.contains { $0.stops.first?.name == way.stops.first?.name && $0.to == way.to } }
-        return TransitLine(id: id, line: Journey.Line(ref: stored.ref, name: stored.ref, mode: stored.mode, color: stored.color), network: stored.network, ways: ways + back,
+        return TransitLine(id: id, line: Journey.Line(ref: stored.ref, name: stored.name ?? stored.ref, mode: stored.mode, color: stored.color), network: stored.network, ways: ways + back,
                            track: stored.line.map(Polyline.decode))
     }
 
@@ -221,20 +223,33 @@ extension Timetable {
         }
         guard let most = shared.max(), Double(most) >= 0.8 * Double(stops.count) else { return nil }
         // Trains that run along a metro have fewer stops than it
-        return zip(railways, shared).filter { $0.1 == most }.map(\.0).min { ($0.ways.map(\.stops.count).max() ?? 0) < ($1.ways.map(\.stops.count).max() ?? 0) }
+        func length(_ line: TransitLine) -> Int { line.ways.map(\.stops.count).max() ?? 0 }
+        let found = zip(railways, shared).filter { $0.1 == most }.map(\.0).min { length($0) < length($1) }
+        // And a fast train that only stops at a few of a line's stations is another line
+        return found.flatMap { 2 * stops.count >= length($0) ? $0 : nil }
     }
 
     /// How a line runs on one of its ways, from that way's first stop, on the day of a time. Days start at 3 in the morning, when
     /// the last trains of the night are home.
     public func service(of line: TransitLine, way: Int, at now: Date, in zone: TimeZone) -> Service? {
         guard line.ways.indices.contains(way), let from = line.ways[way].stops.first?.coordinate else { return nil }
-        let meters = line.line.key == nil ? 250.0 : 40
-        let keys = line.line.key.map { [$0] } ?? lines(near: from, within: meters).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
-        guard !keys.isEmpty else { return nil }
+        let isRailway = line.line.key == nil
+        let keys = line.line.key.map { [$0] } ?? lines(near: from, within: 250).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
+        // The timetable has a station's stops elsewhere than the map. Only where a way starts: a tram's next stop can be as close
+        let starts = !isRailway ? [from] : keys.compactMap { key in
+            self.line(key)?.ways.compactMap(\.stops.first?.coordinate).filter { $0.distance(to: from) < 250 }.min { $0.distance(to: from) < $1.distance(to: from) }
+        }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let start = calendar.startOfDay(for: now.addingTimeInterval(-3 * 3600)).addingTimeInterval(3 * 3600)
-        let all = departures(near: from, within: meters, after: start, hours: 24, limit: 10_000).filter { d in d.line.key.map(keys.contains) == true }
+        var all: [Departure] = [], seen: Set<[String]> = []
+        for c in Set(starts) {
+            // Two lines of the timetable can start at the same stop
+            all += departures(near: c, within: 40, after: start, hours: 24, limit: 10_000).filter { d in
+                d.line.key.map(keys.contains) == true && seen.insert([d.line.ref, d.headsign, String(d.time.timeIntervalSince1970)]).inserted
+            }
+        }
+        all.sort { $0.time < $1.time }
         // Where a line has branches, only the trains to this end
         let own = all.filter { TransitLine.sharedWords($0.headsign, line.ways[way].to) > 0 }
         return Service((own.isEmpty ? all : own).map(\.time), now: now)

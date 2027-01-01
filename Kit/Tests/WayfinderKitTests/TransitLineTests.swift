@@ -23,6 +23,9 @@ struct TransitLineTests {
         let change = try #require(a.ways[0].stops.first { $0.name.contains("Termini") })
         #expect(change.changes.contains { $0.ref == "B" } && !change.changes.contains { $0.ref == "A" })
         #expect(try Self.rome().line("r1") == nil)
+        // Two lines have this sign
+        let names = try ["r1721539", "r387417"].map { try #require(Self.rome().line($0)).title }
+        #expect(names == ["Roma Viterbo (Extraurbana)", "Roma Viterbo (Urbana)"])
     }
 
     @Test func findsTheLinesAtAStation() throws {
@@ -84,6 +87,10 @@ struct TransitLineTests {
         let other = TransitLine(id: "r2", line: .init(ref: "B", name: "B", mode: "subway", color: "3783C6"), ways: [way("X", "Y", "Z")])
         signed.line.mode = "subway"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r1" && t.railway(of: signed.line, among: [other]) == nil)
+        // It isn't a much longer line that it shares its stops with
+        var long = metro
+        long.ways[0].stops += (0 ..< 3 * long.ways.map(\.stops.count).max()!).map { .init(name: "\($0)", coordinate: Coordinate(lat: 46, lon: 11)) }
+        #expect(t.railway(of: signed.line, among: [long]) == nil)
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")
         signed.line.mode = "bus"
