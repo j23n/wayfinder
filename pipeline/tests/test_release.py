@@ -908,8 +908,8 @@ class Release(Case):
     def test_maps_next_to_one_that_was_split_are_built_again(self):
         self.behind = [["the old name of the south", 0, 0, 0.5, 0.5]]
         self.run_it()
-        self.behind = [["east", 0, 0, 0.5, 1]]
-        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], ["east articles", "west articles"]))
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": [["west", 0, 0, 0.5, 1.0]]}
+        self.assertEqual((self.run_it(), self.run.counts["held back"], self.run_it()), (["east", "west"], [], []))  # The old ones don't count as neighbors
 
     def test_makes_a_countrys_network_from_all_its_maps(self):
         made, wrong = [], []
