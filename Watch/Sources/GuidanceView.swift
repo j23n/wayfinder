@@ -4,9 +4,19 @@ import SwiftUI
 struct GuidanceView: View {
     let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
-    @State private var page = Page.next
+    @State private var page = Page.first
 
-    enum Page { case next, map, steps }
+    enum Page {
+        case next, map, steps
+
+        /// For pictures, the tour can start with the map.
+        static var first: Page {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["WAYFINDER_PAGE"] == "map" { return .map }
+            #endif
+            return .next
+        }
+    }
 
     /// The screen has the accent behind it then, and pink can't be read on that.
     private var isGettingOff: Bool { page == .next && getsOff }
