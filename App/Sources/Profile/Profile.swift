@@ -114,7 +114,7 @@ enum Profile {
                landmark: "Basilica di San Petronio", stop: "Piazza Maggiore", station: "Bologna Centrale")
 
     private static func run(_ m: AppModel) async {
-        write("launch", launch.merging(Meter.shared.now()) { a, _ in a }.merging(["packs": m.library.packs.count, "networks": m.library.networks.count, "problems": m.library.problems]) { a, _ in a })
+        write("launch", (launch as [String: Any]).merging(Meter.shared.now()) { a, _ in a }.merging(["packs": m.library.packs.count, "networks": m.library.networks.count, "problems": m.library.problems]) { a, _ in a })
         await sleep(1)
         switch scenario {
         case "launch": break
@@ -490,8 +490,7 @@ final class Meter {
 }
 
 extension MapView.Coordinator {
-    @objc(mapViewDidFinishRenderingFrame:fullyRendered:renderingStats:)
-    func finishedFrame(_ map: MLNMapView, fullyRendered: Bool, renderingStats stats: MLNRenderingStats) {
+    func mapViewDidFinishRenderingFrame(_ map: MLNMapView, fullyRendered: Bool, renderingStats stats: MLNRenderingStats) {
         Meter.shared.frame(encoding: stats.encodingTime, rendering: stats.renderingTime)
         Profile.drawn(isWhole: fullyRendered, profiledModel)
     }
