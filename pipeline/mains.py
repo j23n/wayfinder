@@ -20,12 +20,14 @@ NAMES = {"place:suburb": 4, "place:quarter": 5, "place:neighbourhood": 6, "place
 ELSEWHERE = {"water", "river", "canal", "coast", "peak"}  # Other layers have their names
 SORTS = [  # About how many points on the screen are between two of each sort, and how often people read about one that is there from each zoom, at least
     (110, {10: 30_000, 11: 10_000, 12: 4_000}, lambda kind: kind in TRAVEL),
-    (64, {10: 30_000, 11: 10_000, 12: 3_000}, lambda kind: pictures.is_sight(kind) and kind not in ELSEWHERE and (kind in NAMES or not kind.startswith("place:"))),
+    (64, {10: 15_000, 11: 5_000, 12: 3_000}, lambda kind: pictures.is_sight(kind) and kind not in ELSEWHERE and (kind in NAMES or not kind.startswith("place:"))),
     (110, {11: 15_000, 12: 5_000}, lambda kind: kind in NAMES and not pictures.is_sight(kind)),
 ]
 CELL = 0.1  # Degrees
 SIGNS = 24  # Points between any two that have a sign, so that the signs fit next to each other
-STATION = 3  # How much more a station counts next to a sight. Otherwise a church at its entrance would take its place
+STATION = 3  # How much more a station counts next to a sight. One that is there from the first zoom on comes before all sights, or Munich's would be hidden by the Oktoberfest
+STATIONS, METRO = {"P31=Q55488", "P31=Q55485", "P31=Q55490", "P31=Q55491", "P31=Q18543139"}, "P31=Q928830"  # In Wikidata: of railways, in different forms, and of a metro
+PRISONS = {"P31=Q40357", "P31=Q594128"}
 
 
 def degrees(points, zoom, lat):
@@ -33,11 +35,22 @@ def degrees(points, zoom, lat):
     return points * 360 * math.cos(math.radians(lat)) / (512 * 2 ** zoom)
 
 
+def is_main(kind, claims):
+    """Whether an entry with these claims (see pictures.py) can be a main place. People also read about organizations, which
+    aren't sights, like a brewery or a broadcaster at their offices. Those mostly have no coordinates of their own."""
+    if kind in TRAVEL:
+        return METRO not in claims or bool(STATIONS & claims)
+    if kind in NAMES:
+        return True
+    return "P625" in claims and "P1082" not in claims and not PRISONS & claims and not (kind in pictures.OFFICES and {"P159", "P452", "P1454"} & claims)
+
+
 def choose(places, views):
     """From which zoom each place is on the map. `places` has the kind, latitude and longitude of each entry in Wikidata."""
     out, there = {}, collections.defaultdict(list)
     sort_of = {id: sort for id, (kind, *_) in places.items() if views.get(id) for sort, (*_, belongs) in enumerate(SORTS) if belongs(kind)}
-    order = sorted(sort_of, key=lambda id: (-views[id] * (STATION if places[id][0] in TRAVEL else 1), id))
+    first = lambda id: places[id][0] in TRAVEL and views[id] >= SORTS[sort_of[id]][1][ZOOMS[0]]
+    order = sorted(sort_of, key=lambda id: (not first(id), -views[id] * (STATION if places[id][0] in TRAVEL else 1), id))
     for zoom in ZOOMS:
         for id in order:
             (kind, lat, lon), (points, levels, _) = places[id], SORTS[sort_of[id]]
@@ -64,7 +77,9 @@ def find(path, metro=(), views=None, store=None):
     if views is None:
         views = pictures.read_ranks(places.keys(), pictures.ranks())
     with pictures.store(store or pictures.STORE) as db:
-        wrong = pictures.not_about(db, {id: p[2] for id, p in places.items()})
+        kinds = {id: p[2] for id, p in places.items()}
+        claims = {id: known for id, (known, _) in pictures.known(db, kinds).items()}
+        wrong = pictures.not_about(db, kinds) | {id for id, kind in kinds.items() if (not is_main(kind, claims[id]) if id in claims else kind in pictures.OFFICES)}
     chosen = choose({id: p[2:] for id, p in places.items() if id not in wrong and p[0] not in metro}, views)
     return [dict(zip(("osm", "name", "kind", "lat", "lon"), places[id])) | {"from": zoom, "known": round(10 * math.log10(views[id]))} for id, zoom in chosen.items()]
 

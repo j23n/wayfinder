@@ -26,7 +26,7 @@ class TestMains(unittest.TestCase):
 
     def test_the_best_known_come_first(self):
         found = self.choose(famous=(300_000, "attraction", ROME), church=(40_000, "attraction", east(25, 10)), castle=(4_000, "castle", (42.5, 12.0)), chapel=(500, "attraction", (42.5, 13.0)))
-        self.assertEqual(found, {"famous": 10, "church": 12, "castle": 12})
+        self.assertEqual(found, {"famous": 10, "church": 11, "castle": 12})
 
     def test_well_known_sights_may_be_closer(self):
         self.assertEqual(self.choose(a=(3_000_000, "attraction", ROME), b=(2_000_000, "attraction", east(45, 10)), c=(31_000, "attraction", east(-45, 10)))["b"], 10)
@@ -35,6 +35,25 @@ class TestMains(unittest.TestCase):
     def test_a_station_comes_before_the_church_at_its_entrance(self):
         found = self.choose(station=(110_000, "station", ROME), church=(150_000, "attraction", east(10, 10)), colosseum=(3_000_000, "ruins", east(-30, 10)))
         self.assertEqual(found, {"station": 10, "colosseum": 10, "church": 12})
+
+    def test_a_city_has_its_main_station_first(self):
+        found = self.choose(hauptbahnhof=(127_000, "station", (48.1407, 11.5569)), oktoberfest=(917_000, "attraction", (48.1315, 11.5498)))
+        self.assertEqual(found, {"hauptbahnhof": 10, "oktoberfest": 11})
+
+    def test_an_organization_is_no_sight(self):
+        here = {"P625", "P131"}
+        self.assertTrue(mains.is_main("attraction", here))
+        self.assertTrue(mains.is_main("museum", here | {"P159", "P452"}))
+        self.assertTrue(mains.is_main("building", here))
+        self.assertFalse(mains.is_main("building", here | {"P159"}))
+        self.assertFalse(mains.is_main("attraction", {"P159", "P131"}))
+        self.assertFalse(mains.is_main("church", here | {"P1082"}))
+        self.assertFalse(mains.is_main("landmark", here | {"P31=Q594128"}))
+
+    def test_a_metro_station_is_no_main_station(self):
+        self.assertFalse(mains.is_main("station", {"P31=Q928830"}))
+        self.assertTrue(mains.is_main("station", {"P31=Q928830", "P31=Q55488"}))
+        self.assertTrue(mains.is_main("station", set()))
 
     def test_a_neighborhood_has_no_sign_that_needs_room(self):
         self.assertEqual(self.choose(sight=(300_000, "attraction", ROME), quarter=(20_000, "place:quarter", ROME), other=(16_000, "place:suburb", east(50, 11))), {"sight": 10, "quarter": 11, "other": 12})
