@@ -12,6 +12,7 @@ after a while.
 """
 import contextlib
 import datetime
+import functools
 import gzip
 import html
 import http.client
@@ -36,7 +37,7 @@ COMMONS = "https://commons.wikimedia.org/w/api.php"
 OLD = 30  # Days after which the ranks are fetched again
 AGAIN = 180  # The same for an entry and its picture
 PART = 0.1  # Of the sights, and of the towns
-LEAST = 50  # Pictures in a map, as far as it has places for them
+LEAST_SIGHTS, LEAST_TOWNS = 50, 20  # In a map, as far as it has them
 SIZE = 800  # Pixels at most, on the longer side
 THUMB = 960  # Commons makes pictures in a few widths, and this is the next one
 QUALITY = 60
@@ -45,6 +46,8 @@ MORE = {"cemetery", "place:square", "place:locality", "place:island", "place:isl
 LESS = {"library", "nightclub", "playground", "picnic", "swimming"}
 TOWNS = {"place:city", "place:town", "place:village", "place:hamlet", "place:isolated_dwelling", "place:borough", "place:suburb", "place:quarter", "place:neighbourhood"}
 NO_TOWNS = {"street", "memorial", "town_hall", "building"}  # Via Arona sometimes has the entry of the town of Arona
+OFFICES = {"building", "landmark"}  # What often is a company's office
+SHORT = 12  # Properties of an entry in Wikidata
 FREE = re.compile(r"cc0|cc[ -]by(?:[ -]sa)?[ -]\d|public domain|pd\b|no restrictions|attribution$", re.I)
 
 
@@ -82,28 +85,40 @@ def places_of(path):
         return {id: kind for id, kind in db.execute("SELECT a.wikidata, p.kind FROM article a JOIN place p ON p.id=a.place") if re.fullmatch(r"Q\d+", id)}
 
 
+@functools.cache
+def groups():
+    with open(os.path.join(ROOT, "Kit/Sources/WayfinderKit/Resources/kinds.json")) as f:
+        return {k["id"]: k["group"] for k in json.load(f)}
+
+
+def group_of(kind):
+    return groups().get(kind)
+
+
 def popular(kinds, views):
     """The entries that get a picture, most read first."""
-    with open(os.path.join(ROOT, "Kit/Sources/WayfinderKit/Resources/kinds.json")) as f:
-        groups = {k["id"]: k["group"] for k in json.load(f)}
     order = sorted((id for id in kinds if views.get(id)), key=lambda id: (-views[id], id))
-    sights = [id for id in order if kinds[id] in MORE or groups.get(kinds[id]) in GROUPS and kinds[id] not in LESS]
+    sights = [id for id in order if kinds[id] in MORE or group_of(kinds[id]) in GROUPS and kinds[id] not in LESS]
     towns = [id for id in order if kinds[id] in TOWNS]
-    share = max(PART, LEAST / max(1, len(sights) + len(towns)))
-    best = {id for some in (sights, towns) for id in some[:math.ceil(share * len(some))]}
+    best = {id for some, least in ((sights, LEAST_SIGHTS), (towns, LEAST_TOWNS)) for id in some[:max(least, math.ceil(PART * len(some)))]}
     return [id for id in order if id in best]
 
 
 # Wikidata
 
 def is_about(kind, claims):
-    """Whether an entry is about a place of this kind. Rue Molière has the writer's entry, and a clothes shop its company's."""
-    if kind in NO_TOWNS and "P1082" in claims:  # Population
+    """Whether an entry is about a place of this kind. Rue Molière has the writer's entry, and a clothes shop its company's.
+    `claims` has the properties that Wikidata knows of it."""
+    if kind in NO_TOWNS and "P1082" in claims or "P569" in claims:  # Population, date of birth
         return False
     if "P625" in claims:  # Coordinates
         return True
-    # A country, a region or a location, and no industry, legal form or head office
-    return bool({"P17", "P131", "P276"} & claims.keys()) and not {"P452", "P1454", "P159"} & claims.keys()
+    if (kind in OFFICES or group_of(kind) in {"shop", "food", "service"}) and {"P452", "P1454", "P159"} & claims:  # Industry, legal form, head office
+        return False
+    if {"P17", "P131", "P276"} & claims:  # Country, region, location
+        return True
+    # Nobody has filled in much about a small theater yet. But the sun's entry is long, and has no country
+    return "P279" not in claims and len(claims) < SHORT  # Kind of something, such as water towers in general
 
 
 def picture_of(claims):
@@ -112,19 +127,15 @@ def picture_of(claims):
     return max(found, key=lambda c: c.get("rank") == "preferred")["mainsnak"]["datavalue"]["value"] if found else ""  # The first of the best
 
 
-def look_up(db, kinds, today, ask=articles.wikidata):
-    """For each entry, whether it is about its place, and its file in Commons. An entry that Wikidata doesn't have is left out."""
+def look_up(db, ids, today, ask=articles.wikidata):
+    """Gets what Wikidata knows about these entries, if it isn't there or is old."""
     since = (today - datetime.timedelta(days=AGAIN)).isoformat()
-    known = {id: (kind, about, file) for id, kind, about, file in db.execute("SELECT wikidata, kind, about, file FROM entry WHERE day>?", (since,))}
-    new = sorted(id for id, kind in kinds.items() if known.get(id, ("",))[0] != kind)
+    new = sorted(set(ids) - {id for id, in db.execute("SELECT wikidata FROM entry WHERE day>?", (since,))})
     for i in range(0, len(new), 50):
         for key, entry in ask({"ids": "|".join(new[i:i + 50]), "props": "claims"}).items():
-            id, claims = entry.get("redirects", {}).get("from", key), entry.get("claims") or {}
-            if id in kinds and claims:
-                known[id] = (kinds[id], is_about(kinds[id], claims), picture_of(claims))
-                db.execute("INSERT OR REPLACE INTO entry VALUES(?,?,?,?,?)", (id, today.isoformat(), *known[id]))
+            claims = entry.get("claims") or {}
+            db.execute("INSERT OR REPLACE INTO entry VALUES(?,?,?,?)", (entry.get("redirects", {}).get("from", key), today.isoformat(), " ".join(claims), picture_of(claims)))
         db.commit()
-    return {id: known[id][1:] for id in kinds if id in known}
 
 
 # Wikimedia Commons
@@ -170,8 +181,10 @@ def details(files, get=load):
             info = (page.get("imageinfo") or [{}])[0]
             about = {k: v.get("value") for k, v in info.get("extmetadata", {}).items()}
             license = plain(about.get("LicenseShortName"))
-            if info.get("thumburl") and FREE.match(license):
+            # A drawing or a map is rarely a JPEG, and a photo is nearly always one
+            if info.get("thumburl") and FREE.match(license) and page["title"].lower().endswith((".jpg", ".jpeg", ".jpe", ".tif", ".tiff", ".webp")):
                 author = plain(about.get("Attribution")) or plain(about.get("Artist")) or "unknown author"
+                author = re.sub(r"^No machine-readable author provided\. (.*?)(?:~\w+)? assumed.*", r"\1", author)
                 url = about.get("LicenseUrl") or ""
                 out[names.get(page["title"], page["title"])[5:].replace("_", " ")] = {
                     "url": info["thumburl"], "page": info["descriptionurl"], "author": author if len(author) <= 100 else author[:99].rstrip() + "…",
@@ -217,15 +230,14 @@ def get(places, store=STORE, today=None, ask=articles.wikidata, load=load, views
     os.makedirs(os.path.dirname(store) or ".", exist_ok=True)
     db = sqlite3.connect(store, timeout=600)
     with contextlib.closing(db):
-        db.executescript("""CREATE TABLE IF NOT EXISTS entry(wikidata TEXT PRIMARY KEY, day TEXT, kind TEXT, about INTEGER, file TEXT);
+        db.executescript("""CREATE TABLE IF NOT EXISTS entry(wikidata TEXT PRIMARY KEY, day TEXT, claims TEXT, file TEXT);
             CREATE TABLE IF NOT EXISTS picture(wikidata TEXT PRIMARY KEY, day TEXT, file TEXT, data BLOB, author TEXT, license TEXT, license_url TEXT, page TEXT);""")
         try:
-            known = look_up(db, kinds, today, ask)
+            look_up(db, kinds, today, ask)
         except Failed as e:
             print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
-            known = {id: (about, file) for id, about, file in db.execute("SELECT wikidata, about, file FROM entry") if id in kinds}
-        best = []
-        wrong = {id for id, (about, _) in known.items() if not about}
+        known = {id: (claims.split(), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
+        best, wrong = [], {id for id, (claims, _) in known.items() if claims and not is_about(kinds[id], set(claims))}
         try:
             right = {id: kind for id, kind in kinds.items() if id not in wrong}
             best = popular(right, read_ranks(right.keys(), ranks(today=today)) if views is None else views)

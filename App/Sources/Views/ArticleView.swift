@@ -102,7 +102,7 @@ struct ArticleView: View {
                     .coordinateSpace(.named(Self.scheme))
                 }
                 .scrollPosition($position, anchor: .top)
-                .id(article.language)
+                .id([place.id, article.language])  // Another article starts at its top
             }
         }
         .environment(\.openURL, OpenURLAction { url in
@@ -147,7 +147,7 @@ struct ArticleView: View {
         failed = false
         guard let article else { return }
         let before = model.reading[place.id]
-        position = ScrollPosition(idType: Int.self, edge: .top)
+        position = ScrollPosition(idType: Int.self)  // Its top edge would also move the text 20 points to the left
         (spot.part, spot.past, spot.wanted) = (nil, 0, nil)
         if let before, before.language == article.language, let part = before.part {
             spot.wanted = (part, before.past)

@@ -66,10 +66,10 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 
 `pictures.py` adds pictures of the map's best known places, 800 pixels at most, in WebP. They need no account.
 
-- The most read 10% of the sights get one, and the most read 10% of the towns, but at least about 50 places in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
-- The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out.
+- The most read 10% of the sights get one, and the most read 10% of the towns, but at least 50 sights and 20 towns in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
+- The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are files that are seldom photos, such as PNG and SVG.
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
-- `.build/pictures.sqlite` keeps the pictures for 180 days, and `.build/qrank.csv.gz` the ranks for 30.
+- `.build/pictures.sqlite` keeps the pictures and what Wikidata says for 180 days, and `.build/qrank.csv.gz` the ranks for 30.
 
 In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
 

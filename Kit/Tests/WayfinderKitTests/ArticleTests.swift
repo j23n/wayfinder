@@ -56,7 +56,8 @@ import Testing
     @Test func hasPicturesOfTheBestKnownPlaces() throws {
         let maps = ArticleSearch([try Packs.gordes.get(), try Packs.bologna.get()])
         for id in ["Q810103", "Q143463"] {
-            let picture = try #require(maps.picture(of: try #require(maps.place(id))))
+            let place = try #require(maps.place(id))
+            let picture = try #require(maps.picture(of: place))
             #expect(picture.data.prefix(4) == Data("RIFF".utf8) && picture.data.dropFirst(8).prefix(4) == Data("WEBP".utf8))
             #expect(!picture.author.isEmpty && !picture.license.isEmpty && picture.page?.host() == "commons.wikimedia.org")
         }

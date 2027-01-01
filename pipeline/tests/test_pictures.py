@@ -69,14 +69,18 @@ class PicturesTests(unittest.TestCase):
         return self.at("places.sqlite")
 
     def test_an_entry_has_to_be_about_its_place(self):
-        about = lambda kind, *claims: pictures.is_about(kind, dict.fromkeys(claims, [{}]))
+        about = lambda kind, *claims: pictures.is_about(kind, set(claims))
         self.assertTrue(about("ruins", "P625"))
         self.assertTrue(about("street", "P17"))  # A ring road without coordinates
         self.assertFalse(about("street", "P27", "P569"))  # The writer it's named after
-        self.assertFalse(about("landmark", "P2067"))  # The sun
+        self.assertFalse(about("landmark", "P2067", *(f"P{i}" for i in range(1000, 1030))))  # The sun
+        self.assertTrue(about("theatre", "P31", "P856"))  # A small theater whose entry says little
+        self.assertFalse(about("building", "P31", "P279"))  # Water towers in general
+        self.assertTrue(about("embassy", "P17", "P159"))
         self.assertFalse(about("street", "P625", "P17", "P1082"))  # The town it's named after
         self.assertTrue(about("place:town", "P625", "P1082"))
-        self.assertFalse(about("clothes", "P17", "P159", "P452"))  # The company
+        self.assertFalse(about("clothes", "P17", "P159"))  # The company
+        self.assertTrue(about("museum", "P17", "P1454"))
 
     def test_towns_dont_push_out_sights(self):
         kinds = {f"Q{i}": "ruins" if i < 1000 else "place:village" if i < 2000 else "hospital" for i in range(1, 3000)}
@@ -88,6 +92,8 @@ class PicturesTests(unittest.TestCase):
         # A small map gets more than a tenth
         few = {id: kinds[id] for id in list(kinds)[:80]}
         self.assertEqual(len(pictures.popular(few, {id: 5 for id in few})), 50)
+        few = {id: kinds[id] for id in list(kinds)[980:1080]}  # 19 sights and 81 villages
+        self.assertEqual(len(pictures.popular(few, {id: 5 for id in few})), 19 + 20)
 
     def test_reads_plain_authors(self):
         self.assertEqual(pictures.plain('<bdi>Unknown author</bdi><span style="display: none;">Unknown author</span>'), "Unknown author")
