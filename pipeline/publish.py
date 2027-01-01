@@ -15,7 +15,6 @@ maps, maps.json, goes last. Until then the app sees the old one.
 """
 import argparse
 import concurrent.futures
-import datetime
 import fcntl
 import gzip
 import hashlib
@@ -41,7 +40,6 @@ NEW = "new-" + LIST
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 AT_ONCE = 4  # Files of a map that are packed or uploaded
 FULL = 990  # Files in a release. GitHub takes 1,000, and some may be on their way
-KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
 NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
 
@@ -184,10 +182,11 @@ class GitHub:
     def clean(self, used):
         for other in (*self.others.values(), *([self.next] if self.next else [])):
             other.clean(used)
-        now = datetime.datetime.now(datetime.timezone.utc)
-        for name, a in list(self.files.items()):
-            if name.endswith(".gz") and name not in used and now - datetime.datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")) > KEEP:
+        try:
+            for name in [n for n in self.files if n.endswith(".gz") and n not in used]:
                 self.delete(name)
+        except RuntimeError as e:  # GitHub only takes so many requests in a minute. The list is up, and the next run goes on
+            print(f"Old files stay in {self.tag} for now: {e}")
 
 
 class Folder:
@@ -266,6 +265,8 @@ def publish(folders, place, say=print):
     """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
     that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
+    named = lambda: {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
+    before = named()
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
@@ -303,12 +304,13 @@ def publish(folders, place, say=print):
         with open(path, "w") as f:
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
-    place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
+    # Someone may have the last list and be downloading with it, so what it names goes next time
+    place.clean(before | named())
     return lists
 
 
 def retire(ids, place):
-    """Takes maps off the list, such as one that was split. Their files go after a while, as `clean` says."""
+    """Takes maps off the list, such as one that was split. Their files go with the next map that is published."""
     lists = {"maps": [], "networks": [], **place.read_list()}
     lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
     with tempfile.TemporaryDirectory() as work:
