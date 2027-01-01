@@ -24,7 +24,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     /// Sends the last places again each time they change.
     private func keepSending() {
-        withObservationTracking { _ = model.known } onChange: {
+        withObservationTracking { _ = model.known } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.send()
                 self?.keepSending()
