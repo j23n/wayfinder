@@ -63,10 +63,10 @@ public final class Towns: Sendable {
     /// The towns with a name that has all the words, best first. The last word may not be finished.
     func search(_ words: [String], from origin: Coordinate?) -> [Found] {
         guard let last = words.last, words.count > 1 || last.count > 1 || last.unicodeScalars.allSatisfy({ $0.value > 0x2E80 }) else { return [] }
-        let all = words.map { "\"\($0)\"" }.joined(separator: " "), asked = words.joined(separator: " ")
+        let asked = words.joined(separator: " ")
         // Whole words on their own first: a small town would drown among the larger ones that only start like it.
         var seen: Set<Int> = [], out: [(Found, Double)] = []
-        for question in [all, all + "*"] {
+        for question in [Words.match(words, prefix: false), Words.match(words, prefix: true)] {
             for (id, town) in ask(question, asked, from: origin) where seen.insert(id).inserted {
                 let score = log2(Double(max(town.population, 500))) + (town.isExact ? 8 : 0) - log2(1 + town.hit.distance / 100_000)
                 out.append((town, score))

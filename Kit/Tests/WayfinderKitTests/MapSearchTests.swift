@@ -101,4 +101,13 @@ import Testing
     @Test func foldsPlainAndAccentedNames() {
         #expect(Words.split("Caffè Straße, 12") == ["caffe", "strasse", "12"] && Words.split("CAFE Bar") == ["cafe", "bar"])
     }
+
+    /// A map's index keeps the ß, and a person may write "ss"
+    @Test func asksForBothSpellings() {
+        #expect(Words.match(["via", "roma"], prefix: true) == "\"via\" AND \"roma\"*")
+        #expect(Words.match(["grosse", "strasse"], prefix: false) == "(\"grosse\" OR \"große\") AND (\"strasse\" OR \"straße\")")
+        #expect(Words.match(["landstras"], prefix: true) == "(\"landstras\"* OR \"landstraß\"*)")
+        #expect(Words.match(["grossstadt"], prefix: false) == "(\"grossstadt\" OR \"großstadt\" OR \"grosßtadt\")")
+        #expect(Words.match([String(repeating: "s", count: 60)], prefix: true).count < 20_000)
+    }
 }
