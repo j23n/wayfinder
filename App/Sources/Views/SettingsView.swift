@@ -335,7 +335,7 @@ struct DownloadRow: View {
         switch model.downloads.link {
         case .none: "Waiting for a connection"
         case .metered where !model.settings.usesMobileData: "Waiting for Wi-Fi"
-        default: now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
+        default: model.downloads.isInLine(map.id) ? "Waiting for the other maps" : now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
         }
     }
 

@@ -106,6 +106,42 @@ import Testing
         #expect(throws: (any Error).self) { try unpackFolder(packed, to: folder.appendingPathComponent("elsewhere")) }
     }
 
+    private func file(_ bytes: Int, at url: String = "https://example.org/a.gz") throws -> Catalog.File {
+        Catalog.File(path: "map.mbtiles", url: try #require(URL(string: url)), download: bytes, sha256: String(repeating: "a", count: 64))
+    }
+
+    @Test func partsCoverAFile() throws {
+        #expect(try file(10).parts(of: 4) == [0 ..< 4, 4 ..< 8, 8 ..< 10])
+        #expect(try file(8).parts(of: 4) == [0 ..< 4, 4 ..< 8])
+        #expect(try file(3).parts(of: 4) == [0 ..< 3] && file(3).parts(of: .max) == [0 ..< 3])
+        #expect(try file(10, at: "file:///a.gz").parts(of: 4) == [0 ..< 10])
+        #expect(try file(0).parts(of: 4).isEmpty)
+    }
+
+    /// Whatever was there when the app was closed: nothing, a part, or a part and a piece of the next.
+    @Test(arguments: [nil, 4, 6, 8, 9, 10])
+    func joinsPartsAlsoAfterAnInterruption(_ done: Int?) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = Data("0123456789".utf8), file = try file(data.count), parts = file.parts(of: 4)
+        for part in parts where part.upperBound > done ?? 0 { try data[part].write(to: folder.appendingPathComponent(file.partName(part))) }
+        // The piece of the part that was being added may be wrong
+        if let done { try (data[..<(done / 4 * 4)] + Data(repeating: 0, count: done == 10 ? 0 : done % 4) + (done == 10 ? data[8...] : Data())).write(to: file.whole(in: folder)) }
+        let whole = try file.join(parts, in: folder)
+        #expect(try Data(contentsOf: whole) == data && fileSize(whole) == 10)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [whole.lastPathComponent])
+    }
+
+    @Test func doesNotJoinWithAPartMissing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try file(10), parts = file.parts(of: 4)
+        try Data("0123".utf8).write(to: folder.appendingPathComponent(file.partName(parts[0])))
+        #expect(throws: (any Error).self) { try file.join(parts, in: folder) }
+    }
+
     @Test func bordersHaveHoles() throws {
         var info = try map().info
         let line = { (points: [(Double, Double)]) in points.map { Coordinate(lat: $0.1, lon: $0.0) } }
