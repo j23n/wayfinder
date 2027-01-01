@@ -1,4 +1,5 @@
 import SwiftUI
+import WayfinderKit
 
 @main
 struct WayfinderApp: App {
@@ -24,7 +25,7 @@ struct WayfinderApp: App {
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
                 .task { await model.sync.start() }
-                .onOpenURL { url in if url.isFileURL { Task { await model.open(file: url) } } }
+                .onOpenURL { url in if url.isFileURL { Task { await model.open(file: url) } } else if let link = MapLink(url) { model.open(link) } }
                 .onChange(of: phase, initial: true) {
                     model.sync.setActive(phase == .active)
                     model.downloads.setActive(phase == .active)
