@@ -1,6 +1,11 @@
 import Foundation
 import Testing
 @testable import WayfinderKit
+#if canImport(SQLite3)
+import SQLite3
+#else
+import CSQLite
+#endif
 
 private let nemi = Coordinate(lat: 41.7135, lon: 12.7020)
 
@@ -122,6 +127,20 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(s.trails(near: nemi, limit: 3) == Array(all.prefix(3)))
         // Two maps with the same trail show it once
         #expect(TrailSearch([try Self.index(), try Self.index()]).trails(near: nemi).count == 31)
+    }
+
+    @Test func pathsBetweenSignpostsDontCrowdTheList() throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("trails-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try Data(contentsOf: #require(Bundle.module.url(forResource: "trails", withExtension: "sqlite", subdirectory: "Answers"))).write(to: copy)
+        var db: OpaquePointer?
+        #expect(sqlite3_open(copy.path, &db) == SQLITE_OK)
+        #expect(sqlite3_exec(db, "UPDATE trail SET rank=5, data=json_set(data,'$.rank',5) WHERE id='r3328050'", nil, nil, nil) == SQLITE_OK)
+        sqlite3_close(db)
+        let s = TrailSearch([try TrailIndex(file: copy)]), trail = try #require(s.trail("r3328050")), at = try #require(trail.line.parts.first).point(at: 2500)
+        #expect(s.trails(near: nemi).count == 30 && !s.trails(near: nemi).contains { $0.id == trail.id })
+        #expect(s.search(["periplo", "nemi"], from: nemi).first?.id == trail.id)
+        #expect(s.trails(at: at, within: 20).last?.id == trail.id)
     }
 
     @Test func readsQuestions() {

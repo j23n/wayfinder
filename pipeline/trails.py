@@ -291,14 +291,19 @@ class Trails:
         if sum(map(length, parts)) < 300:
             return None
         name, start, end = text(tags, "name", most=200), text(tags, "from", most=100), text(tags, "to", most=100)
-        out = {"id": f"r{id}", "name": name or (f"{start} – {end}" if start and end else ""), "ref": text(tags, "ref", most=20), "kind": KINDS[tags["route"]]}
+        name, ref = name or (f"{start} – {end}" if start and end else ""), text(tags, "ref", most=200)
+        rank = RANKS.get(tags.get("network", "").split(":")[0], 4)
+        # Around Avignon and elsewhere, each path between two signposts is a route of its own
+        if not name and (not ref or len(ref) > 12):
+            name, rank = ref or "", 5
+        out = {"id": f"r{id}", "name": name, "ref": ref if ref and len(ref) <= 12 else None, "kind": KINDS[tags["route"]]}
         out["line"] = [polyline(simple(p)) for p in parts]
         found = heights.along(parts)
         if found is not None:
             even, up, down = climb(found)
             few = even if len(even) <= 120 else even[np.linspace(0, len(even) - 1, 120).round().astype(int)]
             out |= {"heights": [round(float(h)) for h in few], "ascent": up, "descent": down}
-        out |= {"rank": RANKS.get(tags.get("network", "").split(":")[0], 4), "from": start, "to": end, "marks": marks(tags), "runBy": text(tags, "operator", most=200),
+        out |= {"rank": rank, "from": start, "to": end, "marks": marks(tags), "runBy": text(tags, "operator", most=200),
                 "website": text(tags, "website", "contact:website", "url", most=500), "about": text(tags, "description:en", "description"), "isCut": is_cut or None}
         dates = [d for d in (tags.get(k, "") for k in ("check_date", "survey:date", "survey_date")) if re.fullmatch(r"\d{4}-\d\d(-\d\d)?", d)]
         out["checked"] = max(dates, default=None)

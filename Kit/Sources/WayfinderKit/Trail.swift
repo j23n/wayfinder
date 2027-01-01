@@ -39,7 +39,7 @@ public struct Trail: Codable, Hashable, Sendable, Identifiable {
     /// Meters up and down, all together.
     public var ascent: Int?
     public var descent: Int?
-    /// From 1, across countries, to 4, local.
+    /// From 1, across countries, to 4, local. 5 is a path between two signposts.
     public var rank: Int?
     public var from: String?
     public var to: String?

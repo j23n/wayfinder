@@ -61,7 +61,8 @@ public final class TrailIndex: Sendable {
         }) ?? []
     }
 
-    func all(_ filter: TrailFilter) -> [Candidate] { candidates("trail t WHERE 1" + Self.isBike(filter), []) }
+    /// All but the paths between two signposts: some regions have hundreds of them.
+    func all(_ filter: TrailFilter) -> [Candidate] { candidates("trail t WHERE rank<5" + Self.isBike(filter), []) }
 
     /// The ones whose box a point is in or close to.
     func around(_ c: Coordinate, within meters: Double, _ filter: TrailFilter) -> [Candidate] {
@@ -142,8 +143,10 @@ public struct TrailSearch: Sendable {
         let found = maps.flatMap { map in map.trails(inRows: map.around(c, within: meters, filter).map(\.row)).values }
         let near = Self.longest(found).compactMap { t in t.line.nearest(to: c).flatMap { $0.off <= meters ? (trail: t, off: $0.off) : nil } }
         guard let closest = near.map(\.off).min() else { return [] }
+        // A path between two signposts comes last
+        let local = { (t: Trail) in t.rank == 5 ? 0 : t.rank ?? 4 }
         // Not the one across the valley when the finger is on another
-        return near.filter { $0.off <= max(closest * 2, meters / 2) }.map(\.trail).sorted { ($0.rank ?? 4, $1.length, $0.id) > ($1.rank ?? 4, $0.length, $1.id) }
+        return near.filter { $0.off <= max(closest * 2, meters / 2) }.map(\.trail).sorted { (local($0), $1.length, $0.id) > (local($1), $0.length, $1.id) }
     }
 
     /// The trails closest to a point.

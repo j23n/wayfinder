@@ -92,7 +92,7 @@ The hiking layer uses two of the tiles' layers. An older app ignores them, and t
 
 `trails.sqlite` has the marked routes of OpenStreetMap, the ones that [Waymarked Trails](https://waymarkedtrails.org) shows too: relations of the type `route` for `hiking`, `foot`, `bicycle` and `mtb`. A map without the file still opens, and the app then finds no trails in it.
 
-The table `trail` has a row for each: its `id`, `r` and the relation's number, `name`, `kind` (`hiking`, `biking` or `mtb`), `rank` from 1 (crosses countries) to 4 (local), its box, and `data`, which is JSON:
+The table `trail` has a row for each: its `id`, `r` and the relation's number, `name`, `kind` (`hiking`, `biking` or `mtb`), `rank` from 1 (crosses countries) to 4 (local), or 5 for a path between two signposts, its box, and `data`, which is JSON:
 
 | Field | What is in it |
 | --- | --- |
@@ -106,6 +106,7 @@ The table `trail` has a row for each: its `id`, `r` and the relation's number, `
 
 - The length, the ascent and the descent are measured, because few routes have them as tags, and many of those are wrong. The heights come from the same Terrain Tiles as the directions'. They are evened out over 250 m, and only a way up or down of more than 5 m counts.
 - The members of a route are often out of order, so `trails.py` joins them by their ends, over gaps of up to 30 m.
+- Some regions have a route without a name for each path between two signposts. Those have the rank 5: the app shows one when the person taps it or searches for its name, but not among the trails around them.
 - Detours, shortcuts and ways to a trail (`role`) are left out. So are routes that are only planned, and pieces shorter than 300 m.
 
 In the drawn map, `cycle` has the `ref` or name of a cycling route, and the class `mtb` for a mountain bike route.

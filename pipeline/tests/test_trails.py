@@ -112,6 +112,12 @@ class Build(unittest.TestCase):
         found, _ = self.build({1: route("w1", "w9", name="Goes on"), 2: route("w2", name="Too short"), 3: route("w3", name="Elsewhere"), 4: route("w9", name="Nothing here")}, ways)
         self.assertEqual((list(found), found["r1"]["isCut"]), (["r1"], True))
 
+    def test_paths_between_signposts(self):
+        ways = {1: (up(0, 5), {})}
+        found, _ = self.build({1: route("w1"), 2: route("w1", ref="Col de la Croix - Le Moulin"), 3: route("w1", ref="GR 6"), 4: route("w1", name="Trail")}, ways)
+        self.assertEqual({id: (t["name"], t.get("ref"), t["rank"]) for id, t in found.items()},
+                         {"r1": ("", None, 5), "r2": ("Col de la Croix - Le Moulin", None, 5), "r3": ("", "GR 6", 4), "r4": ("Trail", None, 4)})
+
     def test_a_route_in_itself(self):
         found, _ = self.build({1: route("w1", "r1", name="Around")}, {1: (up(0, 5), {})})
         self.assertEqual(list(found), ["r1"])
