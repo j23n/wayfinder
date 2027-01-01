@@ -119,11 +119,13 @@ struct MapView: UIViewRepresentable {
                 return MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
             }
             (style.source(withIdentifier: "map-edges") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: edges)
-            // A detailed map has its own names of towns
+            // A detailed map has its own names
             guard !polygons.isEmpty else { return }
             let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
-            let isTown: [Any] = ["==", ["get", "t"], "city"]
-            (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
+            let outside: [Any] = ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]
+            for (id, kind) in [("world-town", "city"), ("world-peak-outside", "peak"), ("world-lake-name-outside", "lake-name")] {
+                (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", ["==", ["get", "t"], kind], ["has", "name"], outside])
+            }
         }
 
         /// The lines around all maps together. Neighbors have the same points along their border, where nothing ends.
@@ -170,22 +172,23 @@ struct MapView: UIViewRepresentable {
             let hasLines = overlays.contains(.transit)
             if !showsBusLines || isFaded { style.layer(withIdentifier: "overlay-transit-bus")?.isVisible = false }
             // The names and signs of the other lines would be above the one that the person chose
-            for id in ["overlay-transit-badge", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
+            for id in ["overlay-transit-badge", "overlay-transit-ferry-name", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
             // So they're pale then, and the map below them stays as clear as without the layer: people look where the line goes
             // Once hidden, the light cover would only come back when the map moves, so it's always there, without color
             let wash = style.layer(withIdentifier: "overlay-transit-wash") as? MLNBackgroundStyleLayer
             wash?.isVisible = true
             wash?.backgroundOpacity = NSExpression(forConstantValue: hasLines && !isFaded ? 0.45 : 0)
-            for (id, usual) in [("rail", 0.8), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
+            for (id, usual) in [("rail", 0.8), ("ferry", 0.9), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
                 let layer = style.layer(withIdentifier: "overlay-transit-" + id) as? MLNLineStyleLayer
                 layer?.lineOpacity = NSExpression(forConstantValue: isFaded ? 0.3 : usual)
                 // The round ends of a line's short pieces lie on each other, which shows as dark dots in a pale one. The links are dots
-                if id != "link", id != "rail" { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
+                if !["link", "rail", "ferry"].contains(id) { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
             }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
             for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
+            style.layer(withIdentifier: "without-transit-ferry")?.isVisible = !hasLines
             // Between the lines, cafés and shops only have room up close
             style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10
             // Next to its street, a name leaves the route in one piece
@@ -303,9 +306,10 @@ struct MapView: UIViewRepresentable {
             func lineIDs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
             // The regional trains are below the others, where nobody sees them
             let local = lineIDs(in: "overlay-transit-line"), lines = local.isEmpty ? lineIDs(in: "overlay-transit-regional") : local
-            let buses = map.visibleFeatures(in: close, styleLayerIdentifiers: ["overlay-transit-bus"]).compactMap { $0.attribute(forKey: "refs") as? String }
+            func signs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "refs") as? String } }
+            let buses = signs(in: "overlay-transit-bus"), boats = signs(in: "overlay-transit-ferry")
             let within = 18 * map.metersPerPoint(atLatitude: c.lat)
-            if lines.isEmpty, buses.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, at: c, within: within, zoom: map.zoomLevel) }
+            if lines.isEmpty, buses.isEmpty, boats.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, boats: boats, at: c, within: within, zoom: map.zoomLevel) }
         }
 
         private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {

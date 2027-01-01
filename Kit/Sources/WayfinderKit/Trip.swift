@@ -150,7 +150,11 @@ public enum Directions {
     public static func costing(_ mode: TravelMode, _ o: RouteOptions) -> (name: String, options: [String: Any]) {
         switch mode {
         case .walk, .transit:
-            return ("pedestrian", ["walking_speed": 4.8, "step_penalty": o.avoidStairs ? 3600 : 0, "use_ferry": 0.5, "use_hills": 0.4, "max_hiking_difficulty": 2])
+            var options: [String: Any] = ["walking_speed": 4.8, "step_penalty": o.avoidStairs ? 3600 : 0, "use_hills": 0.4, "max_hiking_difficulty": 2]
+            // Valhalla knows how long a ferry takes, but not when it leaves. So someone on foot only takes one where the way around is
+            // more than an hour longer. And the walks to and from stops never do: the timetable has the boats
+            if mode == .walk { options["use_ferry"] = 0.4 } else { options["exclude_ferries"] = true }
+            return ("pedestrian", options)
         case .bike:
             return ("bicycle", ["bicycle_type": "Hybrid", "cycling_speed": 18, "use_roads": o.quietStreets ? 0.1 : 0.8, "use_hills": o.quietStreets ? 0.3 : 0.6, "avoid_bad_surfaces": o.quietStreets ? 0.5 : 0.7])
         case .car:
@@ -168,9 +172,9 @@ public enum Directions {
     ///   - meters: see `place`.
     public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
         let cost = costing(mode, options)
-        var start = place(a, trip, meters)
+        var start = place(a, mode, trip, meters)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, place(b, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, mode, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -187,13 +191,18 @@ public enum Directions {
     ///   - trip: the ends of a trip through several maps. Any other place is a crossing.
     ///   - meters: takes any street so close to an end, for when the closest one can't be reached. In an old town, a car may
     ///     only leave some.
-    private static func place(_ c: Coordinate, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
-        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : meters.map { ["radius": $0] } ?? [:]) { a, _ in a }
+    private static func place(_ c: Coordinate, _ mode: TravelMode, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
+        var out: [String: Any] = ["lat": c.lat, "lon": c.lon]
+        if trip?.contains(c) == false { out["minimum_reachability"] = 0; return out }
+        if let meters { out["radius"] = meters }
+        // Where a boat stops, its way is closer than the pier. Someone on foot would start on the water, without a boat
+        if mode == .walk || mode == .transit { out["search_filter"] = ["exclude_ferry": true] }
+        return out
     }
 
     /// The question for how long it takes from each of some places to each of others.
     public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
-        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip, meters) } }
+        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, mode, trip, meters) } }
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
@@ -206,9 +215,9 @@ public enum Directions {
         return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.map { $0.map(\.time) }
     }
 
-    /// The question for how long the walks from one place to many take, or back from each of them.
+    /// The question for how long the walks from one place to many take, or back from each of them. They stay on land.
     public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
-        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .walk, options: options)
+        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .transit, options: options)
     }
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.

@@ -234,13 +234,13 @@ extension [Pack] {
     }
 }
 
-/// The land in steps of height, for the world around the maps.
-public final class Heights: Sendable {
+/// The tiles of the world around the maps: land and sea in steps of height, forests, sand, ice, roads and borders.
+public final class WorldTiles: Sendable {
     private let tiles: Database
 
     public init(file: URL) throws { tiles = try Database(readOnly: file) }
 
-    /// A tile, unpacked, or nil when all of it is below the first step.
+    /// A tile, unpacked, or nil when it has none of these.
     public func tile(z: Int, x: Int, y: Int) -> Data? {
         let found = try? tiles.rows("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?", [.int(z), .int(x), .int((1 << z) - 1 - y)]) { $0.bytes(0) }
         return found?.first.flatMap { Data($0).unpacked() }

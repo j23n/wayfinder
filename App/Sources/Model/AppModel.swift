@@ -529,16 +529,19 @@ final class AppModel {
 
     var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
 
-    /// The buses at a stop.
+    /// The buses at a stop, or the boats at a ferry stop.
     func buses(at place: Place) async -> [TransitLine] {
-        guard place.kindID == "bus_stop", let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
-        let c = place.coordinate, id = pack.id
-        return await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
+        let modes = ["bus_stop": "bus", "ferry_stop": "ferry"]
+        guard let mode = modes[place.kindID], let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
+        let c = place.coordinate, id = pack.id, name = place.name
+        return await Self.off {
+            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c, named: name) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
+        }
     }
 
-    /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where
-    /// no map knows them, it may have been for a trail.
-    func tapped(lines ids: [String], buses: [String], at c: Coordinate, within meters: Double, zoom: Double) {
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses and boats by the texts with their
+    /// numbers. Where no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], boats: [String], at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
         case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
@@ -547,10 +550,12 @@ final class AppModel {
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
-                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
-                guard rails.isEmpty, !buses.isEmpty else { return rails }
-                let near = (timetable?.lines(near: c, within: 400) ?? []).filter { $0.line.mode == "bus" }, known = Set(near.map(\.line.ref))
-                let refs = buses.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.boat($0, near: c, within: 5000)?.from(map: id) ?? $0 }
+                // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
+                let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
+                guard rails.isEmpty, !texts.isEmpty else { return rails }
+                let near = (timetable?.lines(near: c, within: reach) ?? []).filter { $0.line.mode == mode }, known = Set(near.map(\.line.ref))
+                let refs = texts.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
                 return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
             }
             guard screen == before else { return }
@@ -575,7 +580,11 @@ final class AppModel {
     func open(_ next: Timetable.Next, from c: Coordinate) {
         let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
-            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            let found = await Self.off {
+                guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+                // The timetable has all of a boat's stops
+                return timetable?.boat(rail, near: c, within: 300)?.from(map: id) ?? rail
+            }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
     }
@@ -583,9 +592,17 @@ final class AppModel {
     /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
     func open(sign line: TransitLine, from c: Coordinate) {
         guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
-        let before = screen
+        let railways = railways, before = screen
         Task {
-            if let found = await Self.off({ timetable.line(key)?.from(map: id) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
+            let found = await Self.off {
+                // A boat has the map's color
+                let rail = line.line.mode == "ferry" ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : nil
+                return (rail.flatMap { timetable.boat($0, near: c, within: 300) } ?? timetable.line(key))?.from(map: id)
+            }
+            if var found, screen == before {
+                found.line.color = line.line.color
+                open(found, to: line.ways.first?.to, at: c)
+            }
         }
     }
 
@@ -1688,7 +1705,7 @@ final class AppModel {
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
-                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than public transport." : "No public transport goes on from here within a week.") }
                 return
             }
             let next = Guide(trip, units: settings.units)
