@@ -20,6 +20,10 @@ final class AppModel {
         case trail(Trail), trails([Trail]), addTrails([Trail], file: String)
         /// A line of public transport with the way that is shown, and those under the person's finger.
         case line(TransitLine, way: Int), lines([TransitLine])
+        /// Adding a place that the map doesn't have: where it is, what it is, and what the person knows about it.
+        case addPin, addType, addPlace
+
+        var isAdding: Bool { self == .addPin || self == .addType || self == .addPlace }
 
         /// The trails that are on the map with it.
         var trails: [Trail] {
@@ -41,8 +45,8 @@ final class AppModel {
         var sizes: [Size] {
             switch self {
             case .home: [.bar, .middle, .large]
-            case .pickOnMap: [.button]
-            case .choose, .addTrails: [.middle, .large]
+            case .pickOnMap, .addPin: [.button]
+            case .choose, .addTrails, .addType, .addPlace: [.middle, .large]
             default: [.small, .middle, .large]
             }
         }
@@ -105,13 +109,13 @@ final class AppModel {
     private var undo: (() -> Void)?
 
     init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService(),
-         maps: URL? = Downloads.address, syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
+         maps: URL? = Downloads.address, osm: OpenStreetMap = OpenStreetMap(), syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
         downloads = Downloads(library: library, settings: settings, folder: support.appending(path: "Downloads"), list: maps)
         store = SavedStore(file: support.appending(path: "saved.json"))
         sync = SyncStore(store: store, folder: support.appending(path: "Sync"), defaults: defaults, place: syncPlace ?? { .chosen(folder: $0, defaults: defaults) })
-        community = Community(file: support.appending(path: "community.json"))
+        community = Community(file: support.appending(path: "community.json"), osm: osm)
         self.location = location
         voice.isOn = settings.isVoiceOn
         notices = Notices(isLive: location.isLive)
@@ -124,6 +128,7 @@ final class AppModel {
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
         camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
+        community.forgetAdditions(on: library.packs)
     }
 
     // MARK: Where the person is and looks
@@ -211,6 +216,7 @@ final class AppModel {
     private func mapsChanged() {
         let same = area.flatMap { library.pack($0.id) }
         area = same
+        community.forgetAdditions(on: library.packs)
         // A new timetable has other numbers for its lines
         stack.removeAll { screen in
             switch screen {
@@ -239,6 +245,7 @@ final class AppModel {
     func mapMoved(to c: Coordinate) {
         follows = false
         if case .pickOnMap = screen { picked = c }
+        if screen == .addPin { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
         if area?.info.contains(c) == true { looked = c }
     }
@@ -303,11 +310,13 @@ final class AppModel {
             let found = asksForTrails ? trailHits.map(\.trail.place) : shown.map(\.place)
             for (i, place) in found.prefix(25).enumerated().reversed() { out.append(MapMark(place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
-            out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
+            out = additions() + store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
-            out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+            out = additions(besides: p) + [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+        case .addPin: out = additions()
+        case .addType, .addPlace: out = additions() + (draft.map { [MapMark(.point($0.at), icon: "target")] } ?? [])
         case .trails, .lines: break
         case .line(let line, let way):
             guard line.ways.indices.contains(way) else { break }
@@ -342,6 +351,12 @@ final class AppModel {
             }
         }
         return out
+    }
+
+    /// The places that the person added. They look like the map's own, because its next update has them.
+    private func additions(besides place: Place? = nil) -> [MapMark] {
+        let open = place.flatMap { community.addition(of: $0)?.id }
+        return community.additions.filter { $0.id != open }.map { MapMark($0.place, icon: "poi-" + $0.place.kindID, name: $0.place.name, isPin: false) }
     }
 
     private func marks(of list: SavedList) -> [MapMark] {
@@ -457,6 +472,7 @@ final class AppModel {
     func dropPin(at c: Coordinate) {
         guard guide == nil, let pack = library.pack(at: c) else { return }
         if case .pickOnMap = screen { return }
+        if screen.isAdding { return }
         change(to: pack)
         open(point(at: c, in: pack))
     }
@@ -653,6 +669,12 @@ final class AppModel {
             size = .large
             move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
+        case .addType, .addPlace:
+            size = .large
+            if let draft { move(.go(draft.at, zoom: nil)) }
+        case .addPin:
+            size = .button
+            if let picked { move(.go(picked, zoom: nil)) }
         case .trail, .trails:
             size = .middle
             show(screen.trails)
@@ -664,6 +686,107 @@ final class AppModel {
             show(listWithID: id)
         default: size = .middle
         }
+    }
+
+    // MARK: Adding a place
+
+    /// What the person is adding.
+    struct Draft { var at: Coordinate; var type: PlaceType?; var values: [String: String] = [:] }
+
+    var draft: Draft?
+
+    /// Whether the person can add a place here. Its map has to be there, or nobody could see what it already has.
+    func canAdd(at c: Coordinate?) -> Bool { Community.canFix && c.map(hasMap) == true }
+
+    /// Whether the map is so far away that the pin could be on the wrong house.
+    var isTooFarToAdd: Bool { looksAt.map { $0.zoom < 16 } ?? false }
+
+    /// What the person searched for and didn't find, when it can be a place's name. "Forno Nuovo" can, and "bakery" can't.
+    var missingName: String {
+        let asked = PlaceIndex.read(query)
+        guard !asked.rest.isEmpty, asked.traits.isEmpty, !asked.openNow else { return "" }
+        let isThere = hits.contains { hit in
+            let name = Words.split(hit.place.name)
+            return asked.words.allSatisfy(name.contains)
+        }
+        return isThere ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func addPlace(at c: Coordinate, name: String = "") {
+        draft = Draft(at: c, values: name.isEmpty ? [:] : ["name": name])
+        placePin()
+    }
+
+    /// Puts the pin on the place, at first or again.
+    func placePin() {
+        guard let draft else { return }
+        picked = draft.at
+        stack.append(.addPin)
+        size = .button
+        move(.go(draft.at, zoom: 18))
+    }
+
+    func changeType() {
+        stack.append(.addType)
+        size = .large
+    }
+
+    /// The pin is where it belongs.
+    func pinPlaced() {
+        guard screen == .addPin, let picked else { return }
+        draft?.at = picked
+        toForm(or: .addType)
+    }
+
+    func choose(_ type: PlaceType) {
+        draft?.type = type
+        toForm(or: .addPlace)
+    }
+
+    /// Back to the form that is already open, or on to the next step.
+    private func toForm(or next: Screen) {
+        if let form = stack.firstIndex(of: .addPlace) { stack.removeSubrange((form + 1)...) } else { stack.append(next) }
+        size = .large
+        if let draft { move(.go(draft.at, zoom: nil)) }
+    }
+
+    /// The point of the new place, with its street and town.
+    var draftPoint: Place? { draft.flatMap { d in library.pack(at: d.at).map { point(at: d.at, in: $0) } } }
+
+    /// What the person is adding may be on the map already, or among what they added before.
+    func twins(of draft: Draft) async -> [Place] {
+        guard let type = draft.type, let places = library.pack(at: draft.at)?.places else { return [] }
+        let name = type.asks.contains("name") ? draft.values["name"] ?? "" : "", at = draft.at, kind = type.kindID
+        let own = community.additions.map(\.place).filter { $0.kindID == kind && $0.coordinate.distance(to: at) <= 60 }
+        return own + (await Self.off { places.twins(ofKind: kind, named: name, near: at) })
+    }
+
+    /// Sends the new place, or keeps it until there's a connection, and opens its page.
+    /// - Returns: why OpenStreetMap doesn't want it, or nil.
+    func sendDraft() async -> String? {
+        guard let draft, let type = draft.type else { return nil }
+        let point = draftPoint, new = NewPlace(type, at: draft.at, values: draft.values, street: point?.street ?? "", city: point?.city ?? "")
+        let result = await community.add(new)
+        if case .refused(let why) = result { return why }
+        // The person may have gone on meanwhile
+        if screen == .addPlace {
+            stack.removeAll(where: \.isAdding)
+            // The pin that the person dropped there
+            if screen.place?.kindID == "point" { stack.removeLast() }
+            self.draft = nil
+            open(community.additions.first { $0.id == new.id }?.place ?? new.place)
+        }
+        if !query.isEmpty { search() }
+        say(result == .waiting ? "Saved, sends when online" : "Added to OpenStreetMap")
+        return nil
+    }
+
+    /// Forgets a new place that waits to be sent.
+    func withdraw(_ new: NewPlace) {
+        guard community.withdraw(new) else { say("It’s already on its way"); return }
+        back()
+        if !query.isEmpty { search() }
+        say("It won’t be added")
     }
 
     func goHome() {
@@ -789,8 +912,14 @@ final class AppModel {
         return hits.isEmpty || trail.ref?.caseInsensitiveCompare(asked) == .orderedSame || (asked.count > 3 && title(of: trail).range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
     }
 
-    /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
+    /// Adds what the person added to OpenStreetMap around here and the maps don't have yet, by how far it is, and the places that
+    /// they gave a name like this. Those come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, onMaps: Bool = false) -> [Hit] {
+        var hits = hits
+        for new in community.additions where new.isCalled(text) {
+            let hit = Hit(place: new.place, distance: origin?.distance(to: new.place.coordinate) ?? 0, why: "")
+            if hit.distance < 50000, !hits.contains(where: { $0.id == hit.id }) { hits.insert(hit, at: hits.firstIndex { $0.distance > hit.distance } ?? hits.endIndex) }
+        }
         let known = store.saved.renamed(matching: text).filter { !onMaps || hasMap(at: $0.place.coordinate) }
         guard !known.isEmpty else { return hits }
         let ids = Set(known.map(\.id)), asked = Words.split(text)

@@ -11,12 +11,14 @@ final class TourTests: XCTestCase {
 
     /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
     /// - Parameter place: where the person is, as latitude and longitude.
-    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil) {
+    /// - Parameter mapper: their name on OpenStreetMap, which the app can't reach in the tests.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil, mapper: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
         if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
         if let place { app.launchEnvironment["WAYFINDER_LOCATION"] = place }
+        if let mapper { app.launchEnvironment["WAYFINDER_MAPPER"] = mapper }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -75,6 +77,47 @@ final class TourTests: XCTestCase {
         tap("My location")
         XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
         picture("00-first-map-here", after: 3)
+    }
+
+    @MainActor func testAddAPlace() {
+        start(hasMaps: true, at: "44.4920,11.3188", mapper: "volpe_bo")
+        look(at: "Bologna")
+        search("Forno della Volpe")
+        let add = button(startingWith: "Add a missing place")
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        picture("80-nothing-found")
+        add.tap()
+        // A touch would stop the map on its way here
+        Thread.sleep(forTimeInterval: 3)
+        // Away from the dot for where the person is
+        let map = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        map.press(forDuration: 0.1, thenDragTo: map.withOffset(CGVector(dx: 60, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        picture("81-put-the-pin", after: 3)
+        tap("Next")
+        picture("82-what-is-it")
+        let types = app.textFields["Search, such as bakery or barber"]
+        types.tap()
+        types.typeText("bak")
+        picture("83-what-is-it-search")
+        tap("Bakery")
+        XCTAssertTrue(app.buttons["How to write opening hours"].waitForExistence(timeout: 5))
+        picture("84-new-bakery")
+        tap("How to write opening hours")
+        picture("85-opening-hours")
+        button(startingWith: "Mo-Fr 08:00-12:00").tap()
+        app.swipeUp()
+        picture("86-new-bakery-end")
+        tap("Add place")
+        XCTAssertTrue(app.buttons["Don’t add it"].waitForExistence(timeout: 10))
+        picture("87-waits-to-be-sent", after: 1)
+        tap("Close")
+        tap("Clear search")
+        picture("88-on-the-map", after: 3)
+        search("Briciole golose")
+        button(startingWith: "1, ").tap()
+        tap("Fix information")
+        tap("How to write opening hours")
+        picture("89-fix-opening-hours")
     }
 
     @MainActor func testSearchSaveAndPlace() {

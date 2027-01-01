@@ -182,6 +182,17 @@ struct HomeView: View {
                 if shown.isEmpty, model.trailHits.isEmpty || !model.hits.isEmpty, !model.isSearching {
                     Text(model.hits.isEmpty ? "Nothing found." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }
+                if !model.isSearching, !model.openOnly, model.canAdd(at: model.origin), let c = model.origin {
+                    Line()
+                    Button { model.addPlace(at: c, name: model.missingName) } label: {
+                        HStack(spacing: 14) {
+                            FoundRow(symbol: "mappin.and.ellipse", ink: Theme.transit, title: "Add a missing place", detail: "It goes to OpenStreetMap, for everyone")
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)

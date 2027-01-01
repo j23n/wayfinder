@@ -17,7 +17,7 @@ struct SettingsView: View {
                 Section("Accounts") {
                     NavigationLink { ReviewerView() } label: { account("Mangrove", "To post reviews with stars", model.community.reviewer.map { $0.isEmpty ? "No name" : $0 }) }
                     NavigationLink { AccountView() } label: { account("AT Protocol", "To post reviews on cartes.app", model.community.handle.map { "@" + $0 }) }
-                    if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix place information", model.community.mapper) } }
+                    if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix and add places", model.community.mapper) } }
                 }
                 Section("Saved places") {
                     NavigationLink("Import and export") { TransferView() }
@@ -491,6 +491,7 @@ private struct AboutView: View {
                 Text("nigiri with cista, ctx, date, fmt, geo, unordered_dense and utl, MIT")
                 Text("OpenTelemetry C++, Apache 2.0")
                 Text("opening-hours-rs and its libraries, MIT or Apache 2.0")
+                Text("OpenStreetMap’s tagging schema, ISC")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
                 Text("SQLCipher, BSD 3-Clause")

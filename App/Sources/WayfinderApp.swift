@@ -60,9 +60,28 @@ extension AppModel {
                 try? FileManager.default.createSymbolicLink(at: place.appending(path: id), withDestinationURL: source.appending(path: id))
             }
         }
-        let model = AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        let offline = URLSessionConfiguration.ephemeral
+        offline.protocolClasses = [NoConnection.self]
+        let osm = OpenStreetMap(keychain: TourSecrets(mapper: environment["WAYFINDER_MAPPER"]), web: URLSession(configuration: offline))
+        let model = AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps, osm: osm) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
         if let place = environment["WAYFINDER_LOCATION"]?.split(separator: ",").compactMap({ Double($0) }), place.count == 2 { model.location.received(CLLocation(latitude: place[0], longitude: place[1])) }
         return model
     }
+}
+
+/// Signs the tests in to OpenStreetMap with a made-up name.
+private struct TourSecrets: Secrets {
+    let mapper: String?
+
+    func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? { mapper.map { OpenStreetMap.Session(user: $0, token: "") } as? T }
+    func write<T: Encodable>(_ value: T?, _ name: String) -> Bool { true }
+}
+
+/// Keeps the tests away from the real OpenStreetMap.
+private final class NoConnection: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    override func stopLoading() {}
 }
 #endif

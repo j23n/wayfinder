@@ -12,7 +12,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water. Public transport has every metro, tram and local train line in its own color, each with a page of its stops, and the buses of a stop.
 - **Saved places and trails** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
 - **Reviews** that belong to their authors, with stars and pictures from [Mangrove](https://mangrove.reviews) and texts from [cartes.app](https://cartes.app). You can post to both: a Mangrove account is only a key that the app makes, and cartes.app's reviews go into your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky. The device translates reviews in languages that you don't read.
-- **Fixes for OpenStreetMap,** from a place's page.
+- **Fixes for OpenStreetMap,** from a place's page, and missing places that you add.
 
 The app starts with a map of the world and asks you to download the maps you need, such as Bologna, Rome, or Gordes and the Luberon. Settings, *Maps* has them by country, to download, update and delete. Large regions have several maps, such as Milan and Brescia in Lombardy. For long trips, each country has its main roads and trains as one small download, so that only the two ends need their maps. Everything but that, reviews, fixes and sync works without a connection.
 
@@ -31,7 +31,7 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 ## What it doesn't do yet
 
 - Dark mode.
-- Add places to OpenStreetMap, or move the ones on it.
+- Move the places on OpenStreetMap.
 
 The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of its last week and says so.
 
