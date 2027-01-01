@@ -90,6 +90,22 @@ import Testing
         #expect(asked.count < 12, "\(asked)")
     }
 
+    @Test func takesTheFasterRoadThroughTheNextMap() throws {
+        // Both ends are in the west, where a mountain is in between. The road around it is in the middle
+        let from = Coordinate(lat: 45.3, lon: 10.95), to = Coordinate(lat: 45.7, lon: 10.95), points = [cross("middle", 1, 45.3, 11), cross("middle", 1, 45.7, 11)]
+        var asked = 0
+        func find(under: TimeInterval) throws -> [Itinerary] {
+            try Itineraries(from: from, to: to, mode: .car, here: [info("west", 10), info("middle", 11)], crossings: ["west": points], others: [], under: under) { map, a, b in
+                asked += 1
+                return a.map { x in b.map { x.distance(to: $0) / (map == "west" && x.distance(to: $0) > 10_000 ? 5 : 20) } }
+            }.find()
+        }
+        #expect(try find(under: from.distance(to: to) / 5).first?.maps == ["west", "middle"])
+        // The way in the west is as fast as can be
+        asked = 0
+        #expect(try find(under: from.distance(to: to) / 30).isEmpty && asked == 0)
+    }
+
     @Test func drivesOnANetwork() throws {
         // Only the ends' maps are there. The country's main roads lead through the middle
         let main = cross("middle", 0, 45.5, 11), small = cross("middle", 6, 45.52, 11), other = cross("middle", 1, 45.5, 12)
