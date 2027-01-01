@@ -207,7 +207,11 @@ actor DirectionsEngine {
         try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
-            let times = try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to])))
+            func ask(isWide: Bool) throws -> [[TimeInterval?]] {
+                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to], isWide: isWide)))
+            }
+            var times = try ask(isWide: false)
+            if q.mode == .car, from == [q.from] || to == [q.to], times.allSatisfy({ $0.allSatisfy { $0 == nil } }) { times = try ask(isWide: true) }
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
             return times
         }.find()
@@ -248,9 +252,12 @@ actor DirectionsEngine {
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
         let engine = try engine(for: roads)
+        func ask(isWide: Bool) throws -> String {
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, isWide: isWide))
+        }
         let answer: String
         do {
-            answer = try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip))
+            do { answer = try ask(isWide: false) } catch where q.mode == .car { answer = try ask(isWide: true) }
         } catch {
             Self.log.info("No way: \(String(describing: error), privacy: .public)")
             throw DirectionsProblem.noWay
