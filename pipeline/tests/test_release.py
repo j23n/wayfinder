@@ -132,6 +132,17 @@ class Transit(Case):
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
         self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
 
+    def test_repeats_no_buses_that_only_replace_trains(self):
+        first, end = TODAY - transit.PAST * transit.DAY, (datetime.date(2027, 1, 10) - TODAY).days + transit.PAST
+        on = {"always": (1 << 300) - 1, "ends": (1 << end + 1) - 1, "new": (1 << end + 1) - (1 << end - 17)}
+        counts = {"bus of City": {"ends": 90}, "train of City": {"always": 20}, "bus of Late": {"new": 90}, "bus of Other": {"always": 900},
+                  "bus of Railway": {"ends": 30}, "train of Railway": {"always": 200}, "bus of SEV Tram": {"ends": 30},
+                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30}}
+        lines = {"bus of City": {"1", "2", "S1"}, "train of City": {"S1"}, "bus of Late": {"011", "024"}, "bus of Works": {"041", "042"}, "tram of Works": {"041", "042", "043"},
+                 "bus of Name": {"SEV13", "RE5", "7"}}
+        _, _, repeated, apart = transit.prolong_kinds(on, {k: collections.Counter(x) for k, x in counts.items()}, lines, TODAY)
+        self.assertEqual((repeated, sorted(apart)), (None, ["bus of City", "bus of Late"]))
+
     def test_leaves_a_metro_alone_that_goes_on(self):
         self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
         info = json.load(open(self.at("out", "west", "city.json")))

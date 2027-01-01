@@ -54,6 +54,7 @@ MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
 LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
+REPLACES = re.compile(r"(SEV|EV)\b|SEV ?\d|(S|RB|RE|IRE|MEX|FEX|IC|ICE) ?\d")  # How lines of buses are called that run for a train
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY = datetime.timedelta(days=1)
 
@@ -269,12 +270,15 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     # Which trips call where
     who = {r.get("agency_id", ""): r.get("agency_name", "") for r in t.dicts("agency.txt")}
     kinds = {r["route_id"]: NAMES[MODES.get(basic(int(r.get("route_type") or 3)), 0)] + (f" of {who.get(r.get('agency_id', ''), '?')}" if len(who) > 1 else "") for r in t.dicts("routes.txt")}
+    lines = collections.defaultdict(set)
+    for r in t.dicts("routes.txt"):
+        lines[kinds[r["route_id"]]].add(called(r.get("route_short_name")) or called(r.get("route_long_name")))
     trip_head, rows = t.rows("trips.txt")
     b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
     counts = collections.defaultdict(collections.Counter)
     for r in rows:
         counts[kinds.get(r[b])][r[c]] += 1
-    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, today)
+    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, lines, today)
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
     routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
@@ -560,11 +564,12 @@ def basic(route_type):
     return {1: 2, 4: 1, 9: 0, 10: 4, 12: 4, 14: 7}.get(route_type // 100, 3) if route_type >= 100 else route_type
 
 
-def prolong_kinds(on, counts, today):
+def prolong_kinds(on, counts, lines, today):
     """Like `prolong`, but also for the metro or the buses of one operator that end while the rest of their file goes on.
 
-    `counts` has the trips of each service by kind, such as "metro of Atac". The last result has the kinds that end, with
-    their last day. Their services are named "metro of Atac:…", because others can be on the same ones.
+    `counts` has the trips of each service by kind, such as "metro of Atac", and `lines` the names of its lines. The last
+    result has the kinds that end, with their last day. Their services are named "metro of Atac:…", because others can be
+    on the same ones.
     """
     first, rest, apart = today - PAST * DAY, collections.Counter(), {}
     whole = last_day(sum(counts.values(), collections.Counter()), on, first)
@@ -572,7 +577,7 @@ def prolong_kinds(on, counts, today):
         last = last_day(services, on, first)
         # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
         over = not any(per_day(services, on)[(last - first).days + 8:])
-        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY:
+        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY and not for_a_while(k, last, on, counts, lines, first):
             apart[k] = last
         else:
             rest += services
@@ -583,6 +588,22 @@ def prolong_kinds(on, counts, today):
         out.update({f"{k}:{s}": bits for s, bits in days.items()})
         ends.update(dict.fromkeys((f"{k}:{s}" for s in counts[k]), apart[k]))
     return out, ends, repeated, apart
+
+
+def for_a_while(kind, last, on, counts, lines, first):
+    """Whether these buses only replace trains or trams for a while. Then their end is no late timetable. Germany's file
+    names them after the railway, and their lines after the trains'."""
+    if re.search(r"\bSEV\b|ersatz", kind, re.I):  # Schienenersatzverkehr
+        return True
+    if not kind.startswith("bus"):
+        return False
+    rails = [x + kind[len("bus"):] for x in ("train", "tram")]
+    trains, names = rails[0], [x for x in lines.get(kind, ()) if x]
+    of_rails = {x for rail in rails for x in lines.get(rail, ())}
+    if sum(x in of_rails or bool(REPLACES.match(x)) for x in names) > len(names) / 2:
+        return True
+    # A city whose operator has a few trains too keeps its buses
+    return trains in counts and last_day(counts[trains], on, first) > last and max(per_day(counts[trains], on)) > max(per_day(counts[kind], on))
 
 
 def noon(day, zone):
