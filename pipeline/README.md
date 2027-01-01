@@ -131,7 +131,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 
 - A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
 - A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
-- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. The app says that times are from earlier weeks.
+- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. Buses that only replace a railway's trains for a while and special trains end as their file says. The app says that times are from earlier weeks.
 - Trips are kept whole, so a journey can go beyond the map.
 - A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
 - After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.

@@ -568,11 +568,12 @@ def prolong_kinds(on, counts, today):
     """
     first, rest, apart = today - PAST * DAY, collections.Counter(), {}
     whole = last_day(sum(counts.values(), collections.Counter()), on, first)
+    begin = next((i for i in range(AHEAD) if any(bits >> i & 1 for bits in on.values())), 0)
     for k, services in counts.items():
         last = last_day(services, on, first)
         # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
         over = not any(per_day(services, on)[(last - first).days + 8:])
-        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY:
+        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY and not for_a_while(k, last, on, counts, first, begin):
             apart[k] = last
         else:
             rest += services
@@ -583,6 +584,20 @@ def prolong_kinds(on, counts, today):
         out.update({f"{k}:{s}": bits for s, bits in days.items()})
         ends.update(dict.fromkeys((f"{k}:{s}" for s in counts[k]), apart[k]))
     return out, ends, repeated, apart
+
+
+def for_a_while(kind, last, on, counts, first, begin):
+    """Whether something runs only for a time, such as buses while a railway is closed or a special train. Then its end is
+    no late timetable. Germany's file names such buses after the railway. `begin` is the file's first day, counted from `first`."""
+    if re.search(r"\bSEV\b|ersatz", kind, re.I):  # Schienenersatzverkehr
+        return True
+    mine, trains = per_day(counts[kind], on), "train" + kind[len("bus"):]
+    if kind.startswith("bus") and trains in counts and last_day(counts[trains], on, first) > last and max(per_day(counts[trains], on)) > max(mine):
+        return True
+    # On fewer than half of its days of the week since the file begins
+    ran = [i for i, n in enumerate(mine) if n]
+    weekdays = {i % 7 for i in ran}
+    return len(ran) < sum(i % 7 in weekdays for i in range(begin, ran[-1] + 1)) / 2
 
 
 def noon(day, zone):

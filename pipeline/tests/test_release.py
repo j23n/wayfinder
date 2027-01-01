@@ -132,6 +132,16 @@ class Transit(Case):
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
         self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
 
+    def test_repeats_no_buses_that_run_only_for_a_while(self):
+        first, end = TODAY - transit.PAST * transit.DAY, (datetime.date(2027, 1, 10) - TODAY).days + transit.PAST
+        bits = lambda days: sum(1 << i for i in days)
+        weekday = lambda i: (first + i * transit.DAY).weekday()
+        on = {"always": bits(range(300)), "ends": bits(range(end + 1)), "school": bits(i for i in range(end + 1) if weekday(i) < 5 and not 20 < i < 36), "party": bits([end - 9, end - 2])}
+        counts = {"bus of City": {"ends": 90}, "bus of School": {"school": 20}, "train of City": {"always": 20},
+                  "bus of Railway": {"ends": 30}, "train of Railway": {"always": 200}, "bus of SEV Tram": {"ends": 30}, "train of Party": {"party": 1}, "bus of Other": {"always": 900}}
+        _, _, repeated, apart = transit.prolong_kinds(on, {k: collections.Counter(x) for k, x in counts.items()}, TODAY)
+        self.assertEqual((repeated, sorted(apart)), (None, ["bus of City", "bus of School"]))
+
     def test_leaves_a_metro_alone_that_goes_on(self):
         self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
         info = json.load(open(self.at("out", "west", "city.json")))
