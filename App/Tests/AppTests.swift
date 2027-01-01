@@ -549,6 +549,7 @@ import WayfinderKit
 
         // Only the start's name: the way starts here, and the app says what's missing
         try open("directions?source=Somewhere&destination=" + at(bologna))
+        try await wait { m.screen == .directions }
         #expect(m.ends.first == .here && m.ends.count == 2 && m.notice != nil)
 
         // No map there. The directions offer the ones to download, and without a start the place's page does
@@ -558,9 +559,15 @@ import WayfinderKit
         try open("directions?destination=" + at(florence))
         #expect(m.screen.place?.coordinate == florence)
 
-        try open("place?address=Via%20Zamboni%2033,%20Bologna")
-        try await wait { !m.isSearching && !m.hits.isEmpty }
-        #expect(m.screen == .home && m.hits.first?.place.title == "Via Zamboni 33")
+        // An address that the map knows opens at once, and one that it doesn't is a search
+        try open("place?address=Via%20Zamboni%2033,%2040126%20Bologna%20BO,%20Italy")
+        try await wait { m.screen.place?.title == "Via Zamboni 33" }
+        try open("directions?source=Piazza%20Verdi%201,%20Bologna&destination=Via%20Zamboni%2033%0A40126%20Bologna%0AItalia")
+        try await wait { m.screen == .directions }
+        #expect(m.ends.map { m.place(of: $0)?.title } == ["Piazza Verdi 1", "Via Zamboni 33"])
+        try open("place?address=Via%20Roma%205,%2050123%20Firenze,%20Italy")
+        try await wait { m.query.isEmpty == false && !m.isSearching && !m.hits.isEmpty }
+        #expect(m.screen == .home && m.hits.map(\.place.name) == ["Firenze"])
     }
 
     // MARK: Trails

@@ -9,7 +9,7 @@ import Foundation
 /// Distance counts in both. Any café will do, so for a kind only the ones within reach count. A name asks for one place,
 /// which can be far away: it comes first when nothing near fits as well.
 public struct MapSearch: Sendable {
-    private let maps: [PlaceIndex]
+    let maps: [PlaceIndex]
 
     public init(_ maps: [PlaceIndex]) { self.maps = maps }
 
@@ -44,7 +44,15 @@ public struct MapSearch: Sendable {
     public func search(_ text: String, from origin: Coordinate, now: Date = Date(), zone: TimeZone = .current, limit: Int = 40,
                        guess: (String) -> [String] = { _ in [] }) -> [Hit] {
         guard !maps.isEmpty else { return [] }
+        let address = Address(text).flatMap { $0.isPostal || $0.hasNumber ? $0 : nil }, atAddress = address.flatMap { find($0, from: origin) }
+        if Task.isCancelled { return [] }
         var reading = read(text, from: origin)
+        if let address, address.isPostal {
+            if let atAddress { return [atAddress.hit] }
+            // The town may not be finished. The words are never a kind of place.
+            reading.words = Words.split(text)
+            return Array(names(reading, from: origin).filter(\.good).map(\.hit).prefix(limit))
+        }
         let center = reading.town?.coordinate ?? origin
         var named = names(reading, from: center)
         if Task.isCancelled { return [] }
@@ -75,7 +83,7 @@ public struct MapSearch: Sendable {
         }
         let last = isKind && reading.rest.isEmpty ? Array(named.filter(\.good).prefix(10)) : []
         var seen: Set<String> = []
-        let before = first.map(\.hit).filter { isOpen($0.place) }, after = last.map(\.hit).filter { isOpen($0.place) }
+        let before = ((atAddress.map { $0.isSure ? [$0.hit] : [] } ?? []) + first.map(\.hit)).filter { isOpen($0.place) }, after = last.map(\.hit).filter { isOpen($0.place) }
         return Array((before + found + after).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 

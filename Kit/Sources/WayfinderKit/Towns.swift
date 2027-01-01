@@ -29,6 +29,8 @@ public final class Towns: Sendable {
     ///   - origin: where distances are measured from, if that's known.
     ///   - maps: the areas with an offline map. The map has its own towns there.
     public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate?, outside maps: [PackInfo]) -> [Hit] {
+        // An address that no map has: its town offers the map
+        if let address = Address(text), address.isPostal { return found.isEmpty ? [town(of: address, from: origin)].compactMap(\.self) : found }
         // "Restaurant in Florence" and "restaurant Florence" find Florence when no map has it
         let isInside = !(reading.kinds.isEmpty && reading.traits.isEmpty) && !reading.rest.isEmpty && Words.split(text) != reading.rest
         let words = isInside ? reading.rest : Words.split(text)
