@@ -18,7 +18,6 @@ struct DirectionsView: View {
                 // The panel is as high as this, so the rest comes when it's pulled up
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.headHeight = $0 }
                 if let trip = model.trip, trip.mode != .transit {
-                    if !trip.ways.isEmpty { WayBar(trip: trip).padding(.bottom, 12) }
                     StepList(trip: trip)
                 }
             }
@@ -106,6 +105,8 @@ struct DirectionsView: View {
         if let trip = model.trip {
             // By public transport, each way in the card above opens its own page
             if trip.mode == .transit { notes(trip) } else {
+                // It says what the colors on the map mean
+                if !trip.ways.isEmpty { WayBar(trip: trip) }
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Arrive " + Units.time(Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
