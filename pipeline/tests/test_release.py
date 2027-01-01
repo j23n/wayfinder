@@ -137,7 +137,8 @@ class Transit(Case):
         on = {"always": (1 << 300) - 1, "ends": (1 << end + 1) - 1, "new": (1 << end + 1) - (1 << end - 17)}
         counts = {"bus of City": {"ends": 90}, "train of City": {"always": 20}, "bus of Late": {"new": 90}, "bus of Other": {"always": 900},
                   "bus of Railway": {"ends": 30}, "train of Railway": {"always": 200}, "bus of SEV Tram": {"ends": 30},
-                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30}}
+                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30},
+                  "bus of Jacobs Travel": {"ends": 30}, "bus of Jacobs-Travel": {"always": 30}}
         lines = {"bus of City": {"1", "2", "S1"}, "train of City": {"S1"}, "bus of Late": {"011", "024"}, "bus of Works": {"041", "042"}, "tram of Works": {"041", "042", "043"},
                  "bus of Name": {"SEV13", "RE5", "7"}}
         _, _, repeated, apart = transit.prolong_kinds(on, {k: collections.Counter(x) for k, x in counts.items()}, lines, TODAY)
@@ -287,6 +288,14 @@ class Versions(Case):
 
     def test_keeps_another_operator_on_the_same_street(self):
         found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
+        self.assertEqual(found["it_nap-city"]["without"], {})
+
+    def test_shows_a_line_of_two_operators_once(self):
+        others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
+        found = self.compare(self.LINES, [*others, self.LINES[0]], agency="Red Bus")
+        self.assertEqual({x.split("-")[0] for x, days in self.left(found["it_nap-city"]).items() if days}, {x for x, *_ in others})
+        # The next town's line 1 goes elsewhere
+        found = self.compare(self.LINES, [*others, ("1", [0.7, 0.72], [8, 10, 12])], agency="Red Bus")
         self.assertEqual(found["it_nap-city"]["without"], {})
 
     def test_keeps_another_operators_trains(self):
