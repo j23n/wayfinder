@@ -272,6 +272,20 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(all.flatMap(\.legs).allSatisfy { if case .ride(_, let headsign, _, _) = $0 { !headsign.isEmpty } else { true } })
     }
 
+    @Test func staysInATrainThatGoesOnAsAnother() {
+        func stop(_ name: String, _ lat: Double, _ minute: Double) -> Journey.Stop { .init(name: name, coordinate: Coordinate(lat: lat, lon: 11), time: Date(timeIntervalSince1970: minute * 60)) }
+        func ride(_ ref: String, _ sign: String, _ stops: Journey.Stop...) -> Journey.Leg { .ride(line: .init(ref: ref, name: "", mode: "train", color: ""), headsign: sign, stops: stops, path: stops.map(\.coordinate)) }
+        let walk = Journey.Leg.walk(from: Coordinate(lat: 47, lon: 11), to: Coordinate(lat: 47, lon: 11), toName: "", meters: 0, seconds: 0)
+        func legs(_ second: Journey.Leg) -> [Journey.Leg] { Timetables.seated([walk, ride("RJ 87", "Bologna", stop("Munich", 48, 0), stop("Kufstein", 47, 60)), walk, second, walk]) }
+        let one = legs(ride("RJ 87", "Bologna", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)))
+        #expect(one.count == 3 && { if case .ride(_, _, let stops, let path) = one[1] { stops.map(\.name) == ["Munich", "Kufstein", "Brenner"] && path.count == 4 } else { false } }())
+        // Another train, one to somewhere else, and one that is much later
+        for other in [ride("RJ 89", "Bologna", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)), ride("RJ 87", "Venice", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)),
+                      ride("RJ 87", "Bologna", stop("Kufstein", 47, 100), stop("Brenner", 46, 120))] {
+            #expect(legs(other).count == 5)
+        }
+    }
+
     @Test func listsDepartures() throws {
         let t = try #require(try Packs.bologna.get().timetable)
         let d = t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2027-01-13 09:00"))

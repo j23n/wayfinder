@@ -142,10 +142,26 @@ public struct Timetables: Sendable {
                     continue
                 }
             }
-            if case .ride(let line, let sign, let stops, let path) = leg, case .ride(let before, let to, let first, let way)? = out.last,
-               line.ref == before.ref, line.mode == before.mode, sign == to, let a = first.last, let b = stops.first,
-               a.coordinate.distance(to: b.coordinate) <= same, (0 ... 1200).contains(b.time.timeIntervalSince(a.time)) {
-                out[out.count - 1] = .ride(line: before, headsign: to, stops: first + stops.dropFirst(), path: way + path)
+            if let last = out.last, let whole = ride(last, leg) { out[out.count - 1] = whole } else { out.append(leg) }
+        }
+        return out
+    }
+
+    /// Two rides as one, when the second one goes on where the first one ends.
+    private static func ride(_ one: Journey.Leg, _ other: Journey.Leg) -> Journey.Leg? {
+        guard case .ride(let line, let sign, let stops, let path) = other, case .ride(let before, let to, let first, let way) = one,
+              line.ref == before.ref, line.mode == before.mode, sign == to, let a = first.last, let b = stops.first,
+              a.coordinate.distance(to: b.coordinate) <= same, (0 ... 1200).contains(b.time.timeIntervalSince(a.time)) else { return nil }
+        return .ride(line: before, headsign: to, stops: first + stops.dropFirst(), path: way + path)
+    }
+
+    /// Leaves out the changes from a train into itself, in one timetable. A bus of the same line is often another one.
+    static func seated(_ legs: [Journey.Leg]) -> [Journey.Leg] {
+        var out: [Journey.Leg] = []
+        for leg in legs {
+            if out.count > 1, case .walk = out[out.count - 1], case .ride(let line, _, _, _) = leg, line.mode == "train", !line.ref.isEmpty, let whole = ride(out[out.count - 2], leg) {
+                out.removeLast(2)
+                out.append(whole)
             } else { out.append(leg) }
         }
         return out
