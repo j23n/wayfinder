@@ -284,8 +284,9 @@ public final class Timetable: @unchecked Sendable {
         return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "", isOnRequest: kind == 12)
     }
 
-    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi".
-    static func tidy(_ name: String) -> String {
+    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi". In Saxony they write "Bad Elster|Wagenhalle".
+    static func tidy(_ written: String) -> String {
+        let name = written.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
         let letters = name.filter(\.isLetter)
         guard !letters.isEmpty, Double(letters.filter(\.isUppercase).count) > 0.8 * Double(letters.count) else { return name }
         return name.split(separator: " ").map { w in w.count < 2 || w.contains(where: \.isNumber) ? String(w) : w.prefix(1) + w.dropFirst().lowercased() }.joined(separator: " ")

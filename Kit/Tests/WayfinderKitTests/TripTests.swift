@@ -329,6 +329,10 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!journey(0, 20).beats(journey(0, 20)) && !journey(0, 10).beats(journey(5, 20)))
     }
 
+    @Test func readsDestinationsWell() {
+        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
+    }
+
     @Test func saysThatABusHasToBeBooked() {
         let a = Coordinate(lat: 52, lon: 10), b = Coordinate(lat: 52.1, lon: 10), leave = date("2027-01-13 09:00"), arrive = date("2027-01-13 09:20")
         func detail(_ isOnRequest: Bool) -> String? {

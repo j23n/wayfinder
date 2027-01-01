@@ -101,6 +101,11 @@ class Transit(Case):
         self.split("bus", [("1", [0.1, 0.2], [8])], kind=715)
         self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[-1], "715")
 
+    def test_says_which_kind_of_train_it_is(self):
+        for kind, feed, line in ((101, "de_DELFI", "ICE 25"), (102, "de_DELFI", "IC 25"), (106, "de_DELFI", "25"), (101, "it_Italo", "25")):
+            self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
+            self.assertEqual(self.read("out", "west", feed + ".zip", "routes.txt")[1].split(",")[2], line)
+
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
 
