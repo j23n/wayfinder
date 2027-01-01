@@ -53,6 +53,7 @@ APART = 1_000_000  # More seconds than any day has, so that no departure is like
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
 LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
+STAY = 1800  # Seconds that a train may wait before it goes on as another trip
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
 REPLACES = re.compile(r"(SEV|EV)\b|SEV ?\d|(S|RB|RE|IRE|MEX|FEX|IC|ICE) ?\d")  # How lines of buses are called that run for a train
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -244,6 +245,30 @@ def line_of(short, long, agency):
     return agency if short == "DRF" and agency else called(short) or called(long)
 
 
+def going_on(blocks, edges, on, calls, stations):
+    """The regions of the trips that are one train with a trip that calls there. Austria's file has Munich to Bologna as three
+    trips, and the last one begins at the Brenner, behind the border. `edges` has each trip's first and last call."""
+    station = lambda stop: stations.get(stop) or stop
+    by = collections.defaultdict(list)
+    for trip, (first, _) in edges.items():
+        by[blocks[trip], station(first[1])].append(trip)
+    near = collections.defaultdict(set)
+    for trip, (_, end) in edges.items():
+        for after in by[blocks[trip], station(end[1])]:
+            if after != trip and 0 <= edges[after][0][2] - end[2] <= STAY and on[trip] & on[after]:
+                near[trip].add(after)
+                near[after].add(trip)
+    out, open_ = {}, [(trip, calls[trip]) for trip in near if calls.get(trip)]
+    while open_:
+        trip, bits = open_.pop()
+        for other in near[trip]:
+            has = out.get(other, calls.get(other, 0))
+            if bits & ~has:
+                out[other] = has | bits
+                open_.append((other, out[other]))
+    return out
+
+
 def split(path, name, regions, out, today, only=None, bend=BEND):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
     out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
@@ -257,9 +282,10 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     # Where the stops are
     head, rows = t.rows("stops.txt")
     i, lat, lon, up, named = (head.index(x) if x in head else None for x in ("stop_id", "stop_lat", "stop_lon", "parent_station", "stop_name"))
-    spots, parents, names = {}, {}, {}
+    spots, parents, names, stations = {}, {}, {}, {}
     for r in rows:
         names[r[i]] = r[named] if named is not None else ""
+        stations[r[i]] = r[up] if up is not None else ""
         try:
             spots[r[i]] = (float(r[lat]), float(r[lon]))
         except ValueError:
@@ -301,17 +327,29 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         return []
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
-    trips = {r[a]: (r[b], service(r)) for r in rows if on.get(service(r)) and r[b] in routes}
+    block = trip_head.index("block_id") if "block_id" in trip_head else None
+    trips, blocks = {}, {}  # And the trains that go on as another trip
+    for r in rows:
+        if on.get(service(r)) and r[b] in routes:
+            trips[r[a]] = r[b], service(r)
+            if block is not None and r[block] and NAMES[modes[r[b]]] == "train":
+                blocks[r[a]] = r[block]
     repeats = {r["trip_id"] for r in t.dicts("frequencies.txt")}
     time_head, rows = t.rows("stop_times.txt")
     a, b = time_head.index("trip_id"), time_head.index("stop_id")
-    calls, times, go = collections.defaultdict(int), {}, time_head.index("departure_time")
+    calls, times, go, order, edges = collections.defaultdict(int), {}, time_head.index("departure_time"), time_head.index("stop_sequence"), {}
     for r in rows:
         if r[a] in trips:
             times[r[a]] = hash((times.get(r[a]), r[b], r[go]))
             k = home.get(r[b])
             if k is not None:
                 calls[r[a]] |= 1 << k
+            if r[a] in blocks and r[go]:
+                first, end = edges.get(r[a]) or (None, None)
+                at = int(r[order]), r[b], seconds(r[go])
+                edges[r[a]] = min(first or at, at), max(end or at, at)
+    for trip, bits in going_on(blocks, edges, {x: on[trips[x][1]] for x in edges}, calls, stations).items():
+        calls[trip] = bits
     # Some have the same trip two or three times on a day, and the app would show each
     there, days_of, double = collections.defaultdict(int), {}, False
     for trip, h in times.items():
