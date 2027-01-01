@@ -23,7 +23,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/`, and `trim.py` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
-| `railways.sqlite` | Metro, tram and local train lines, and their stations | `railways.py` |
+| `railways.sqlite` | Metro, tram, local train and boat lines, and their stations | `railways.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
 | `articles.sqlite` | The Wikipedia articles about its places, and pictures of the best known ones | `articles.py`, `pictures.py` |
@@ -38,7 +38,7 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 
 ## The public transport lines
 
-`railways.py` makes the metro, tram and local train lines from OpenStreetMap's routes, both for the drawn map and for `railways.sqlite`. Buses aren't among them: there are too many to tell them apart on a map, and the app takes a bus line's way and stops from the timetable.
+`railways.py` makes the metro, tram, local train and boat lines from OpenStreetMap's routes, both for the drawn map and for `railways.sqlite`. Buses aren't among them: there are too many to tell them apart on a map, and the app takes a bus line's way and stops from the timetable.
 
 - All ways of a line, there, back and to each branch, become one line with one color. Trains that only pass through, such as Intercitys and night trains, are left out, and so is a line without stops or without a sign.
 - Lines that share a track share its points, and lie next to each other. In the tiles' layer `railway`, `slot` says how many lines' widths a stretch is to the right of the track, in the direction of its points. A stretch where a line changes its slot is many short ones. The app multiplies the slot by the width of a line, so the lines touch at every zoom.
@@ -47,6 +47,8 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 - A station is all stops that have one name and are close. The layer `station` has a mark for each track of it, with the slots from `low` to `high` that it covers and the compass direction of the track, `turn`. Lines of the mode `link` join the marks of one station.
 - A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.
 - The layer `transit` still has the metro's, the trams' and the trains' tracks, for apps from before these layers.
+- A boat line with a sign, such as Venice's 4.1, is drawn like a tram. Many have no stops in OpenStreetMap, and then they're the piers where one of the line's ways ends. Where OpenStreetMap has no color, the operator's file may have one. A pier is a station of its own, also in front of one for trains.
+- Every ferry, also a long one without a sign, is in the layer `transit` with the mode `ferry`: each `route=ferry` way once, with the signs of its lines in `refs`. The app draws them as thin dashes. A way whose lines are in `railway` has the attribute `line`, and the layer of public transport leaves its dashes out.
 
 In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`. The table `place` has the IDs of all places that a station stands for, such as a tram stop's two platforms.
 
@@ -221,7 +223,7 @@ The app frames the area of each map and grays out the world around it. For that,
 
 ## Publishing
 
-`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
+`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. When that is full, the next files go into `maps-italy-2`. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without the `regions` that have a map. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
@@ -238,7 +240,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | --- | --- |
 | Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
 | Places | A kind with 10% fewer, or half for a rare kind |
-| Metro, tram and train lines | No file, or 20% fewer of a kind |
+| Metro, tram, train and boat lines | No file, or 20% fewer of a kind |
 | Trails | No file, or a kind with 10% fewer, or half for a rare kind |
 | Drawn tiles | 2% fewer at a zoom |
 | Squares of roads | Any that is gone, or that lost half its size |

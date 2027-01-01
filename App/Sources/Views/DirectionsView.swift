@@ -62,8 +62,8 @@ struct DirectionsView: View {
         case .outside where model.unmapped.isEmpty: "Your maps don’t have a way there."
         case .outside: "There’s no map to download for \(names(model.unmapped.map(model.title))) yet."
         case .tooFar: model.settings.mode == .walk ? "That’s too far to walk." : "That’s too far to go by bike."
-        case .walkingIsFaster: "Walking is faster than any bus or train here."
-        case .noWay where model.settings.mode == .transit: "No bus or train goes there within a week."
+        case .walkingIsFaster: "Walking is faster than public transport here."
+        case .noWay where model.settings.mode == .transit: "No public transport goes there within a week."
         case .noWay: "There’s no way there that this map knows."
         case .broken: "Directions don’t work with this map."
         }

@@ -66,7 +66,7 @@ import Testing
     }
 
     @Test func readsKindsInSeveralLanguages() {
-        for (q, kind) in [("café", "cafe"), ("Cafes", "cafe"), ("coff", "cafe"), ("somewhere to fix my bike", "bike_repair"), ("farmacia", "pharmacy"), ("boulangerie", "bakery"), ("bookshops", "bookshop"), ("fermata", "bus_stop"), ("swimming pool", "swimming")] {
+        for (q, kind) in [("café", "cafe"), ("Cafes", "cafe"), ("coff", "cafe"), ("somewhere to fix my bike", "bike_repair"), ("farmacia", "pharmacy"), ("boulangerie", "bakery"), ("bookshops", "bookshop"), ("fermata", "bus_stop"), ("vaporetto", "ferry_stop"), ("ferry", "ferry_stop"), ("water taxi", "water_taxi"), ("taxi", "taxi"), ("swimming pool", "swimming")] {
             #expect(bologna.places.read(q).kinds.first == kind, "\(q)")
         }
     }

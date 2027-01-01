@@ -116,6 +116,14 @@ class Places(unittest.TestCase):
         self.assertEqual(self.kinds(f), sorted([(n, k, f"Q{i + 1}") for i, (n, (k, _)) in enumerate(things.items())]
                                               + [("Cape Point", "coast", "Q22"), ("Cordouan", "lighthouse", "Q23"), ("Mount Fuji", "peak", "Q21")]))
 
+    def test_a_ferry_stop_is_not_a_sight(self):
+        f = File()
+        # Venice's piers have entries in Wikidata
+        f.node(12.05, 41.05, amenity="ferry_terminal", ferry="yes", name="Rialto B", public_transport="station", wikidata="Q1")
+        f.node(12.06, 41.05, amenity="taxi", taxi_vehicle="motorboat")
+        f.node(12.07, 41.05, amenity="taxi", name="Cab")
+        self.assertEqual(self.kinds(f), [("", "water_taxi", ""), ("Cab", "taxi", ""), ("Rialto B", "ferry_stop", "Q1")])
+
     def test_a_line_is_one_place(self):
         """A river, a bridge and a famous street are many ways. The river's place is close to the largest town."""
         f = File()

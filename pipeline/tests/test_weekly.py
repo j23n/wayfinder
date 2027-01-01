@@ -108,11 +108,12 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10):
+def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10, piers="landmark", count=20):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
-    db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
-    db.executemany("INSERT INTO place(kind, name, lat, lon, weight) VALUES ('cafe', 'Bar', 0, 0, 1)", [()] * cafes)
+    db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, osm TEXT, kind TEXT, name TEXT, lat, lon, weight)")
+    db.executemany("INSERT INTO place(osm, kind, name, lat, lon, weight) VALUES ('', 'cafe', 'Bar', 0, 0, 1)", [()] * cafes)
+    db.executemany("INSERT INTO place(osm, kind, name, lat, lon, weight) VALUES (?, ?, 'Zattere', 0, 0, 1)", [(f"n{i}", piers) for i in range(count)])
     db.commit()
     db.close()
     if trails:
@@ -166,6 +167,14 @@ class Maps(Case):
     def test_places_gone(self):
         self.assertIn("20 places of the kind cafe, and 100 before", self.problems(cafes=20))
 
+    def test_places_of_a_new_kind(self):
+        """A kind that is new takes its places from others, and then they aren't lost. A known kind doesn't excuse that."""
+        self.assertEqual(self.problems(piers="ferry_stop"), [])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(piers="ferry_stop", count=8), ["8 places of the kind landmark, and 20 before"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(piers="cafe"), ["0 places of the kind landmark, and 20 before"])
+
     def test_square_gone(self):
         self.assertIn("1 of 3 squares of roads are gone, such as 2/000/2.gph", self.problems(squares=2))
 
@@ -198,7 +207,7 @@ class Maps(Case):
         shutil.rmtree(self.at("new"))
         self.assertEqual(self.problems(trams=7), ["7 tram lines, and 10 before"])
         shutil.rmtree(self.at("new"))
-        self.assertEqual(self.problems(trams=0), ["the metro, tram and train lines: missing"])
+        self.assertEqual(self.problems(trams=0), ["the metro, tram, train and boat lines: missing"])
 
     def test_the_first_trams(self):
         new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trams=0)

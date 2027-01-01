@@ -63,7 +63,7 @@ public final class PlaceIndex: Sendable {
     /// The stop or station closest to a point.
     public func stop(near c: Coordinate, within meters: Double) -> Place? {
         let b = Box(west: c.lon, south: c.lat, east: c.lon, north: c.lat).grown(byMeters: meters)
-        let rows = try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN ('bus_stop','station') AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+        let rows = try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN ('bus_stop','ferry_stop','station') AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
                                 [.real(b.south), .real(b.north), .real(b.west), .real(b.east)], Self.place)
         return rows?.min { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }
     }

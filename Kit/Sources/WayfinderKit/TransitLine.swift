@@ -1,7 +1,7 @@
 import CNigiri
 import Foundation
 
-/// A line of public transport with its stops. A metro's, a tram's or a train's is one of the map's railways or from the
+/// A line of public transport with its stops. A metro's, a tram's, a train's or a boat's is one of the map's railways or from the
 /// timetable. A bus's is always from the timetable.
 public struct TransitLine: Hashable, Sendable, Identifiable {
     public struct Stop: Hashable, Sendable {
@@ -103,7 +103,7 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One area's railways.sqlite: its metro, tram and train lines. RailwaySearch asks it, together with the other maps.
+/// One area's railways.sqlite: its metro, tram, train and boat lines. RailwaySearch asks it, together with the other maps.
 public final class RailwayIndex: Sendable {
     private let db: Database
 
@@ -185,10 +185,11 @@ public struct RailwaySearch: Sendable {
     }
 
     /// The lines at a station, such as the ones with its ID in OpenStreetMap.
-    public func lines(at c: Coordinate, place: String, within meters: Double = 150) -> [TransitLine] {
+    /// - Parameter boats: whether it's a ferry stop. A station can have one at its door, whose lines aren't its own.
+    public func lines(at c: Coordinate, place: String, within meters: Double = 150, boats: Bool = false) -> [TransitLine] {
         for map in maps {
-            let found = map.lines(at: c, place: place, within: meters)
-            if !found.isEmpty { return found.compactMap(line) }
+            let found = map.lines(at: c, place: place, within: meters).compactMap(line).filter { ($0.line.mode == "ferry") == boats }
+            if !found.isEmpty { return found }
         }
         return []
     }
@@ -269,11 +270,36 @@ extension Timetable {
         return 2 * ways[0].count { stop in ways[1].contains { $0.distance(to: stop) < 150 } } > ways[0].count
     }
 
+    /// How many meters around a ferry stop its own boats leave. Venice's stations have up to seven piers close to each other, each for
+    /// other directions. Most of them are places of their own, such as Rialto "C". Where the map has one place for a whole station, all
+    /// its piers count. OpenStreetMap and the timetable have a pier a few meters apart, or a large ferry's port a street apart.
+    public func reach(ofFerryStop c: Coordinate, named name: String) -> Double {
+        let close = stops(around: c, within: 150, limit: 30).sorted { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }
+        guard let first = close.first(where: hasBoats) else { return 40 }
+        let own = Self.station(ofPier: name) == name ? piers(like: first).map { $0.coordinate.distance(to: c) }.max() : nil
+        return (own ?? first.coordinate.distance(to: c)) + 8
+    }
+
+    private func hasBoats(_ stop: wt_place) -> Bool { lines(wt_ways_at(timetable, [stop.stop], 1)).contains { $0.line.line.mode == "ferry" } }
+
+    /// The piers of a pier's station, itself among them.
+    private func piers(like pier: wt_place) -> [wt_place] {
+        let station = Self.station(ofPier: pier.name.string)
+        return stops(around: pier.coordinate, within: 400, limit: 60).filter { $0.stop == pier.stop || (Self.station(ofPier: $0.name.string) == station && hasBoats($0)) }
+    }
+
+    /// The name of a station without its pier's letter: P.le Roma for P.le Roma "C".
+    static func station(ofPier name: String) -> String {
+        name.replacing(/\s*["“”][A-Za-z0-9]{1,2}["“”]\s*$/, with: "")
+    }
+
     /// Which of the map's railways a line is. Operators give some lines other names than people do: Rome's metro A is "MEA" in its
     /// timetable. So where no name is the same, it's the line that has nearly all of its stops.
     func railway(of line: Journey.Line, among railways: [TransitLine]) -> TransitLine? {
-        guard line.mode != "bus", line.mode != "ferry", !railways.isEmpty else { return nil }
+        guard line.mode != "bus", !railways.isEmpty else { return nil }
         let named = railways.filter { $0.line.ref.caseInsensitiveCompare(line.ref) == .orderedSame }
+        // Two boats that go around the same islands, one each way, have the same stops
+        if line.mode == "ferry" { return named.first { $0.line.mode == "ferry" } }
         if let same = named.first(where: { $0.line.mode == line.mode }) { return same }
         // Some call a light rail a tram and others a train, but metro 1 and tram 1 are two lines
         if let other = named.first(where: { Set([$0.line.mode, line.mode]) != ["subway", "tram"] || line.ref.contains(where: \.isLetter) }) { return other }
@@ -290,6 +316,37 @@ extension Timetable {
         return found.flatMap { 2 * stops.count >= length($0) ? $0 : nil }
     }
 
+    /// A boat line of the map as the timetable has it, in the map's color. OpenStreetMap lacks some of a boat's stops, and two that go
+    /// around the same islands, one each way, are the same there. Nil when no such boat stops within some meters.
+    public func boat(_ line: TransitLine, near c: Coordinate, within meters: Double) -> TransitLine? {
+        guard line.line.mode == "ferry", let key = lines(near: c, within: meters).first(where: { railway(of: $0.line, among: [line]) != nil })?.line.key, var out = self.line(key) else { return nil }
+        out.line.color = line.line.color
+        out.network = line.network
+        let known = line.ways.flatMap(\.stops)
+        for (i, way) in out.ways.enumerated() {
+            for (j, stop) in way.stops.enumerated() {
+                // The map's stop can be another pier of the same station
+                guard let same = known.min(by: { $0.coordinate.distance(to: stop.coordinate) < $1.coordinate.distance(to: stop.coordinate) }), same.coordinate.distance(to: stop.coordinate) < 200 else { continue }
+                (out.ways[i].stops[j].changes, out.ways[i].stops[j].place) = (same.changes, same.place)
+            }
+        }
+        return out
+    }
+
+    /// The piers of a station that a line's boats leave from. In the evening that can be another one. A boat that stops at two of them
+    /// counts at the second.
+    private func boats(_ keys: [Journey.Line.Key], from c: Coordinate) -> [Coordinate] {
+        guard let first = stops(around: c, within: 250, limit: 30).sorted(by: { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }).first(where: hasBoats) else { return [c] }
+        let piers = piers(like: first)
+        let ways = keys.flatMap { lines(wt_ways_of(timetable, wt_line(source: $0.source, line: $0.line))) }.flatMap(\.line.ways)
+        func isAt(_ stop: TransitLine.Stop, _ pier: wt_place) -> Bool { stop.coordinate.distance(to: pier.coordinate) < 1 }
+        return piers.filter { pier in
+            ways.contains { way in
+                zip(way.stops, way.stops.dropFirst()).contains { stop, next in isAt(stop, pier) && !piers.contains { isAt(next, $0) } }
+            }
+        }.map(\.coordinate)
+    }
+
     /// How a line runs on one of its ways, from that way's first stop, on the day of a time. Days start at 3 in the morning, when
     /// the last trains of the night are home.
     public func service(of line: TransitLine, way: Int, at now: Date, in zone: TimeZone) -> Service? {
@@ -300,7 +357,8 @@ extension Timetable {
         let near = everyLine(near: from, within: reach).map(\.line)
         let keys = line.line.key.map { key in [key] + near.filter { Self.isSame($0, line) }.compactMap(\.line.key) } ?? near.filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
         // The timetable has a station's stops elsewhere than the map. Only where a way starts: a tram's next stop can be as close
-        let starts = !isRailway ? [from] : keys.compactMap { key in
+        let isBoat = line.line.mode == "ferry"
+        let starts = isBoat ? boats(keys, from: from) : !isRailway ? [from] : keys.compactMap { key in
             self.line(key)?.ways.compactMap(\.stops.first?.coordinate).filter { $0.distance(to: from) < reach }.min { $0.distance(to: from) < $1.distance(to: from) }
         }
         var calendar = Calendar(identifier: .gregorian)
