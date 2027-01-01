@@ -89,6 +89,26 @@ class Transit(Case):
         lat, lon, time, line, stop, *_ = info["expected"][0]
         self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
 
+    def test_keeps_only_the_stops_of_its_trips(self):
+        path = gtfs(self.at("bus.zip"), [("1", [0.1, 0.2], [8]), ("2", [0.9, 1.5], [9]), ("3", [1.6, 1.7], [10]), ("4", [5, 6], [11])])
+        with zipfile.ZipFile(path) as z:
+            files = {n: z.read(n).decode() for n in z.namelist()}
+        station = lambda x: {"s0.2": "hall", "s1.6": "hall2"}.get(x.split(",")[0], "")
+        head, *rows = files["stops.txt"].strip().split("\n")
+        files["stops.txt"] = "\n".join([head + ",parent_station", *(f"{r},{station(r)}" for r in rows), "hall,Hall,0.5,0.2,", "door,Door,0.5,0.2,hall", "hall2,Hall,0.5,1.6,", "door2,Door,0.5,1.6,hall2"]) + "\n"
+        files["transfers.txt"] = "from_stop_id,to_stop_id,transfer_type\ns0.1,s0.9,2\ns0.1,s1.6,2\ns1.6,s1.7,2\n,,4\n"
+        files["pathways.txt"] = "pathway_id,from_stop_id,to_stop_id\na,door,s0.2\nb,door2,s1.6\n"
+        with zipfile.ZipFile(path, "w") as z:
+            for n, text in files.items():
+                z.writestr(n, text)
+        transit.split(path, "bus", [WEST, EAST], self.at("out"), TODAY)
+        ids = lambda region, table: [r.split(",")[0] for r in self.read("out", region, "bus.zip", table)[1:]]
+        # The trip over the border is in both maps with both of its stops
+        self.assertEqual(sorted(ids("west", "stops.txt")), ["door", "hall", "s0.1", "s0.2", "s0.9", "s1.5"])
+        self.assertEqual(sorted(ids("east", "stops.txt")), ["door2", "hall2", "s0.9", "s1.5", "s1.6", "s1.7"])
+        self.assertEqual((self.read("out", "west", "bus.zip", "transfers.txt")[1:], self.read("out", "east", "bus.zip", "transfers.txt")[1:]), (["s0.1,s0.9,2", ",,4"], ["s1.6,s1.7,2", ",,4"]))
+        self.assertEqual((ids("west", "pathways.txt"), ids("east", "pathways.txt")), (["a"], ["b"]))
+
     def test_leaves_out_names_that_are_no_names(self):
         self.assertEqual([transit.called(x) for x in ("NULL", "None", "8158_#1", "Linea Nonesuch", "12", None)], ["", "", "8158", "Linea Nonesuch", "12", ""])
         self.split("bus", [("None", [0.1, 0.2], [8])])
