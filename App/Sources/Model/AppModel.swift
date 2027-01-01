@@ -520,9 +520,11 @@ final class AppModel {
             let found = await Self.off {
                 var seen: Set<String> = []
                 let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
-                guard rails.isEmpty, !buses.isEmpty else { return rails }
-                let near = (timetable?.lines(near: c, within: 400) ?? []).filter { $0.line.mode == "bus" }, known = Set(near.map(\.line.ref))
-                let refs = buses.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
+                let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
+                guard rails.isEmpty, !texts.isEmpty else { return rails }
+                let near = (timetable?.lines(near: c, within: reach) ?? []).filter { $0.line.mode == mode }, known = Set(near.map(\.line.ref))
+                let refs = texts.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
                 return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
             }
             guard screen == before else { return }

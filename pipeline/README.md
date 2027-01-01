@@ -47,6 +47,7 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 - A station is all stops that have one name and are close. The layer `station` has a mark for each track of it, with the slots from `low` to `high` that it covers and the compass direction of the track, `turn`. Lines of the mode `link` join the marks of one station.
 - A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.
 - The layer `transit` still has the metro's, the trams' and the trains' tracks, for apps from before these layers.
+- Ferries are in the layer `transit` with the mode `ferry`: each `route=ferry` way once, with the signs of all its lines in `refs`, as for buses. The app always draws them as thin dashes, and as lines with their signs in the layer of public transport.
 
 In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`. The table `place` has the IDs of all places that a station stands for, such as a tram stop's two platforms.
 
