@@ -223,7 +223,7 @@ def read_all(file, ids):
 
 def wikidata(params, open_url=urllib.request.urlopen):
     url = WIKIDATA + "?" + urllib.parse.urlencode({"action": "wbgetentities", "props": "sitelinks", "format": "json", **params})
-    for wait in (2, 10, 60, None):
+    for wait in (2, 10, 60, 120, 300, None):  # It refuses some when several maps ask at once
         try:
             with open_url(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
                 answer = json.load(r)

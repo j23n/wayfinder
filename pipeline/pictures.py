@@ -147,7 +147,7 @@ def look_up(db, ids, today, ask=articles.wikidata):
 # Wikimedia Commons
 
 def load(url, timeout=120):
-    for wait in (2, 15, 60, None):
+    for wait in (2, 15, 60, 120, 300, None):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=timeout) as r:
                 return r.read()
