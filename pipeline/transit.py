@@ -269,6 +269,44 @@ def going_on(blocks, edges, on, calls, stations):
     return out
 
 
+def station_of(stations):
+    """What gives the station of a stop, a platform or an entrance. `stations` has what each is part of."""
+    def whole(stop):
+        for _ in range(4):  # An area of a platform of a station, and no more than that in a file with a circle
+            if not stations.get(stop):
+                break
+            stop = stations[stop]
+        return stop
+    return whole
+
+
+def cut_stops(t, work, needs):
+    """Writes the stops of each region's trips, with all of their stations, and the ways between them. Without this, each of
+    Germany's 68 regions has all of its 500,000 stops. `needs` gives a stop's regions, as bits."""
+    for table, ends in (("stops.txt", ("stop_id",)), ("transfers.txt", ("from_stop_id", "to_stop_id")), ("pathways.txt", ("from_stop_id", "to_stop_id"))):
+        if table not in t.names:
+            continue
+        head, rows = t.rows(table)
+        ends = [head.index(x) for x in ends if x in head]
+        files = {k: open(os.path.join(f, table), "w", newline="", encoding="utf-8") for k, f in work.items()}
+        try:
+            writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
+            for w in writers.values():
+                w.writerow(head)
+            for r in rows:
+                bits = -1
+                for i in ends:
+                    if r[i]:  # Some changes are between two trips, without a stop
+                        bits &= needs(r[i])
+                if bits:
+                    for k, w in writers.items():
+                        if bits >> k & 1:
+                            w.writerow(r)
+        finally:
+            for f in files.values():
+                f.close()
+
+
 def split(path, name, regions, out, today, only=None, bend=BEND):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
     out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
@@ -390,6 +428,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         # A way is a network, its line, its stops and their times. Ways with the same network and stops are in one group,
         # trains only when they have the same times too
         ways, way_of, groups, patterns, now = {}, {}, {}, {}, [None, [], []]
+        whole = station_of(stations)
+        called_at = collections.defaultdict(int)  # The regions whose trips call at a station
 
         def end_trip():
             trip, stops, minutes = now
@@ -410,6 +450,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             if r[b] in spots:
                 now[1].append(r[b])
                 now[2].append(seconds(r[go]) // 60 if r[go] else -1)
+            called_at[whole(r[b])] |= bits
             for k in used if ones(bits) > 1 else (bits.bit_length() - 1,):
                 if bits >> k & 1:
                     writers[k].writerow(r)
@@ -439,7 +480,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             f.close()
 
         # The other tables
-        others = ["agency.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
+        cut_stops(t, work, lambda stop: called_at.get(whole(stop), 0))
+        others = ["agency.txt", "levels.txt", "frequencies.txt", "feed_info.txt"]
         if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
