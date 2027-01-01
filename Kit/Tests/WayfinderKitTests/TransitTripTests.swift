@@ -170,6 +170,15 @@ import Testing
         #expect(Guide.Prompt(.getOff(a), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Ottaviano, 9:55")
     }
 
+    /// The ride behind the person keeps the times that it had.
+    @Test(arguments: [false, true]) func remembersALateRide(_ isBelowGround: Bool) {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(33))
+        if isBelowGround { _ = g.tick(at(36)); _ = g.tick(at(44.5)) } else { for (meters, minutes) in [(1800.0, 36.0), (4750, 43.9), (4830, 44.5)] { _ = g.update(east(meters), time: at(minutes)) } }
+        let ride = g.expected(at: at(44.5))[1]
+        #expect(g.progress.step == 2 && abs(ride.end.timeIntervalSince(at(44))) < 10 && abs(ride.start.timeIntervalSince(at(34))) < 10)
+    }
+
     /// The time of the arrival stays while someone walks about as fast as planned.
     @Test func keepsTheArrival() {
         var g = Guide(trip())
