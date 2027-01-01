@@ -54,6 +54,7 @@ APART = 1_000_000  # More seconds than any day has, so that no departure is like
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
 LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
+NOWHERE = 900  # Seconds from one stop to the next at the same point that show that neither is there
 STAY = 1800  # Seconds that a train may wait before it goes on as another trip
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
 REPLACES = re.compile(r"(SEV|EV)\b|SEV ?\d|(S|RB|RE|IRE|MEX|FEX|IC|ICE) ?\d")  # How lines of buses are called that run for a train
@@ -377,8 +378,20 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     time_head, rows = t.rows("stop_times.txt")
     a, b = time_head.index("trip_id"), time_head.index("stop_id")
     calls, times, go, order, edges = collections.defaultdict(int), {}, time_head.index("departure_time"), time_head.index("stop_sequence"), {}
+    # An operator who doesn't know where some stops are puts them all in the middle of the country. In Sicily's file, coaches
+    # take an hour from Catania to Ragusa without moving
+    at_point = collections.defaultdict(set)
+    for s, spot in spots.items():
+        at_point[spot].add(names[s])
+    crowded, odd, before = {s for s, spot in spots.items() if len(at_point[spot]) > 2}, collections.defaultdict(set), None
     for r in rows:
         if r[a] in trips:
+            if r[b] in crowded:
+                if before and before[a] == r[a] and spots[before[b]] == spots[r[b]] and names[before[b]] != names[r[b]] and before[go] and r[go] and seconds(r[go]) - seconds(before[go]) >= NOWHERE:
+                    odd[spots[r[b]]].add(frozenset((names[before[b]], names[r[b]])))
+                before = r
+            else:
+                before = None
             times[r[a]] = hash((times.get(r[a]), r[b], r[go]))
             k = home.get(r[b])
             if k is not None:
@@ -387,6 +400,15 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 first, end = edges.get(r[a]) or (None, None)
                 at = int(r[order]), r[b], seconds(r[go])
                 edges[r[a]] = min(first or at, at), max(end or at, at)
+    nowhere = {point for point, pairs in odd.items() if len(pairs) > 2}
+    lost = {s for s in crowded if spots[s] in nowhere}
+    if lost:
+        home = {s: k for s, k in home.items() if s not in lost}
+        calls.clear()
+        for r in t.rows("stop_times.txt")[1]:
+            if r[a] in trips and r[b] in home:
+                calls[r[a]] |= 1 << home[r[b]]
+        print(f"  {name}: {len(lost)} stops are left out, because nobody knows where they are, such as {', '.join(sorted({names[s] for s in lost})[:3])}", flush=True)
     for trip, bits in going_on(blocks, edges, {x: on[trips[x][1]] for x in edges}, calls, stations).items():
         calls[trip] = bits
     # Some have the same trip two or three times on a day, and the app would show each
@@ -443,7 +465,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
 
         for r in t.rows("stop_times.txt")[1]:
             bits = calls.get(r[a])
-            if not bits:
+            if not bits or r[b] in lost:
                 continue
             if r[a] != now[0]:
                 end_trip()
@@ -757,7 +779,9 @@ def like(folder):
             with open(os.path.join(folder, f)) as x:
                 info = json.load(x)
             if (info["repeated"] or info["last"]) > datetime.date.today().isoformat():
-                out += [[*e, info["feed"]] for e in info["like"]]
+                # After its last day, it only repeats its last weeks, and a newer file may have other times
+                end = datetime.datetime.fromisoformat(info["last"]).replace(tzinfo=datetime.timezone.utc).timestamp() + 86400
+                out += [[*e, info["feed"]] for e in info["like"] if e[2] < end]
     return out
 
 

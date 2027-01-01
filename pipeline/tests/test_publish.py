@@ -116,5 +116,31 @@ class GitHub(unittest.TestCase):
             publish.GitHub().read_list()
 
 
+class Publish(unittest.TestCase):
+    def test_each_content_goes_up_once_and_the_list_last(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at, puts = os.path.join(folder, "map"), []
+            os.makedirs(os.path.join(at, "timetable"))
+            for name, text in {"map.mbtiles": "a", "places.sqlite": "b", "trails.sqlite": "b", "timetable/tt.bin": "c"}.items():
+                with open(os.path.join(at, name), "w") as f:
+                    f.write(text)
+            with open(os.path.join(at, "manifest.json"), "w") as f:
+                json.dump({"id": "x", "name": "X", "format": 4, "country": "Italy", "sizes": {"map": 1, "places": 1, "trails": 1, "timetable": 1}}, f)
+            place = publish.Folder(os.path.join(folder, "web"))
+            keep = place.put
+            place.put = lambda path, name: (keep(path, name), puts.append(name))
+            first = publish.publish([at], place, lambda _: None)
+            self.assertEqual((len(puts), puts[-1]), (5, publish.LIST))
+            files = {f["path"]: f for f in first["maps"][0]["files"]}
+            self.assertEqual(files["places.sqlite"]["sha256"], files["trails.sqlite"]["sha256"])
+            self.assertTrue(files["timetable"]["isFolder"])
+            for f in files.values():
+                self.assertTrue(place.has(f["sha256"] + ".gz"))
+            # Only the list, when nothing changed
+            puts.clear()
+            self.assertEqual(publish.publish([at], place, lambda _: None), first)
+            self.assertEqual(puts, [publish.LIST])
+
+
 if __name__ == "__main__":
     unittest.main()

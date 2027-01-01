@@ -99,10 +99,15 @@ do {
     }
     if let timetable = pack.timetable {
         answers.like = (questions.like ?? []).map { e in
-            // Another operator's train may leave half an hour later, but hardly at the same time
-            let apart = e[3] == 4 ? 300.0 : 1800
-            return timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: e[3] == 4 ? 600 : 150, after: Date(timeIntervalSince1970: e[2] - apart), limit: 1000)
-                .contains { $0.time.timeIntervalSince1970 <= e[2] + apart && (e[3] == 0 || alike($0.line.mode, modes[Int(e[3])])) }
+            func leaves(within meters: Double, _ seconds: Double, _ isOne: (String) -> Bool) -> Bool {
+                timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: meters, after: Date(timeIntervalSince1970: e[2] - seconds), limit: 1000)
+                    .contains { $0.time.timeIntervalSince1970 <= e[2] + seconds && isOne($0.line.mode) }
+            }
+            let mode = modes[Int(e[3])]
+            // Another operator's train may leave half an hour later, but hardly at the same time. And one's tram may be the
+            // other's train, such as Genoa's to Casella, whose stations the two place far apart
+            return mode == "train" ? leaves(within: 600, 300) { alike($0, mode) }
+                : leaves(within: 150, 1800) { e[3] == 0 || alike($0, mode) } || rails.contains(mode) && leaves(within: 600, 300) { $0 == "train" }
         }
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }
