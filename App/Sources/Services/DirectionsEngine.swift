@@ -325,6 +325,7 @@ actor DirectionsEngine {
         }
         do {
             var config = try ValhallaConfig(tileExtractTar: roads.file)
+            config.serviceLimits?.allowHardExclusions = true  // Without it, Valhalla may ignore that a walk can't take a ferry
             if isQuick { config.thor?.sourceToTargetAlgorithm = "timedistancematrix" }
             Self.takeLittle(&config)
             let engine = try Valhalla(config, configName: "directions-\(name).json")
