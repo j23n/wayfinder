@@ -109,6 +109,30 @@ class Transit(Case):
         self.assertEqual((self.read("out", "west", "bus.zip", "transfers.txt")[1:], self.read("out", "east", "bus.zip", "transfers.txt")[1:]), (["s0.1,s0.9,2", ",,4"], ["s1.6,s1.7,2", ",,4"]))
         self.assertEqual((ids("west", "pathways.txt"), ids("east", "pathways.txt")), (["a"], ["b"]))
 
+    def test_leaves_out_stops_that_are_nowhere(self):
+        path = gtfs(self.at("coach.zip"), [("1", [0.1, 0.2, 0.3, 0.4, 0.5], [8]), ("2", [0.1, 0.2], [9])])
+        with zipfile.ZipFile(path) as z:
+            files = {n: z.read(n).decode() for n in z.namelist()}
+
+        def stops(minutes):
+            # Line 1's last four stops are at one point, and the coach takes `minutes` from one to the next
+            for x in (0.2, 0.3, 0.4, 0.5):
+                files["stops.txt"] = files["stops.txt"].replace(f"Stop {x},0.5,{x}", f"Stop {x},0.5,0.4")
+            rows = files["stop_times.txt"].split("\n")
+            rows = [",".join([p[0], *[f"08:{int(p[4]) * minutes:02}:00"] * 2, *p[3:]]) if (p := r.split(","))[0] == "1-8" else r for r in rows]
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in {**files, "stop_times.txt": "\n".join(rows)}.items():
+                    z.writestr(n, text)
+            with contextlib.redirect_stdout(io.StringIO()):
+                transit.split(path, "coach", [WEST, EAST], self.at("out"), TODAY)
+            return [r.split(",")[3] for r in self.read("out", "west", "coach.zip", "stop_times.txt")[1:]]
+
+        # A big station has several names too, but nobody rides for long between its platforms
+        self.assertEqual(stops(1), ["s0.1", "s0.2", "s0.3", "s0.4", "s0.5", "s0.1", "s0.2"])
+        self.assertEqual(stops(14), ["s0.1", "s0.2", "s0.3", "s0.4", "s0.5", "s0.1", "s0.2"])
+
+        self.assertEqual(stops(15), ["s0.1", "s0.1"])
+
     def test_expects_nothing_of_a_file_after_its_last_day(self):
         day = lambda d: datetime.datetime.combine(TODAY + datetime.timedelta(days=d), datetime.time(8), datetime.timezone.utc).timestamp()
         end = (TODAY + datetime.timedelta(days=5)).isoformat()
