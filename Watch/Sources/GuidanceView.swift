@@ -135,7 +135,7 @@ private struct StepsView: View {
                     .accessibilityLabel(step.text + ", in " + model.units.spoken(step.at - guide.progress.at))
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 8)
         }
     }
 }
