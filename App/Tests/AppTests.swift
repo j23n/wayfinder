@@ -562,9 +562,9 @@ import WayfinderKit
         // An address that the map knows opens at once, and one that it doesn't is a search
         try open("place?address=Via%20Zamboni%2033,%2040126%20Bologna%20BO,%20Italy")
         try await wait { m.screen.place?.title == "Via Zamboni 33" }
-        try open("directions?source=Piazza%20Verdi%201,%20Bologna&destination=Via%20Zamboni%2033%0A40126%20Bologna%0AItalia")
+        try open("directions?source=Piazza%20Giuseppe%20Verdi%201,%20Bologna&destination=Via%20Zamboni%2033%0A40126%20Bologna%0AItalia")
         try await wait { m.screen == .directions }
-        #expect(m.ends.map { m.place(of: $0)?.title } == ["Piazza Verdi 1", "Via Zamboni 33"])
+        #expect(m.ends.map { m.place(of: $0)?.title } == ["Piazza Giuseppe Verdi 1", "Via Zamboni 33"])
         try open("place?address=Via%20Roma%205,%2050123%20Firenze,%20Italy")
         try await wait { m.query.isEmpty == false && !m.isSearching && !m.hits.isEmpty }
         #expect(m.screen == .home && m.hits.map(\.place.name) == ["Firenze"])
