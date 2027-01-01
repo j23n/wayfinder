@@ -50,7 +50,7 @@ public final class Towns: Sendable {
         guard !found.isEmpty else { return towns.prefix(10).map(\.hit) }
 
         let isKnown = found.contains { Words.split($0.place.name).joined(separator: " ") == asked }
-        let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.split($0.place.name).joined(separator: " ") == asked } ?? false
+        let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.isTown($0.place.name, called: asked) } ?? false
         var hits = found
         if reading.kinds.isEmpty, !isSettlement, let best = towns.first, best.population >= 100_000 || best.isExact && !isKnown {
             // While a name is still being typed, the places nearby come first: "San Pietro" is a church here, and the start of Saint Petersburg's Italian name
