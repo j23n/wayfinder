@@ -141,7 +141,9 @@ struct MapView: UIViewRepresentable {
             let shapes = marks.map { m in
                 let f = MLNPointFeature()
                 f.coordinate = m.place.coordinate.location
-                f.attributes = ["icon": m.icon, "name": m.name, "at": m.isPin ? "bottom" : "center", "order": m.order, "id": m.place.id]
+                // A new place looks like the map's own ones
+                let at = m.icon.hasPrefix("poi-") ? "place" : m.isPin ? "bottom" : "center"
+                f.attributes = ["icon": m.icon, "name": m.name, "at": at, "group": m.place.kind.group, "order": m.order, "id": m.place.id]
                 return f
             }
             (style.source(withIdentifier: "marks") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
@@ -269,7 +271,7 @@ struct MapView: UIViewRepresentable {
             guard let map, tap.state == .ended else { return }
             let at = tap.location(in: map), around = CGRect(x: at.x - 18, y: at.y - 18, width: 36, height: 36)
             // A pin's body is above the point it stands for
-            let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots"]).compactMap { $0.attribute(forKey: "id") as? String }
+            let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots", "mark-places"]).compactMap { $0.attribute(forKey: "id") as? String }
             if let mark = marks.first(where: { hit.contains($0.place.id) }) { model.tapped(mark.place); return }
             let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0 == "without-transit-stations" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
             let features = map.visibleFeatures(in: around, styleLayerIdentifiers: ids).sorted { distance($0, at, map) < distance($1, at, map) }

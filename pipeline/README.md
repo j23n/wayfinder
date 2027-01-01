@@ -213,6 +213,10 @@ The app frames the area of each map and grays out the world around it. For that,
 
 `towns.py` makes `towns.sqlite` in the Kit's resources, the index that search uses for places outside the maps. It has 139,000 cities and towns with their region, country and population, and their names in up to 13 languages. They come from [Overture Maps' divisions](https://docs.overturemaps.org/guides/divisions/), which are mostly OpenStreetMap's places. It needs `pip install duckdb`, and only has to run again for newer towns.
 
+## The types of new places
+
+`placetypes.py` makes `types.json` in the Kit's resources: the 350 types of places that someone can choose from when they add one to OpenStreetMap, each with its tags, the words that find it and what the app asks about it. They are the presets of OpenStreetMap's own editor, from its [tagging schema](https://github.com/openstreetmap/id-tagging-schema) (ISC License), but only those that `kinds.json` sorts into a kind. Run it again after a change to `kinds.json`, or with a newer `VERSION` in the script.
+
 ## Publishing
 
 `make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.

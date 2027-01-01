@@ -33,13 +33,14 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0, month: Int = 6) -> D
     ("Mo-Sa 07:30+", at(1, 9), "Open until 0:00"),
     ("Mo,We,Fr 09:00-12:00", at(2, 9), "Closed, opens tomorrow 9:00"),
     ("Fr-Mo 10:00-12:00", at(7, 11), "Open until 12:00"),
+    ("Mo-Fr 09:00-18:00; Sa \"by appointment\"", at(6, 10), "Closed, opens Monday 9:00"),
 ])
 func readsOpeningHours(_ text: String, _ now: Date, _ expected: String) throws {
     let hours = try #require(OpeningHours(text, at: bologna))
     #expect(hours.summary(at: now, in: zone) == expected)
 }
 
-@Test(arguments: ["by appointment", "call us", "Mo-Fr 25", "10-12 Mo", ""])
+@Test(arguments: ["by appointment", "call us", "Mo-Fr 25", "10-12 Mo", "", "\"variabile\"", "Su \"reservation required\""])
 func leavesTheRestAlone(_ text: String) {
     #expect(OpeningHours(text, at: bologna) == nil)
 }
