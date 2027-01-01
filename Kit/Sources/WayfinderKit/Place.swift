@@ -29,7 +29,19 @@ public struct Place: Codable, Hashable, Sendable, Identifiable {
     }
 
     public var kind: Kind { Kind.named(kindID) }
-    public var title: String { name.isEmpty ? kind.label : name }
+    public var title: String { name.isEmpty ? kindLabel : name }
+    /// What it is, such as "Café". Not every place of worship is a church.
+    public var kindLabel: String {
+        guard kindID == "church", let religion = tags["religion"] else { return kind.label }
+        switch religion {
+        case "christian": return kind.label
+        case "muslim": return "Mosque"
+        case "jewish": return "Synagogue"
+        case "shinto": return "Shrine"
+        case "buddhist", "hindu", "jain", "sikh", "taoist", "confucian", "chinese_folk", "bahai", "zoroastrian": return "Temple"
+        default: return "Place of worship"
+        }
+    }
     public var address: String { [street, city].filter { !$0.isEmpty }.joined(separator: ", ") }
     public var isOnOpenStreetMap: Bool { ["n", "w", "r"].contains(id.prefix(1)) && Int(id.dropFirst()) != nil }
     public var openingHours: OpeningHours? { hours.isEmpty ? nil : OpeningHours(hours, at: coordinate) }

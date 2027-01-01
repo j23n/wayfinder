@@ -7,6 +7,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Trails:** hiking, cycling and mountain bike routes with their length, ascent, descent and what is on the way. Tap one on the map or search for "hikes", and follow it with a way back when you leave it. A GPX file that you share with Wayfinder becomes a trail too.
 - **Links from other apps:** Wayfinder opens the places and directions that iOS gives the default navigation app, which you can choose in the EU under Settings, *Apps*, *Default Apps*.
+- **Wikipedia articles** about the map's places, whole and without a connection, in the country's languages and in English. Names of other places open their pages, and the device translates what you can't read.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places and trails** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
 - **Reviews** that belong to their authors, with stars and pictures from [Mangrove](https://mangrove.reviews) and texts from [cartes.app](https://cartes.app). You can post to both: a Mangrove account is only a key that the app makes, and cartes.app's reviews go into your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
@@ -45,4 +46,4 @@ The timetables are the newest ones that the area's operators had where the pipel
 
 `make test` tests the Kit on a Mac or on Linux. `make test-app` tests the app in the iOS Simulator and takes pictures of it.
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. Articles from [Wikipedia](https://www.wikipedia.org) by their authors, shortened, under CC BY-SA 4.0.
