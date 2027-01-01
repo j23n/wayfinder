@@ -136,6 +136,7 @@ struct ListView: View {
                         HeightShape(heights: heights, least: 400, isLine: true).stroke(Theme.pin(pin), lineWidth: 1.5).frame(width: 52, height: 26).accessibilityHidden(true)
                     }
                 }
+                .padding(.vertical, 8)
                 .frame(minHeight: 56)
                 .contentShape(.rect)
                 .accessibilityElement(children: .combine)
