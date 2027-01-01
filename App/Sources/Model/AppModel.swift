@@ -867,8 +867,10 @@ final class AppModel {
     /// The places on the way that no downloaded map has.
     var unmapped: [Place] { ends.compactMap(place).filter { !hasMap(at: $0.coordinate) } }
 
-    /// Whether the timetables of the maps along the way end before a time.
-    func isPastTimetables(_ time: Date) -> Bool { ends.compactMap(place).contains { library.pack(at: $0.coordinate)?.timetable?.isPast(time) == true } }
+    /// The last day of the timetables at some places, the first one to end, when it's before a time.
+    func endedTimetable(at places: [Place], before time: Date) -> String? {
+        places.compactMap { library.pack(at: $0.coordinate)?.timetable }.filter { $0.isPast(time) }.compactMap(\.last).min()
+    }
 
     /// What the person would change with the end at an index.
     func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
@@ -1070,6 +1072,8 @@ final class AppModel {
         settings.mode = mode
         departure = 0
         showTrip()
+        // The engine is still busy with others
+        if ways[mode] == .looking { look(for: TravelMode.allCases.filter { ways[$0] == .looking }) }
     }
 
     func choose(_ options: RouteOptions) {
@@ -1116,8 +1120,13 @@ final class AppModel {
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
-        // The engine answers one after another, so the one that the person looks at comes first
-        for mode in only.map({ [$0] }) ?? [settings.mode] + TravelMode.allCases.filter({ $0 != settings.mode }) {
+        look(for: only.map { [$0] } ?? TravelMode.allCases)
+    }
+
+    /// The engine answers one after another, so the mode on screen comes first. The bike is last, because a long ride through
+    /// several maps takes the longest to find.
+    private func look(for modes: [TravelMode]) {
+        for mode in modes.sorted(by: { ($0 != settings.mode ? 1 : 0, $0 == .bike ? 1 : 0) < ($1 != settings.mode ? 1 : 0, $1 == .bike ? 1 : 0) }) {
             finding[mode]?.cancel()
             guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
                 ways[mode] = .noLocation

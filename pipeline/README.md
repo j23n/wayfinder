@@ -113,7 +113,7 @@ It works in `.build/release`, and needs about 40 GB there. At its end it deletes
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 184 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
 
 ### A country's network
 
