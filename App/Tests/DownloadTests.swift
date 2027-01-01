@@ -118,6 +118,28 @@ import WayfinderKit
         #expect(m.downloads.map(at: town.coordinate) == nil)
     }
 
+    /// Directions to places without a map look again once it's there.
+    @Test func offersTheMapThatATripNeeds() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        let m = try model(), town = Place.point(Coordinate(lat: 43.7698, lon: 11.2556), name: "Firenze"), hill = Place.point(Coordinate(lat: 43.8060, lon: 11.2920), name: "Fiesole")
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.directions(from: town)
+        m.set(.to, to: .place(hill))
+        while m.ways[.walk] != .failed(.outside) { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(m.unmapped.map(\.name) == ["Firenze", "Fiesole"] && m.downloads.maps == nil)
+        // Both are on the same map, so it's offered once, for each way to go
+        await m.lookForMaps()
+        while m.ways[.walk] == .looking || m.ways[.transit] == .looking { try await Task.sleep(for: .milliseconds(50)) }
+        let map = try #require(m.downloads.map(at: town.coordinate))
+        #expect(m.ways[.walk] == .needs([map], without: []) && m.ways[.transit] == .needs([map], without: []))
+        m.goWithoutMoreMaps()
+        #expect(m.ways[.walk] == .needs([map], without: []))
+        m.downloads.start(map)
+        try await wait(for: m, "florence")
+        #expect(m.unmapped.isEmpty && m.screen == .directions && m.ways[.walk] != .needs([map], without: []))
+    }
+
     @Test func aDamagedMapChangesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try offer("bologna", date: "2027-01-21", damaged: "places.sqlite")
