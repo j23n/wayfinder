@@ -32,8 +32,14 @@ actor DirectionsEngine {
     }
 
     /// One way for walking, bikes and cars; the next few departures for public transport, also when they are days away.
-    func trips(_ q: Question, in pack: Pack) throws -> [Trip] {
-        guard ([q.from, q.to] + q.stops.map(\.coordinate)).allSatisfy(pack.info.contains) else { throw DirectionsProblem.outside }
+    /// The map that has all the places finds them.
+    func trips(_ q: Question, in packs: [Pack]) throws -> [Trip] {
+        let places = [q.from, q.to] + q.stops.map(\.coordinate)
+        guard let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) else { throw DirectionsProblem.outside }
+        return try trips(q, in: pack)
+    }
+
+    private func trips(_ q: Question, in pack: Pack) throws -> [Trip] {
         guard q.stops.isEmpty else { return try throughStops(q, in: pack) }
         guard q.mode == .transit else { return [try street(q, in: pack)] }
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }

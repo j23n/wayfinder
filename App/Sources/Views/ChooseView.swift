@@ -44,7 +44,7 @@ struct ChooseView: View {
             .padding(.bottom, 8)
         }
         VStack(alignment: .leading, spacing: 0) {
-            if model.here != nil, !model.ends.contains(.here) {
+            if model.located != nil, !model.ends.contains(.here) {
                 Button { model.set(spot, to: .here) } label: { FoundRow(symbol: "location.fill", ink: Theme.location, title: "Your location") }
                 Line()
             }

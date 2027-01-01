@@ -53,7 +53,7 @@ struct DirectionsView: View {
         let i = model.ends.firstIndex(of: .here) ?? 0, isDenied = model.location.isDenied, isOutside = model.location.coordinate != nil
         HStack(spacing: 10) {
             if !isDenied, !isOutside { ProgressView() }
-            Text(isDenied ? "Your location is off" : isOutside ? "You’re outside this offline map" : "Finding your location").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
+            Text(isDenied ? "Your location is off" : isOutside ? "You’re outside your offline maps" : "Finding your location").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
             Spacer(minLength: 0)
             if isDenied, let url = URL(string: UIApplication.openSettingsURLString) { Button("Settings") { UIApplication.shared.open(url) }.buttonStyle(BoxButton(isWide: false)) }
             Button(i == 0 ? "Choose a start" : i == model.ends.count - 1 ? "Choose an end" : "Choose a stop") { model.choose(model.spot(at: i)) }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
@@ -63,7 +63,7 @@ struct DirectionsView: View {
 
     private func text(_ problem: DirectionsProblem) -> String {
         switch problem {
-        case .outside: model.ends.count > 2 ? "One of the places is outside this offline map." : "The start or the end is outside this offline map."
+        case .outside: "These places aren’t all on the same offline map."
         case .walkingIsFaster: "Walking is faster than any bus or train here."
         case .noWay where model.settings.mode == .transit: "No bus or train goes there within a week."
         case .noWay: "There’s no way there that this map knows."

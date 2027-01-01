@@ -200,7 +200,7 @@ import WayfinderKit
         let pack = try #require(try model().library.pack("bologna")), leaving = Date(timeIntervalSince1970: 1_799_827_200)  // January 13, 2027, 9:00
         var q = DirectionsEngine.Question(from: Coordinate(lat: a, lon: b), to: Coordinate(lat: c, lon: d), name: "There", mode: .transit)
         q.leaving = leaving
-        let trips = try await DirectionsEngine().trips(q, in: pack)
+        let trips = try await DirectionsEngine().trips(q, in: [pack])
         #expect(trips.count >= 3 && trips.contains { $0.rides.contains { $0.value.mode == mode } })
         for t in trips {
             let leave = try #require(t.leave), arrive = try #require(t.arrive)
@@ -343,7 +343,7 @@ import WayfinderKit
         var q = DirectionsEngine.Question(from: Coordinate(lat: 44.49381, lon: 11.34293), to: Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport", mode: .transit)
         q.stops = [DirectionsEngine.Stop(coordinate: Coordinate(lat: 44.5059, lon: 11.3431), name: "Station")]
         q.leaving = leaving
-        let trip = try #require(try await DirectionsEngine().trips(q, in: pack).first)
+        let trip = try #require(try await DirectionsEngine().trips(q, in: [pack]).first)
         #expect(trip.stops.map(\.step.text) == ["Station"] && trip.rides.contains { $0.value.mode == "tram" })
         #expect(try #require(trip.arrive) > leaving.addingTimeInterval(600))
     }
@@ -400,6 +400,53 @@ import WayfinderKit
         m.back()
         #expect(m.screen == .place(a))
         #expect(m.settings.recents.places.map(\.name) == ["B", "A"])
+    }
+
+    /// The start, a stop and the end can be on any of the maps, whichever the person looks at.
+    @Test func choosesPlacesOnEveryMap() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let near = place(m, "A", 800, 100), gordes = try #require(m.library.pack("gordes")).info
+        m.directions(from: near)
+        m.spotQuery = "Cercle Républicain"
+        try await wait { !m.isSearchingSpot && !m.spotHits.isEmpty }
+        let far = try #require(m.spotHits.first).place
+        #expect(far.name == "Cercle Républicain" && gordes.contains(far.coordinate))
+        // What is near still comes first, and nothing is there twice
+        m.spotQuery = "café"
+        try await wait { !m.isSearchingSpot && m.spotHits.count > 5 }
+        #expect(m.spotHits.prefix(5).allSatisfy { $0.place.coordinate.distance(to: m.center) < 3000 })
+        #expect(Set(m.spotHits.map(\.id)).count == m.spotHits.count)
+        // A place with a name of the person's own, on the other map
+        m.store.saved.save(far)
+        m.store.saved.rename(far.id, to: "Our bar")
+        m.spotQuery = "our bar"
+        try await wait { !m.isSearchingSpot && m.spotHits.first?.id == far.id }
+        m.set(.to, to: .place(far))
+        try await wait { m.ways[.walk] == .failed(.outside) }
+        // The last places of all maps are there to choose from
+        m.choose(.from)
+        #expect(!m.knownPlaces.contains { $0.id == far.id })
+        m.set(.from, to: .place(.point(far.coordinate.moved(300, bearing: 90), name: "B")))
+        try await wait { m.trip != nil }
+        let end = try #require(m.trip?.path.points.last)
+        #expect(m.area?.id == "bologna" && gordes.contains(end))
+        m.choose(.to)
+        #expect(m.knownPlaces.contains { $0.id == near.id })
+    }
+
+    /// Someone in Bologna who looks at Gordes still starts where they are.
+    @Test func startsOnAnotherMapThanTheOneOnScreen() async throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")).info.start.coordinate
+        stand(m, at: bologna)
+        m.look(at: try #require(m.library.pack("gordes")))
+        #expect(m.here == nil && m.located == bologna)
+        m.directions(to: place(m, "There", 500, 100))
+        #expect(m.place(of: .here)?.coordinate == bologna)
+        try await wait { m.ways[.walk] == .failed(.outside) }
+        m.set(.to, to: .place(.point(bologna.moved(900, bearing: 100), name: "Near")))
+        try await wait { m.trip != nil }
+        #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
     }
 
     @Test func remembersSearchesThatFoundSomething() async throws {
