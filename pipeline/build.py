@@ -271,6 +271,12 @@ def main():
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))
+    crossed = None
+    if area.get("border") and from_osm and all(os.path.exists(path(part)) for part in ("places", "directions")):
+        import crossings
+        points = crossings.find(osm, area, areas())
+        crossings.save(points, path("places"))
+        crossed = crossings.summary(points, path("directions"))
     ends = None
     if "timetable" in a.only:
         import timetable
@@ -298,6 +304,9 @@ def main():
             "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
             "timetables": old.get("timetables", []) if ends is None else ends, "timetables_from": old.get("timetables_from", "") if ends is None else datetime.date.today().isoformat()}
+    crossed = crossed or old.get("crossings")
+    if crossed:
+        info["crossings"] = crossed
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")

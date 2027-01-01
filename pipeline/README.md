@@ -26,6 +26,8 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 
 The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
 
+`crossings` is where roads go on in another region's map, so that the app can lead from one map into the next. `crossings.py` finds these points on the border. The table `crossing` in `places.sqlite` has all of them, from motorways to paths. The manifest has only the main roads', as `points`: the region behind the border, the road's place in the list in `crossings.py`, which way cars go there (0 both, 1 out, 2 in), the latitude and the longitude. Its `minutes` say how long a car takes from each of these points to each other one, as one byte each, row by row, in Base64. 255 is no way. The list of all maps has the manifests, so the app can plan a long drive and name the maps that are missing. Older apps and maps do without.
+
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
