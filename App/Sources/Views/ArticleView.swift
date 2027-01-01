@@ -1,5 +1,6 @@
 import SwiftUI
-import Translation
+// Its session isn't marked as Sendable, and `translationTask` gives it to the main actor. Each is used by one task only
+@preconcurrency import Translation
 import WayfinderKit
 
 /// The start of a place's article from Wikipedia, on the place's page. Nothing without one.
@@ -101,14 +102,18 @@ struct ArticleView: View {
             isTranslating = true
             defer { isTranslating = false }
             do {
-                let asked = article.parts.enumerated().map { TranslationSession.Request(sourceText: $0.element.text, clientIdentifier: String($0.offset)) }
                 var parts = article.parts
-                for answer in try await session.translations(from: asked) {
+                for answer in try await session.translations(from: Self.requests(for: parts)) {
                     if let i = answer.clientIdentifier.flatMap(Int.init), parts.indices.contains(i) { parts[i] = parts[i].translated(answer.targetText) }
                 }
                 translated = parts
             } catch { failed = !(error is CancellationError) }
         }
+    }
+
+    /// Outside the main actor, so that the session may take them.
+    private nonisolated static func requests(for parts: [Article.Part]) -> sending [TranslationSession.Request] {
+        parts.enumerated().map { TranslationSession.Request(sourceText: $0.element.text, clientIdentifier: String($0.offset)) }
     }
 
     private func load(_ language: String?) async {
