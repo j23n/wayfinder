@@ -2,6 +2,7 @@
 import concurrent.futures
 import contextlib
 import datetime
+import importlib.util
 import io
 import json
 import os
@@ -83,6 +84,11 @@ class Transit(Case):
         self.assertEqual((info["agencies"], info["trips"], len(info["expected"])), (["Blue Bus"], 2 * 28, 4))
         lat, lon, time, line, stop, *_ = info["expected"][0]
         self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
+
+    def test_leaves_out_names_that_are_no_names(self):
+        self.assertEqual([transit.called(x) for x in ("NULL", "None", "8158_#1", "Linea Nonesuch", "12", None)], ["", "", "8158", "Linea Nonesuch", "12", ""])
+        self.split("bus", [("None", [0.1, 0.2], [8])])
+        self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[2:3], [""])
 
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
@@ -340,6 +346,16 @@ class Unlike(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertIn("in naples, 20 have none", found[0])
         self.assertEqual(check.unlike(like, [True] * 38 + [False] * 2, zone), [])
+
+
+class Drive(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("valhalla"), "needs pyvalhalla")
+    def test_opens_several_maps_at_the_same_time(self):
+        maps = [os.path.join(check.ROOT, "TestMaps", x) for x in ("bologna", "gordes")] * 2
+        trips = [check.pairs(check.towns(x), 5) for x in maps]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            found = list(pool.map(lambda x: check.drive(os.path.join(x[0], "routing.tar"), x[1]), zip(maps, trips)))
+        self.assertTrue(all(sum(x is not None for x in one["auto"]) > 2 for one in found))
 
 
 class Border(unittest.TestCase):
