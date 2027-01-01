@@ -9,6 +9,7 @@ one build to the next: of 19,558 updates of CoMaps' maps, 60 shrank by more than
 
 - The parts, their sizes, the places of each kind, the drawn tiles and the squares of the roads.
 - 60 trips between the area's towns, on foot, by bike and by car. Needs `pip install pyvalhalla`.
+- The main roads at the border, which a neighbor that was built in the same run must have too: `borders`, for release.py.
 - In the app's own code, `packcheck` in the Kit: whether it opens the map, trips by public transport, departures and searches,
   the stops in OpenStreetMap that nothing leaves from, and departures picked from the operators' files.
 
@@ -45,6 +46,7 @@ TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
 ONCE = 50  # Stops to look for doubles at
+SAME_PLACE = 100  # Meters between a road's points on a border in two maps
 UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
 UNLIKE_TRAINS = 0.3  # Of the trains in all files together. Five files have Trenitalia's, and some are a few weeks old
 UNLIKE = 0.15  # The same for all files together. Two versions of a timetable differ a little
@@ -220,11 +222,15 @@ def driven(tar, trips):
     for way in ("pedestrian", "bicycle", "auto"):
         found[way] = []
         for (_, a, b), (_, c, d) in trips:
-            try:
-                r = actor.route({"locations": [{"lat": a, "lon": b}, {"lat": c, "lon": d}], "costing": way})
-                found[way].append((r if isinstance(r, dict) else json.loads(r))["trip"]["summary"]["time"] / 60)
-            except RuntimeError:
-                found[way].append(None)
+            found[way].append(None)
+            # Like the app, which drives to another street where a car can't reach the closest one
+            for more in ({}, {"radius": 100}, {"radius": 200}) if way == "auto" else ({},):
+                try:
+                    r = actor.route({"locations": [{"lat": a, "lon": b, **more}, {"lat": c, "lon": d, **more}], "costing": way})
+                    found[way][-1] = (r if isinstance(r, dict) else json.loads(r))["trip"]["summary"]["time"] / 60
+                    break
+                except RuntimeError:
+                    pass
     return found
 
 
@@ -368,14 +374,32 @@ def compare_app(new, old, tool, today, expected=(), like=()):
 # All of it
 
 def first_roads(new):
-    """Without an older map to compare with, most trips need a way."""
-    found, trips = [], pairs(towns(new))
+    """Without an older map to compare with, most trips need a way. The few without one are worth knowing."""
+    problems, notes, trips = [], [], pairs(towns(new))
     if not trips:
-        return found
+        return problems, notes
     for way, minutes in drive(os.path.join(new, FILES["directions"]), trips).items():
-        lost = sum(m is None for m in minutes)
-        if lost > 0.25 * len(trips):  # Islands have some
-            found.append(f"{lost} of {len(trips)} test trips have no way for a {way}")
+        lost = [f"{a[0]} to {b[0]}" for (a, b), m in zip(trips, minutes) if m is None]
+        if lost:  # Islands have some
+            (problems if len(lost) > 0.25 * len(trips) else notes).append(f"{len(lost)} of {len(trips)} test trips have no way for a {way}, such as {', '.join(lost[:3])}")
+    return problems, notes
+
+
+def borders(info, others):
+    """The main roads that only one of two neighbors has at their border, so that long drives end there. `info` is a map's
+    manifest, and `others` has those of other maps by their ID, all from the same days."""
+    import crossings
+    main, found = {crossings.ROADS.index(r) for r in crossings.MAIN - {"ferry"}}, []  # Two maps may cut a ferry's way apart at sea
+    points = lambda a, b: [p for p in (a.get("crossings") or {}).get("points", []) if p[0] == b["id"] and p[1] in main]
+    apart = lambda p, q: math.hypot(p[3] - q[3], (p[4] - q[4]) * math.cos(math.radians(p[3]))) * 111_200
+    for id, other in others.items():
+        if id == info["id"]:
+            continue
+        mine, theirs = points(info, other), points(other, info)
+        for a, b, here, there in ((mine, theirs, info, other), (theirs, mine, other, info)):
+            lost = [p for p in a if not any(apart(p, q) < SAME_PLACE for q in b)]
+            if lost:
+                found.append(f"{len(lost)} main road{'s' if len(lost) > 1 else ''} from {here['name']} into {there['name']} {'are' if len(lost) > 1 else 'is'} only in {here['name']}'s map, such as the {crossings.ROADS[lost[0][1]]} at {lost[0][3]:.5f}, {lost[0][4]:.5f}")
     return found
 
 
@@ -411,7 +435,9 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     elif "directions" in info["sizes"] and "articles" not in info["sizes"]:
         notes.append("it has no articles")
     if not before and "directions" in info["sizes"]:
-        problems += first_roads(new)
+        found = first_roads(new)
+        problems += found[0]
+        notes += found[1]
     for p in old_parts:
         if p == "timetable":
             continue  # It gets smaller each day until the operators publish more
