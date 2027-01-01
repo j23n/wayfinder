@@ -227,7 +227,7 @@ class Run:
         try:
             pictures.ranks(today=self.today)  # Once, and not for each map
         except (OSError, ValueError) as e:
-            self.say(f"{country}: there may be no pictures. {e}", look=True)
+            self.say(f"{country}: there may be no pictures, and no main sights on the map. {e}", look=True)
         if self.stored_articles and self.stored_pictures:
             return
         try:

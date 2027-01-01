@@ -57,6 +57,8 @@ class TestMains(unittest.TestCase):
         self.assertFalse(mains.is_main("station", {"P31=Q928830"}))
         self.assertTrue(mains.is_main("station", {"P31=Q928830", "P31=Q55488"}))
         self.assertTrue(mains.is_main("station", set()))
+        self.assertFalse(mains.is_main("station", set(), True))
+        self.assertTrue(mains.is_main("station", {"P31=Q55488"}, True))
 
     def test_a_neighborhood_has_no_sign_that_needs_room(self):
         self.assertEqual(self.choose(sight=(300_000, "attraction", ROME), quarter=(20_000, "place:quarter", ROME), other=(16_000, "place:suburb", east(50, 11))), {"sight": 10, "quarter": 11, "other": 12})
@@ -67,23 +69,30 @@ class TestMains(unittest.TestCase):
 
     def test_finds_them_in_the_places(self):
         rows = [("n1", "Roma Termini", "station", ROME), ("n2", "Termini", "station", (41.95, 12.6)), ("r3", "Trastevere", "place:neighbourhood", (41.88, 12.47)),
-                ("w4", "Somebody's house", "attraction", (41.7, 12.2)), ("w5", "Terme di Caracalla", "ruins", (41.878, 12.492)), ("w6", "Ospedale", "hospital", (41.6, 12.2))]
+                ("w4", "Somebody's house", "attraction", (41.7, 12.2)), ("w5", "Terme di Caracalla", "ruins", (41.878, 12.492)), ("w6", "Ospedale", "hospital", (41.6, 12.2)),
+                ("w7", "Castello", "castle", (41.5, 12.2)), ("r8", "Birreria", "attraction", (41.5, 12.9)), ("r9", "Piazza Navona", "place:square", (41.899, 12.473))]
         with tempfile.TemporaryDirectory() as folder:
             path, store = (os.path.join(folder, name) for name in ("places.sqlite", "store.sqlite"))
             with contextlib.closing(sqlite3.connect(path)) as db:
-                db.executescript("CREATE TABLE place(id INTEGER PRIMARY KEY, osm TEXT, name TEXT, kind TEXT, lat REAL, lon REAL); CREATE TABLE article(wikidata TEXT PRIMARY KEY, place INTEGER)")
+                db.executescript("CREATE TABLE place(id INTEGER PRIMARY KEY, osm TEXT, name TEXT, kind TEXT, lat REAL, lon REAL, tags TEXT); CREATE TABLE article(wikidata TEXT PRIMARY KEY, place INTEGER)")
                 for i, (osm, name, kind, at) in enumerate(rows, 1):
-                    db.execute("INSERT INTO place VALUES(?,?,?,?,?,?)", (i, osm, name, kind, *at))
+                    db.execute("INSERT INTO place VALUES(?,?,?,?,?,?,?)", (i, osm, name, kind, *at, '{"access":"private"}' if name == "Castello" else ""))
                     db.execute("INSERT INTO article VALUES(?,?)", (f"Q{i}", i))
                 db.commit()
             with pictures.store(store) as db:
                 # An entry about a person
                 db.execute("INSERT INTO entry(wikidata, day, claims) VALUES('Q4', '2027-01-01', ?)", ("P31=Q5",))
                 db.commit()
-            found = mains.find(path, metro={"n2"}, views={f"Q{i}": 100_000 for i in range(1, 7)}, store=store)
-            self.assertEqual({m["osm"]: m["from"] for m in found}, {"n1": 10, "r3": 11, "w5": 10})
+            asked = set()
+
+            def ask(params):
+                asked.update(ids := params["ids"].split("|"))
+                return {id: {"claims": {"P159": []} if id == "Q8" else {"P625": []}} for id in ids}
+            found = mains.find(path, metro={"n2"}, views={f"Q{i}": 100_000 for i in range(1, 10)}, store=store, ask=ask)
+            self.assertEqual(asked, {"Q1", "Q2", "Q3", "Q5", "Q8", "Q9"})
+            self.assertEqual({m["osm"]: m["from"] for m in found}, {"n1": 10, "r3": 11, "w5": 10, "r9": 12})
             self.assertEqual({m["known"] for m in found}, {50})
-            self.assertEqual(mains.lua(found), 'MAIN={["n1"]=true,["r3"]=true,["w5"]=true}\n')
+            self.assertEqual(mains.lua(found), 'MAIN={["n1"]=true,["w5"]=true}\nMAIN_NAMES={["r3"]=true,["r9"]=true}\n')
 
             mains.write_layers(found, folder, drawn=["n1"])
             layers = {}

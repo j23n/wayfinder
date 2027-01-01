@@ -69,10 +69,15 @@ def ranks(path=RANKS, today=None):
         print("  downloading QRank", flush=True)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         part = f"{path}.{os.getpid()}.part"  # Several maps may be built at once
-        with urllib.request.urlopen(urllib.request.Request(SOURCE, headers={"User-Agent": AGENT}), timeout=300) as a, open(part, "wb") as b:
-            for piece in iter(lambda: a.read(1 << 20), b""):
-                b.write(piece)
-        os.replace(part, path)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(SOURCE, headers={"User-Agent": AGENT}), timeout=300) as a, open(part, "wb") as b:
+                for piece in iter(lambda: a.read(1 << 20), b""):
+                    b.write(piece)
+            os.replace(part, path)
+        except OSError as e:
+            if not os.path.exists(path):
+                raise
+            print(f"  LOOK: QRank can't be reached, so the old file is used. {e}", flush=True)
     return path
 
 

@@ -2,7 +2,7 @@
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
 -- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has,
 -- and BOATS the ways of the ferries whose lines the layer "railway" has.
--- MAIN has the main sights, stations and neighborhoods, if the build knows them. The files of mains.py have those.
+-- MAIN has the main sights and stations and MAIN_NAMES the main neighborhoods and squares, if the build knows them. The files of mains.py have those.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
 node_keys = { "amenity", "shop", "tourism", "historic", "leisure", "natural", "place", "railway", "highway",
@@ -95,7 +95,7 @@ end
 function node_function()
   local place = Find("place")
   local name = Find("name")
-  if place ~= "" and PLACE_ZOOM[place] and name ~= "" and not (MAIN and MAIN["n" .. Id()]) then
+  if place ~= "" and PLACE_ZOOM[place] and name ~= "" and not (MAIN_NAMES and MAIN_NAMES["n" .. Id()]) then
     Layer("place", false)
     Attribute("class", place)
     Attribute("name", name)

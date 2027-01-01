@@ -26,9 +26,11 @@
     "main_poi_10":   { "minzoom": 10, "maxzoom": 14, "source": "mains-poi-10.geojson", "source_columns": ["kind", "group", "name", "rank", "osm", "dot", "from", "known"], "write_to": "poi" },
     "main_poi_11":   { "minzoom": 11, "maxzoom": 14, "source": "mains-poi-11.geojson", "source_columns": ["kind", "group", "name", "rank", "osm", "dot", "from", "known"], "write_to": "poi" },
     "main_poi_12":   { "minzoom": 12, "maxzoom": 14, "source": "mains-poi-12.geojson", "source_columns": ["kind", "group", "name", "rank", "osm", "dot", "from", "known"], "write_to": "poi" },
+    "main_poi_13":   { "minzoom": 13, "maxzoom": 14, "source": "mains-poi-13.geojson", "source_columns": ["kind", "group", "name", "rank", "osm", "dot", "from", "known"], "write_to": "poi" },
     "main_place_10": { "minzoom": 10, "maxzoom": 14, "source": "mains-place-10.geojson", "source_columns": ["class", "name", "rank", "people", "from", "known"], "write_to": "place" },
     "main_place_11": { "minzoom": 11, "maxzoom": 14, "source": "mains-place-11.geojson", "source_columns": ["class", "name", "rank", "people", "from", "known"], "write_to": "place" },
     "main_place_12": { "minzoom": 12, "maxzoom": 14, "source": "mains-place-12.geojson", "source_columns": ["class", "name", "rank", "people", "from", "known"], "write_to": "place" },
+    "main_place_13": { "minzoom": 13, "maxzoom": 14, "source": "mains-place-13.geojson", "source_columns": ["class", "name", "rank", "people", "from", "known"], "write_to": "place" },
     "number":   { "minzoom": 14, "maxzoom": 14 }
   },
   "settings": {

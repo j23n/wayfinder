@@ -219,12 +219,13 @@ def ground(osm, area, work):
     print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
 
 
-def main_places(path, metro):
-    """What mains.py finds in a map's places.sqlite. `metro` are the stations without trains. Without it, the app shows all stations and no sights when someone zooms out."""
+def main_places(path, metro, fetches):
+    """What mains.py finds in a map's places.sqlite. `metro` are the stations without trains. Without what it finds, the app shows all stations and no sights when someone zooms out."""
+    import articles
     import mains
     try:
         if os.path.exists(path):
-            return mains.find(path, metro)
+            return mains.find(path, metro, ask=articles.wikidata if fetches else None)
         error = "It has no places.sqlite yet"
     except (OSError, EOFError, ValueError) as e:
         error = e
@@ -343,7 +344,7 @@ def main():
         if "railways" in a.only:
             railways.build(lines, area, path("railways"))
         if "map" in a.only:
-            build_map(osm, area, path("map"), work, a.cores, lines, main_places(path("places"), lines.metro))
+            build_map(osm, area, path("map"), work, a.cores, lines, main_places(path("places"), lines.metro, not a.stored_pictures))
     if "directions" in a.only:
         build_directions(osm, area, path("directions"), work, a.cores)
     crossed = None
