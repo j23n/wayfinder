@@ -148,6 +148,7 @@ def look_up(db, ids, today, ask=articles.wikidata):
 
 def load(url, timeout=120):
     for wait in (2, 15, 60, 120, 300, None):
+        error = None
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=timeout) as r:
                 return r.read()
@@ -156,10 +157,11 @@ def load(url, timeout=120):
                 return None
             if e.code not in (429, 500, 502, 503, 504) or wait is None:
                 raise Failed(e.code, f"Wikimedia Commons answers {e.code}") from None
+            error = e
         except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 raise Failed(0, f"Wikimedia Commons can't be reached: {type(e).__name__}") from None
-        time.sleep(wait)
+        articles.pause(wait, error)
 
 
 def plain(text):
