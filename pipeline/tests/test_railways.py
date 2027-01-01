@@ -43,7 +43,7 @@ class World:
         return self
 
     def map(self):
-        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}))
+        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}, set()))
 
 
 def at(step, lon=12.05):

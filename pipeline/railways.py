@@ -93,16 +93,16 @@ def is_line(tags):
 
 def read(osm):
     """The lines' relations, by ID with their tags and members, the ways with their points, the stops with their names and
-    points, the stations by their IDs, and the names of cities."""
+    points, the stations by their IDs, the names of cities, and the IDs of the stations where no trains stop, only a metro."""
     import osmium
     relations = {}
     for r in osmium.FileProcessor(osm, osmium.osm.RELATION).with_filter(osmium.filter.TagFilter(("type", "route"))):
         if is_line(r.tags):
             relations[r.id] = dict(r.tags), [(m.type, m.ref, m.role) for m in r.members]
     wanted = {kind: {ref for _, members in relations.values() for k, ref, _ in members if k == kind} for kind in "nw"}
-    ways, stops, stations, cities = {}, {}, {}, set()
+    ways, stops, stations, cities, metro = {}, {}, {}, set(), set()
     if not relations:
-        return relations, ways, stops, stations, cities
+        return relations, ways, stops, stations, cities, metro
     for o in osmium.FileProcessor(osm, osmium.osm.NODE | osmium.osm.WAY).with_locations("sparse_mem_array"):
         is_way, t = o.is_way(), o.tags
         is_station = t.get("railway") in STATION
@@ -115,11 +115,14 @@ def read(osm):
             continue
         middle = (sum(p[0] for p in line) / len(line), sum(p[1] for p in line) / len(line))
         if is_station and t.get("name"):
-            stations[("w" if is_way else "n") + str(o.id)] = t["name"], middle
+            id = ("w" if is_way else "n") + str(o.id)
+            stations[id] = t["name"], middle
+            if (t.get("station") == "subway" or t.get("subway") == "yes") and t.get("train") != "yes" and t.get("light_rail") != "yes":
+                metro.add(id)
         stops["w" if is_way else "n", o.id] = t.get("name"), middle
         if is_way and len(line) > 1 and t.get("railway") in TRACKS:
             ways[o.id] = line
-    return relations, ways, stops, stations, cities
+    return relations, ways, stops, stations, cities, metro
 
 
 # Names
@@ -287,7 +290,7 @@ class Map:
     """All lines of an area, as they are on the map."""
 
     def __init__(self, osm_data):
-        self.relations, ways, self.stops, self.places, self.cities = osm_data
+        self.relations, ways, self.stops, self.places, self.cities, self.metro = osm_data
         self.name_stops()
         tracks = {id: parts for id in self.relations if (parts := track(id, self.relations, ways))}
         points = [p for parts in tracks.values() for part in parts for p in part]

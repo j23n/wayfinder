@@ -1,6 +1,7 @@
 -- Turns OpenStreetMap into Wayfinder's map tiles. App/Resources/Style/style.json draws these layers.
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
 -- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has.
+-- MAIN has the main sights, stations and neighborhoods, if the build knows them. The files of mains.py have those.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
 node_keys = { "amenity", "shop", "tourism", "historic", "leisure", "natural", "place", "railway", "highway",
@@ -75,6 +76,7 @@ local function poi(prefix)
   if Find("access") == "private" or Find("access") == "no" then return end
   -- Bologna's porticoes are protected too, in many small pieces
   if k.id == "reserve" and prefix ~= "n" and Area() < 50000 then return end
+  if MAIN and MAIN[prefix .. Id()] then return end
   local rank = k.rank
   if Find("wikidata") ~= "" then rank = rank - 1 end
   LayerAsCentroid("poi")
@@ -84,13 +86,15 @@ local function poi(prefix)
   AttributeNumeric("rank", rank)
   Attribute("osm", prefix .. Id())
   if DOTS[prefix .. Id()] then Attribute("dot", "1") end
+  -- When someone zooms out, only the main ones of the stations are on the map
+  if MAIN and rank <= 1 then AttributeNumeric("from", 13) end
   if rank <= 1 then MinZoom(10) elseif rank <= 3 then MinZoom(13) else MinZoom(14) end
 end
 
 function node_function()
   local place = Find("place")
   local name = Find("name")
-  if place ~= "" and PLACE_ZOOM[place] and name ~= "" then
+  if place ~= "" and PLACE_ZOOM[place] and name ~= "" and not (MAIN and MAIN["n" .. Id()]) then
     Layer("place", false)
     Attribute("class", place)
     Attribute("name", name)
@@ -160,6 +164,8 @@ end
 function way_function()
   local highway, waterway, railway = Find("highway"), Find("waterway"), Find("railway")
   local closed = IsClosed()
+  local shape = Find("type")
+  local prefix = (shape == "multipolygon" or shape == "boundary") and "r" or "w"
 
   -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
   local refs, mode, order, cycle, mtb, hike, hikes = { bus = {}, rail = {} }, nil, 9, nil, nil, nil, {}
@@ -286,7 +292,7 @@ function way_function()
       LayerAsCentroid("place"); Attribute("class", "lake"); Attribute("name", Find("name")); AttributeNumeric("rank", 6); AttributeNumeric("people", 0); MinZoom(12)
     end
     -- The basin of a fountain, or a lake to swim in
-    if kind_in(KIND_KEYS, KIND_RULES) then poi(Find("type") == "multipolygon" and "r" or "w") end
+    if kind_in(KIND_KEYS, KIND_RULES) then poi(prefix) end
     return
   end
 
@@ -322,5 +328,5 @@ function way_function()
       MinZoom(a > 3000000 and 7 or (a > 400000 and 9 or (a > 60000 and 11 or 13)))
     end
   end
-  if closed or Find("type") == "multipolygon" then poi(Find("type") == "multipolygon" and "r" or "w") end
+  if closed or Find("type") == "multipolygon" then poi(prefix) end
 end
