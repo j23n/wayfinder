@@ -208,6 +208,14 @@ final class TourTests: XCTestCase {
         picture("14-start-on-another-map")
         gordes.tap()
         picture("14-across-maps", after: 4)
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH ': Gordes'")).firstMatch.tap()
+        app.textFields["Start from"].typeText("Florence")
+        let florence = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Firenze'")).firstMatch
+        XCTAssertTrue(florence.waitForExistence(timeout: 10))
+        florence.tap()
+        // The page with the maps already looked for a list, and the tests have none
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
+        picture("14-a-map-is-missing")
     }
 
     @MainActor func testDepartures() {

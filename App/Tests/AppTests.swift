@@ -433,6 +433,14 @@ import WayfinderKit
         #expect(m.area?.id == "bologna" && gordes.contains(end))
         m.choose(.to)
         #expect(m.knownPlaces.contains { $0.id == near.id })
+        // A town without a map can be the end, but not a stop on the way
+        m.spotQuery = "Florence"
+        try await wait { !m.isSearchingSpot && m.spotHits.first?.place.name == "Firenze" }
+        m.back()
+        m.choose(.newStop)
+        m.spotQuery = "Florence"
+        try await wait { !m.isSearchingSpot }
+        #expect(!m.spotHits.contains { $0.place.name == "Firenze" && !m.hasMap(at: $0.place.coordinate) })
     }
 
     /// Someone in Bologna who looks at Gordes still starts where they are.

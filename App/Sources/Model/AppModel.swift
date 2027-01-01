@@ -209,6 +209,8 @@ final class AppModel {
         if !query.isEmpty { search() }
         walksFrom = nil
         findWalks(to: walkTargets)
+        // The map that the way needed may be there now
+        if screen == .directions { findWays() }
     }
 
     /// The person moved the map.
@@ -798,6 +800,8 @@ final class AppModel {
         case looking
         case found([Trip])
         case failed(DirectionsProblem)
+        /// The best way needs maps that aren't on this device. There may be trips that do without them.
+        case needs([Catalog.Map], without: [Trip])
         /// It leads from or to where the person is, and that isn't known.
         case noLocation
     }
@@ -819,6 +823,12 @@ final class AppModel {
         if case .place(let p) = end { return p }
         return located.map { .point($0, name: "Your location") }
     }
+
+    /// The places on the way that no downloaded map has.
+    var unmapped: [Place] { ends.compactMap(place).filter { !hasMap(at: $0.coordinate) } }
+
+    /// Whether the timetables of the maps along the way end before a time.
+    func isPastTimetables(_ time: Date) -> Bool { ends.compactMap(place).contains { library.pack(at: $0.coordinate)?.timetable?.isPast(time) == true } }
 
     /// What the person would change with the end at an index.
     func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
@@ -927,25 +937,28 @@ final class AppModel {
         let text = spotQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard case .choose(let spot) = screen, !text.isEmpty, !library.packs.isEmpty else { spotHits = []; isSearchingSpot = false; return }
         isSearchingSpot = true
-        let origin = center, zone = zone, all = MapSearch(library.packs.map(\.places))
-        // A stop is near the way, so the map with the way has it
-        let way = spot.isStop ? trip?.path : nil, onWay = way?.points.first.flatMap(library.pack(at:))?.places
+        let origin = center, zone = zone, all = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info)
+        let way = spot.isStop ? trip?.path : nil
         searchingSpot = Task {
             let found = await Self.off {
-                if let way, let onWay { return onWay.search(text, along: way, zone: zone, guess: Guesser.kinds) }
-                return all.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+                if let way { return all.search(text, along: way, zone: zone, guess: Guesser.kinds) }
+                let found = all.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+                // A town without a map can't be on the way, but it can be where the way leads once its map is there
+                if Task.isCancelled || spot.isStop { return found }
+                return Towns.world?.add(to: found, asked: text, reading: all.read(text, from: origin), from: origin, outside: maps) ?? found
             }
             guard !Task.isCancelled else { return }
-            spotHits = withOwnNames(found, asked: text, onMaps: true)
+            spotHits = withOwnNames(found, asked: text, onMaps: spot.isStop)
             findWalks(to: spotHits.map(\.place))
             isSearchingSpot = false
         }
     }
 
-    /// The last places and the saved ones that a map has and the way doesn't.
+    /// The last places and the saved ones that the way doesn't have. A stop has to be on a map.
     var knownPlaces: [Place] {
         var seen = Set(ends.compactMap { place(of: $0)?.id })
-        return (settings.recents.places + store.saved.all.map(\.place)).filter { hasMap(at: $0.coordinate) && seen.insert($0.id).inserted }.prefix(20).map { $0 }
+        let needsMap = if case .choose(let spot) = screen { spot.isStop } else { true }
+        return (settings.recents.places + store.saved.all.map(\.place)).filter { (!needsMap || hasMap(at: $0.coordinate)) && seen.insert($0.id).inserted }.prefix(20).map { $0 }
     }
 
     /// "Café, 90 m from your route" for a stop, and how far it is for an end.
@@ -1033,7 +1046,24 @@ final class AppModel {
     }
 
     private func answer(_ question: DirectionsEngine.Question) async -> Way {
-        do { return .found(try await engine.trips(question, in: library.packs)) } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
+        do {
+            let others = downloads.others, answer = try await engine.answer(question, in: library.packs, others: others.map(\.info))
+            let missing = answer.missing.compactMap { id in others.first { $0.id == id } }
+            return missing.isEmpty ? .found(answer.trips) : .needs(missing, without: answer.trips)
+        } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
+    }
+
+    /// Gets the list of maps, and looks again for the ones that the way needs.
+    func lookForMaps() async {
+        await downloads.load()
+        if screen == .directions, !downloads.couldNotLoad { findWays() }
+    }
+
+    /// Shows the way that does without the maps that the best one needs.
+    func goWithoutMoreMaps() {
+        guard case .needs(_, let trips)? = ways[settings.mode], !trips.isEmpty else { return }
+        ways[settings.mode] = .found(trips)
+        showTrip()
     }
 
     private func showTrip() {
@@ -1198,7 +1228,9 @@ final class AppModel {
         isAskingAgain = true
         passedBefore = passed
         Task {
-            let way = await answer(question)
+            var way = await answer(question)
+            // On the way, nobody waits for a download
+            if case .needs(_, let trips) = way { way = trips.isEmpty ? .failed(.outside) : .found(trips) }
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
