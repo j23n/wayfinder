@@ -39,10 +39,11 @@ def region(name, west, east, **more):
 WEST, EAST = region("west", 0, 1), region("east", 1, 2)
 
 
-def gtfs(path, lines, last="20271231", metros=(), metros_end=None, agency="Blue Bus", kind=3):
+def gtfs(path, lines, last="20271231", metros=(), metros_end=None, agency="Blue Bus", kind=3, number="", late=0):
     """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop.
 
-    `metros` are metro lines. They and the buses at 5 run until `metros_end`.
+    `metros` are metro lines. They and the buses at 5 run until `metros_end`. A train at 8 has a `number` such as "ICE 2{}",
+    which is ICE 28 then, and leaves `late` minutes after the hour.
     """
     stops, times, trips, shapes = {}, [], [], []
     for name, places, hours in lines:
@@ -50,13 +51,13 @@ def gtfs(path, lines, last="20271231", metros=(), metros_end=None, agency="Blue 
             stops[f"s{x}"] = f"s{x},Stop {x},0.5,{x}"
         shapes += [f"{name},0.5,{places[0] + (places[-1] - places[0]) * i / 100},{i}" for i in range(101)]
         for h in hours:
-            trips.append(f"{name},{'short' if name in metros or h == 5 else 'daily'},{name}-{h},{name}")
-            times += [f"{name}-{h},{h:02}:{10 * i:02}:00,{h:02}:{10 * i:02}:00,s{x},{i}" for i, x in enumerate(places)]
+            trips.append(f"{name},{'short' if name in metros or h == 5 else 'daily'},{name}-{h},{name},{number.format(h)}")
+            times += [f"{name}-{h},{h:02}:{10 * i + late:02}:00,{h:02}:{10 * i + late:02}:00,s{x},{i}" for i, x in enumerate(places)]
     with zipfile.ZipFile(path, "w") as z:
         for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", [f"a,{agency},http://x,Europe/Rome"]),
                                  ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},{1 if n in metros else kind}" for n, *_ in lines]),
                                  ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}", f"short,1,1,1,1,1,1,1,20260101,{metros_end or last}"]),
-                                 ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id", trips),
+                                 ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id,trip_short_name", trips),
                                  ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", times), ("shapes", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", shapes)):
             z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
     return path
@@ -217,7 +218,7 @@ class Transit(Case):
         last = {s: max(d for x, d in days if x == s) for s, _ in days}
         # The bus on the metro's service ends as its operator says
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
-        self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
+        self.assertIn("M,metro:short,M-8,M,,0", self.read("out", "west", "city.zip", "trips.txt"))
 
     def test_a_small_operator_that_ends_early_says_nothing_about_the_map(self):
         for name, trips, kind, ends in (("few", 20, 3, None), ("many", 5, 3, "2027-03-01"), ("metro", 20, 1, "2027-03-01")):
@@ -417,6 +418,22 @@ class Versions(Case):
         lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
         found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at in (("1", lines[0][1]), ("X", lines[1][1]))], agency="Red Train", kind=2)
         self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "X-10", "X-13", "X-8"])  # One stop alone is no proof
+
+    def test_shows_a_train_once_that_has_another_line_in_each_file(self):
+        def left(number, at=(0.3, 0.32), late=0):
+            others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
+            transit.split(gtfs(self.at("de.zip"), [*others, ("IC 91", [0.3, 0.32], [8, 10, 12])], agency="German Trains", kind=2, number="0000{}"), "de", [WEST, EAST], self.at("out"), TODAY)
+            transit.split(gtfs(self.at("at.zip"), [("ICE", list(at), [8, 10])], agency="Austrian Trains", kind=2, number=number, late=late), "at", [WEST, EAST], self.at("out"), TODAY)
+            found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+            return sorted(t for f in found.values() for t, days in self.left(f).items() if days and t.startswith("IC"))
+        german = ["IC 91-10", "IC 91-12", "IC 91-8"]
+        self.assertEqual(left("ICE {}"), german)
+        # One file's stop is at another end of the station, or its time is a minute off
+        self.assertEqual(left("ICE {}", at=(0.304, 0.324)), german)
+        self.assertEqual(left("ICE {}", late=1), german)
+        # Two trains that leave together, or the next one a minute later, and a train without a number
+        for number, late in (("ICE 7{}", 0), ("ICE 7{}", 1), ("ICE {}", 3), ("", 0)):
+            self.assertEqual(left(number, late=late), [*german, "ICE-10", "ICE-8"])
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
