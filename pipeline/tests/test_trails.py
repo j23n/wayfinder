@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 import numpy as np
+from shapely.geometry import box
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import trails
@@ -54,6 +55,14 @@ class Lines(unittest.TestCase):
         self.assertIsNone(trails.whole([up(0, 10), [(12.05 + STEP * i, 41.005) for i in range(9)]]))
         ring = [(12.05, 41.0), (12.06, 41.0), (12.06, 41.01), (12.05, 41.0)]
         self.assertIsNone(trails.whole([ring, [(x, y + 0.02) for x, y in ring]]))
+
+    def test_keeps_the_only_part_on_the_map(self):
+        # Most of the trail, and a short part far from it
+        ways = {1: (up(0, 50), {}), 2: (up(90, 93), {})}
+        relations = {7: route("w1", "w2")}
+        self.assertEqual(len(trails.Trails(relations, ways).line(7)[0]), 1)
+        here = box(12.0, 41.085, 12.1, 41.1)
+        self.assertEqual(len(trails.Trails(relations, ways, here).line(7)[0]), 2)
 
     def test_only_the_short_way_around_a_roundabout(self):
         ring = [(0, 0), (1e-4, 0), (2e-4, 1e-4), (1e-4, 2e-4), (0, 2e-4), (-1e-4, 1e-4), (0, 0)]

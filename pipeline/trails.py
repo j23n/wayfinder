@@ -319,12 +319,14 @@ def read(osm):
 
 
 class Trails:
-    def __init__(self, relations, ways):
-        self.relations, self.ways = relations, ways
+    def __init__(self, relations, ways, inside=None):
+        """`inside` is the map's area, prepared."""
+        self.relations, self.ways, self.inside = relations, ways, inside
 
     @functools.lru_cache(None)
     def line(self, id, depth=0):
         """The parts of a trail's line, and whether some of it isn't in the file."""
+        from shapely.geometry import LineString
         pieces, ways, is_cut = [], [], False
         for kind, ref in self.relations[id][1]:
             if kind == "w":
@@ -342,6 +344,9 @@ class Trails:
                 is_cut = True
         parts = [p for p in join(pieces + rounds(ways)) if length(p) > 1]
         one = whole(parts) if len(parts) > 1 else None
+        # It may leave out a short part, but not the only one on this map
+        if one and self.inside and not self.inside.intersects(LineString(one)):
+            one = None
         return [one] if one else parts, is_cut
 
     @functools.lru_cache(None)
@@ -407,7 +412,7 @@ def build(osm, area, out_path, fetch):
     from shapely.geometry import MultiLineString, box
     from shapely.prepared import prep
     inside = prep(area.get("border") or box(*area["bbox"]))
-    trails, heights = Trails(*read(osm)), Heights(fetch)
+    trails, heights = Trails(*read(osm), inside), Heights(fetch)
     if os.path.exists(out_path):
         os.remove(out_path)
     db = sqlite3.connect(out_path)
