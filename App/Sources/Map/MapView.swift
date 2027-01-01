@@ -18,7 +18,7 @@ struct MapView: UIViewRepresentable {
     let isGuiding: Bool
     /// Without places and house numbers, so that a route stands out.
     let isPlain: Bool
-    /// Without the other lines of the public transport layer, so that one stands out.
+    /// With the other lines of the public transport layer pale, so that one stands out.
     let isFaded: Bool
     let showsBusLines: Bool
 
@@ -167,7 +167,17 @@ struct MapView: UIViewRepresentable {
             if !showsBusLines || isFaded { style.layer(withIdentifier: "overlay-transit-bus")?.isVisible = false }
             // The names and signs of the other lines would be above the one that the person chose
             for id in ["overlay-transit-badge", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
-            style.layer(withIdentifier: "transit-fade")?.isVisible = isFaded
+            // So they're pale then, and the map below them stays as clear as without the layer: people look where the line goes
+            // Once hidden, the light cover would only come back when the map moves, so it's always there, without color
+            let wash = style.layer(withIdentifier: "overlay-transit-wash") as? MLNBackgroundStyleLayer
+            wash?.isVisible = true
+            wash?.backgroundOpacity = NSExpression(forConstantValue: hasLines && !isFaded ? 0.45 : 0)
+            for (id, usual) in [("rail", 0.8), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
+                let layer = style.layer(withIdentifier: "overlay-transit-" + id) as? MLNLineStyleLayer
+                layer?.lineOpacity = NSExpression(forConstantValue: isFaded ? 0.3 : usual)
+                // The round ends of a line's short pieces lie on each other, which shows as dark dots in a pale one. The links are dots
+                if id != "link", id != "rail" { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
+            }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
             for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
