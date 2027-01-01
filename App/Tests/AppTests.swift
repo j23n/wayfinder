@@ -355,7 +355,7 @@ import WayfinderKit
         stand(m, at: Coordinate(lat: 44.49381, lon: 11.34293))
         let airport = Place.point(Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport")
         m.directions(to: airport)
-        try await wait { m.trip != nil }
+        try await wait { m.trip != nil && m.ways[.walk] != .looking }
         let first = try #require(m.trip?.leave)
         #expect(m.leaving == nil && first > Date().addingTimeInterval(-60))
         // In two days, at the same time
@@ -455,6 +455,15 @@ import WayfinderKit
         m.set(.to, to: .place(.point(bologna.moved(900, bearing: 100), name: "Near")))
         try await wait { m.trip != nil }
         #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
+    }
+
+    /// The map on screen may be another one than those of the trip.
+    @Test func namesTheTimetableThatEnded() throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")), last = try #require(bologna.timetable?.last)
+        m.look(at: try #require(m.library.pack("gordes")))
+        let there = Place.point(bologna.info.start.coordinate, name: "There")
+        #expect(m.endedTimetable(at: [there], before: .distantFuture) == last)
+        #expect(m.endedTimetable(at: [there], before: .distantPast) == nil && m.endedTimetable(at: [], before: .distantFuture) == nil)
     }
 
     @Test func remembersSearchesThatFoundSomething() async throws {

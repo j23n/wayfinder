@@ -867,8 +867,10 @@ final class AppModel {
     /// The places on the way that no downloaded map has.
     var unmapped: [Place] { ends.compactMap(place).filter { !hasMap(at: $0.coordinate) } }
 
-    /// Whether the timetables of the maps along the way end before a time.
-    func isPastTimetables(_ time: Date) -> Bool { ends.compactMap(place).contains { library.pack(at: $0.coordinate)?.timetable?.isPast(time) == true } }
+    /// The last day of the timetables at some places, the first one to end, when it's before a time.
+    func endedTimetable(at places: [Place], before time: Date) -> String? {
+        places.compactMap { library.pack(at: $0.coordinate)?.timetable }.filter { $0.isPast(time) }.compactMap(\.last).min()
+    }
 
     /// What the person would change with the end at an index.
     func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
