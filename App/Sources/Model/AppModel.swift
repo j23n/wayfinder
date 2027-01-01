@@ -1072,6 +1072,8 @@ final class AppModel {
         settings.mode = mode
         departure = 0
         showTrip()
+        // The engine is still busy with others
+        if ways[mode] == .looking { look(for: TravelMode.allCases.filter { ways[$0] == .looking }) }
     }
 
     func choose(_ options: RouteOptions) {
@@ -1118,8 +1120,13 @@ final class AppModel {
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
-        // The engine answers one after another, so the one that the person looks at comes first
-        for mode in only.map({ [$0] }) ?? [settings.mode] + TravelMode.allCases.filter({ $0 != settings.mode }) {
+        look(for: only.map { [$0] } ?? TravelMode.allCases)
+    }
+
+    /// The engine answers one after another, so the mode on screen comes first. The bike is last, because a long ride through
+    /// several maps takes the longest to find.
+    private func look(for modes: [TravelMode]) {
+        for mode in modes.sorted(by: { ($0 != settings.mode ? 1 : 0, $0 == .bike ? 1 : 0) < ($1 != settings.mode ? 1 : 0, $1 == .bike ? 1 : 0) }) {
             finding[mode]?.cancel()
             guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
                 ways[mode] = .noLocation
