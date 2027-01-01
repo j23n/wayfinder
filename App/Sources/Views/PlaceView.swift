@@ -183,7 +183,7 @@ private struct Departures: View {
                     }
                     .frame(minHeight: 42)
                 }
-                if next.contains(where: { model.area?.timetable?.isPast($0.time) == true }) { OldTimetable().padding(.top, 8) }
+                if let time = next.map(\.time).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
             }
         }
         .task(id: place.id) {
@@ -200,10 +200,11 @@ private struct Departures: View {
 
 /// Says that times are those of the last week of a timetable that has ended.
 struct OldTimetable: View {
-    @Environment(AppModel.self) private var model
+    /// Its last day, such as "2027-03-02".
+    let last: String
 
     var body: some View {
-        if let last = model.area?.timetable?.last, let day = try? Date(last, strategy: .iso8601.year().month().day()) {
+        if let day = try? Date(last, strategy: .iso8601.year().month().day()) {
             Text("Some timetables ended in \(day.formatted(.dateTime.month(.wide).year())). Their times are those of their last weeks.").font(.footnote).foregroundStyle(Theme.muted)
         }
     }

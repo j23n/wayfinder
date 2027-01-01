@@ -144,7 +144,7 @@ struct DirectionsView: View {
         if case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
             Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
         }
-        if trips.contains(where: { t in t.leave.map(model.isPastTimetables) ?? false }) { OldTimetable() }
+        if let leave = trips.compactMap(\.leave).max(), let last = model.endedTimetable(at: model.ends.compactMap(model.place), before: leave) { OldTimetable(last: last) }
     }
 }
 
