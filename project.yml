@@ -14,6 +14,7 @@ options:
   createIntermediateGroups: true
   deploymentTarget:
     iOS: "26.0"
+    watchOS: "26.0"
 
 configFiles:
   Debug: App/Config/Project.xcconfig
@@ -67,6 +68,8 @@ targets:
       - package: MapLibre
       - package: ValhallaMobile
         product: Valhalla
+      # Goes into the app, and onto the watch with it.
+      - target: WayfinderWatch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_IDENTIFIER)
@@ -96,6 +99,51 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         # The map and the panel have one look, light, for now.
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
+    postBuildScripts:
+      - name: Build number
+        script: '"$SRCROOT/.apple-ci/build-number.sh"'
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
+
+  # The watch app. It follows a way with the same guidance as the iPhone, which finds the ways (docs/watch.md).
+  WayfinderWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: Watch/Sources
+      - path: Watch/Resources/Assets.xcassets
+      # The Kit itself has nigiri and opening hours, which have no build for the watch.
+      - path: Kit/Sources/WayfinderKit/Format.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Geo.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Guide.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Journey.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Symbols.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Trip.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Wrist.swift
+        group: Watch/Kit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_IDENTIFIER).watchkitapp
+        # The same as the iPhone app's, or the watch doesn't take it.
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        SKIP_INSTALL: "YES"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: Watch/Config/WayfinderWatch.entitlements
+        INFOPLIST_FILE: Watch/Config/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Wayfinder
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Gives you directions from where you are. Your location stays on your watch and your iPhone."
     postBuildScripts:
       - name: Build number
         script: '"$SRCROOT/.apple-ci/build-number.sh"'

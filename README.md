@@ -3,6 +3,7 @@
 Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https://www.openstreetmap.org).
 
 - **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance. A trip can go through several maps, and the app names the ones that are missing. By public transport, you can leave now or at a later time, and always see what leaves next, also when that's tomorrow.
+- **On Apple Watch:** find a place, choose to walk, bike or drive, and feel each turn on your wrist. Your iPhone finds the way, and then the watch guides you alone.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Trails:** hiking, cycling and mountain bike routes with their length, ascent, descent and what is on the way. Tap one on the map or search for "hikes", and follow it with a way back when you leave it. A GPX file that you share with Wayfinder becomes a trail too.
@@ -17,7 +18,7 @@ The app starts with a map of the world and asks you to download the maps you nee
 
 ## Getting the app
 
-On a Mac with Xcode 26 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+On a Mac with Xcode 26 or later, its iOS and watchOS platforms (Xcode’s settings, *Components*) and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 git pull
@@ -31,6 +32,7 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 
 - Dark mode.
 - Add places to OpenStreetMap, or move the ones on it.
+- Public transport and a map on Apple Watch.
 
 The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of its last week and says so.
 
@@ -39,10 +41,11 @@ The timetables are the newest ones that the area's operators had where the pipel
 | Folder | What is in it |
 | --- | --- |
 | `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
+| `Watch` | The watch app ([docs/watch.md](docs/watch.md)) |
 | `TestMaps` | Two maps that the tests use. They aren't in the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
 | `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download. Also collects everyone's reviews once a day ([pipeline/README.md](pipeline/README.md)) |
-| `docs` | The app's website, which signing in for reviews needs, and [how sync works](docs/sync.md) |
+| `docs` | The app's website, which signing in for reviews needs, [how sync works](docs/sync.md) and [how the watch app works](docs/watch.md) |
 
 `make test` tests the Kit on a Mac or on Linux. `make test-app` tests the app in the iOS Simulator and takes pictures of it.
 

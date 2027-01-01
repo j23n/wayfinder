@@ -64,20 +64,7 @@ enum Theme {
     }
 
     /// A kind's group on the map and in lists. The same as in Resources/Style/style.json.
-    static func group(_ name: String) -> Color {
-        switch name {
-        case "food": Color(hex: "C2621F")
-        case "shop": Color(hex: "7A55BD")
-        case "sight": Color(hex: "A06A14")
-        case "culture": Color(hex: "A33380")
-        case "nature": Color(hex: "3A7D3C")
-        case "transport": Color(hex: "456A83")
-        case "transit": transit
-        case "lodging": Color(hex: "247A8A")
-        case "health": Color(hex: "C22F45")
-        default: Color(hex: "66717B")
-        }
-    }
+    static func group(_ name: String) -> Color { Color(hex: GroupColor.hex(name)) }
 }
 
 extension Color {
