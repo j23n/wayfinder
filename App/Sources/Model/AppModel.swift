@@ -898,8 +898,11 @@ final class AppModel {
 
     // MARK: Links from other apps
 
+    @ObservationIgnored private var readingLink: Task<Void, Never>?
+
     /// Opens what another app asks the default navigation app for.
     func open(_ link: MapLink) {
+        readingLink?.cancel()
         showsSettings = false
         editsSaved = nil
         guard guide == nil else {
@@ -910,27 +913,38 @@ final class AppModel {
             return
         }
         goHome()
+        guard !link.texts.isEmpty, let origin else { show(link); return }
+        let maps = MapSearch(library.packs.map(\.places))
+        readingLink = Task {
+            let found = await Self.off { link.texts.reduce(into: [String: Place]()) { $0[$1] = maps.place(at: $1, from: origin) } }
+            // The person may have gone on
+            if !Task.isCancelled, stack == [.home], query.isEmpty, guide == nil { show(link, knowing: found) }
+        }
+    }
+
+    /// - Parameter known: the places at the link's addresses, where that's clear.
+    private func show(_ link: MapLink, knowing known: [String: Place] = [:]) {
+        func place(_ point: MapLink.Point) -> Place? {
+            switch point {
+            case .at(let c, let name): self.place(at: c, name: name)
+            case .text(let text): known[text]
+            }
+        }
         let end: MapLink.Point = switch link { case .place(let p), .directions(_, _, let p): p }
-        // An address may fit several places, so the person chooses
-        guard case .at(let c, let name) = end else {
+        guard let goal = place(end) else {
+            // It may be one of several places, so the person chooses
             if case .text(let text) = end { search(for: text) }
             return
         }
-        let place = place(at: c, name: name)
-        open(place)
+        open(goal)
         guard case .directions(let from, let stops, _) = link else { return }
         // Without a start, directions can't say which maps the trip needs, but the place's page offers the one of the place
-        let start = from.flatMap(self.end)
-        guard hasMap(at: c) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
-        directions(to: place)
-        let between = stops.compactMap(self.end).prefix(Self.mostStops)
-        change(to: [start ?? .here] + Array(between) + [.place(place)])
+        let start = from.flatMap(place).map(End.place)
+        guard hasMap(at: goal.coordinate) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
+        directions(to: goal)
+        let between = stops.compactMap(place).map(End.place).prefix(Self.mostStops)
+        change(to: [start ?? .here] + Array(between) + [.place(goal)])
         if (from != nil && start == nil) || between.count < stops.count { say("The link’s start or a stop is missing here. Add it yourself.") }
-    }
-
-    /// Nil for an address or a name.
-    private func end(_ point: MapLink.Point) -> End? {
-        if case .at(let c, let name) = point { .place(place(at: c, name: name)) } else { nil }
     }
 
     /// A position from a link, with the street it's on.
