@@ -119,7 +119,7 @@ class Run:
         codes = {CODES[r["country"]] for r in chosen}
         done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
-        borders = hashlib.sha256(open(regions.FILE, "rb").read() + b"and trains").hexdigest()
+        borders = hashlib.sha256(open(regions.FILE, "rb").read() + b"and their numbers").hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))

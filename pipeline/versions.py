@@ -8,7 +8,8 @@ others, `choose` finds the ways that the best one also goes, as often, on each d
 has stays, and so do a metro on the weekends or Milan's buses on Wednesdays, when the best file lacks them.
 
 Two operators can share a line, and each file names another one. So of what is left, two trips of one line are the same
-when they leave at most of their stops in the same minutes, whatever their operators are called.
+when they leave at most of their stops in the same minutes, whatever their operators are called. Trains with the
+same number are one at whatever line: the Austrian file says ICE 29, and the German one ICE 91 and 000029.
 """
 import csv
 import datetime
@@ -42,12 +43,13 @@ def tidy(line):
     return re.split(r"[_ /-]", line.strip().upper())[0].lstrip("0")
 
 
-def save(path, ways, lines, dates, hops):
+def save(path, ways, lines, dates, hops, numbers=None):
     """`ways` has each way's number, its network, its group and its trips on each day of the week, `lines` its line, and
     `dates` a bit for each day from today on. The ways of one group differ only in their times. `hops` has a way's place in that list, a stop, the next one and the minute
-    of leaving."""
+    of leaving. `numbers` has those of each way's trains."""
     np.savez(path, ways=np.array(ways, np.int32).reshape(-1, 10), lines=np.array([tidy(x) for x in lines], str),
-             dates=np.frombuffer(b"".join(x.to_bytes(LONG // 8, "little") for x in dates), np.uint8).reshape(-1, LONG // 8), hops=np.array(hops, np.float32).reshape(-1, 6))
+             dates=np.frombuffer(b"".join(x.to_bytes(LONG // 8, "little") for x in dates), np.uint8).reshape(-1, LONG // 8), hops=np.array(hops, np.float32).reshape(-1, 6),
+             numbers=np.array([" ".join(map(str, sorted(x))) for x in numbers or [()] * len(ways)], str))
 
 
 class Hops:
@@ -80,7 +82,7 @@ def choose(files, say=print):
         lat = float(hops[:, 1].mean()) if lat is None else lat
         groups, one, group = np.unique(ways[:, 2], return_index=True, return_inverse=True)
         line = np.array([names.setdefault(x, len(names)) for x in data["lines"].tolist()])
-        every.append({"feed": f["feed"], "ids": ways[:, 0], "group": group, "line": line, "network": ways[:, 1], "modes": [n["mode"] for n in f["networks"]],
+        every.append({"feed": f["feed"], "ids": ways[:, 0], "group": group, "line": line, "numbers": [set(x.split()) for x in data["numbers"].tolist()], "network": ways[:, 1], "modes": [n["mode"] for n in f["networks"]],
                       "day": datetime.date.fromisoformat(f["day"]), "dates": [int.from_bytes(x.tobytes(), "little") for x in data["dates"]], "hops": hops,
                       "rank": [(-(f["networks"][i]["good"] // 7), "_nap-" in f["feed"], -len(ways)) for i in ways[:, 1]]})
         # One way stands for its whole group
@@ -161,34 +163,46 @@ def choose(files, say=print):
         of = out.get(f["feed"], {})
         out[f["feed"]] = {int(w): list(of[g]) for w, g in zip(f["ids"], f["group"].tolist()) if g in of}
     for a, b in itertools.combinations(every, 2):
-        same_trips(a, b, out, dates, meters[:2] / SPOT, say)
+        found = same_trips(a, b, out, dates, meters[:2] / SPOT), same_trips(a, b, out, dates, meters[:2] / STATION, numbers=True)
+        for f, other, n in zip((a, b), (b, a), map(sum, zip(*found))):
+            if n:
+                say(f"{f['feed']}: {n} trips in the next week are left out, because {other['feed']} has the same ones")
     return {feed: ways for feed, ways in out.items() if ways}, dates
 
 
-def same_trips(a, b, out, has, meters, say):
+def same_trips(a, b, out, has, meters, numbers=False):
     """Adds the trips of one line that both files still have to what `choose` leaves out, on the dates that both have them.
-    `meters` has those of a degree, as a part of SPOT."""
+    `meters` has those of a degree, as a part of SPOT or STATION. With `numbers`, it's those of trains that count, and not the line.
+    Returns how many trips each file loses in the next week."""
     from scipy.spatial import cKDTree
     both, begin, sides = np.intersect1d(a["line"], b["line"]), min(a["day"], b["day"]), []
     for f in (a, b):
+        rail = np.array([mode == "train" for mode in f["modes"]] + [False])[f["network"]]
+        fits = rail & np.array([bool(x) for x in f["numbers"]], bool) if numbers else np.isin(f["line"], both) & (f["line"] >= 0)
         gone = [out[f["feed"]].get(w) for w in f["ids"].tolist()]
         masks = {tuple(x): dates_of(x, f["day"], has) for x in gone if x}
         left = [(days & ~masks[tuple(x)] if x else days) << (f["day"] - begin).days for days, x in zip(f["dates"], gone)]
         way = f["hops"][:, 0].astype(int)
-        use = np.isin(f["line"], both) & (f["line"] >= 0) & np.array([x > 0 for x in left])
+        use = fits & np.array([x > 0 for x in left], bool)
         hops = f["hops"][use[way] & (f["hops"][:, 5] >= 0)].astype(float)
         way = hops[:, 0].astype(int)
-        sides.append((left, way, hops, np.bincount(way, minlength=len(use)), np.array([mode == "train" for mode in f["modes"]])[f["network"]]))
+        sides.append((left, way, hops, np.bincount(way, minlength=len(use)), rail))
     (left, way, hops, long, rail), (left_b, way_b, hops_b, long_b, rail_b) = sides
     if not len(way) or not len(way_b):
-        return
+        return 0, 0
     # Near is less than 1 in each direction. Another line is never near, and a minute more or less is
-    spot = lambda f, way, hops: cKDTree(np.column_stack([hops[:, 1:3] * meters, hops[:, 5] / 1.01, f["line"][way] * 1e6]))
+    spot = lambda f, way, hops: cKDTree(np.column_stack([hops[:, 1:3] * meters, hops[:, 5] / 1.01, f["line"][way] * (0 if numbers else 1e6)]))
     pairs = spot(a, way, hops).sparse_distance_matrix(spot(b, way_b, hops_b), 1, p=np.inf, output_type="ndarray")
     i, j = pairs["i"], pairs["j"]
-    # One stop alone is no proof: the bus in the other direction may leave there too
+    # One stop alone is no proof: the bus in the other direction may leave there too. But a train's number is
     onward = (np.abs(hops[i, 3:5] - hops_b[j, 3:5]) * meters <= 1).all(axis=1)
     ok = onward | (np.minimum(long[way[i]], long_b[way_b[j]]) > 2)
+    if numbers:
+        ok = np.array([bool(a["numbers"][v] & b["numbers"][w]) for v, w in zip(way[i], way_b[j])], bool)
+    else:
+        # Two railways can number one train differently. But a minute later, another number is another train
+        later = (hops[i, 5] != hops_b[j, 5]) & rail[way[i]] & rail_b[way_b[j]]
+        ok &= ~(later & np.array([bool(a["numbers"][v] and b["numbers"][w]) and not a["numbers"][v] & b["numbers"][w] for v, w in zip(way[i], way_b[j])], bool))
     i, j = i[ok], j[ok]
     key = way[i].astype(np.int64) * len(left_b) + way_b[j]
     met = lambda x: np.unique(np.unique(np.column_stack([key, x]), axis=0)[:, 0], return_counts=True)
@@ -196,7 +210,8 @@ def same_trips(a, b, out, has, meters, say):
     x, y = twins // len(left_b), twins % len(left_b)
     share = np.minimum(n, m) / np.minimum(long[x], long_b[y])
     # Trains follow each other closely
-    share[(np.minimum(n, m) < HOPS) & (share < 1) & (rail[x] | rail_b[y])] = 0
+    if not numbers:
+        share[(np.minimum(n, m) < HOPS) & (share < 1) & (rail[x] | rail_b[y])] = 0
     count = [0, 0]
     for t in np.argsort(-share, kind="stable"):
         if share[t] < TRIP:
@@ -212,9 +227,7 @@ def same_trips(a, b, out, has, meters, say):
         days >>= (loser["day"] - begin).days
         count[keeps_a] += bin(days & 127).count("1")
         out[loser["feed"]].setdefault(int(loser["ids"][one]), [0, "", 0])[2] |= days
-    for f, other, n in ((a, b, count[0]), (b, a, count[1])):
-        if n:
-            say(f"{f['feed']}: {n} trips in the next week are left out, because {other['feed']} has the same ones")
+    return tuple(count)
 
 
 def dates_of(gone, first, has):
