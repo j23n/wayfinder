@@ -148,7 +148,8 @@ public enum Directions {
         case .bike:
             return ("bicycle", ["bicycle_type": "Hybrid", "cycling_speed": 18, "use_roads": o.quietStreets ? 0.1 : 0.8, "use_hills": o.quietStreets ? 0.3 : 0.6, "avoid_bad_surfaces": o.quietStreets ? 0.5 : 0.7])
         case .car:
-            return ("auto", ["use_highways": o.avoidMotorways ? 0 : 1, "use_tolls": o.avoidTolls ? 0 : 0.5, "use_ferry": o.avoidFerries ? 0 : 0.5])
+            // With more than Valhalla's own 0.5, a way leaves the motorway at an exit only to turn back onto it
+            return ("auto", ["use_highways": o.avoidMotorways ? 0 : 0.5, "use_tolls": o.avoidTolls ? 0 : 0.5, "use_ferry": o.avoidFerries ? 0 : 0.5])
         }
     }
 
