@@ -1544,7 +1544,7 @@ final class AppModel {
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
-                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than public transport." : "No public transport goes on from here within a week.") }
                 return
             }
             let next = Guide(trip, units: settings.units)
