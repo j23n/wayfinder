@@ -115,6 +115,13 @@ class Articles(unittest.TestCase):
         page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("44°29′37″N 11°20′56″E"), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
         self.assertEqual(articles.text_of(page, "fr"), [{"p": "Un village."}])
 
+    def test_starts_after_a_poem(self):
+        verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
+        page = article("San Petronio", section("Abstract", paragraph("Carducci le dedicò la poesia:"), verse, paragraph("È una chiesa.")))
+        self.assertEqual(articles.text_of(page, "it"), [{"p": "È una chiesa."}])
+        meanings = article("MIM", section("Abstract", paragraph("MIM may refer to:"), verse)) | {"abstract": "MIM may refer to:"}
+        self.assertEqual(articles.lead_of(meanings, articles.text_of(meanings, "en"), "en"), "")
+
     def test_builds_a_map(self):
         account = Account(BATHS, PANTHEON)
         count, db = self.build(account)

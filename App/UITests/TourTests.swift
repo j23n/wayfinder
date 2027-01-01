@@ -147,30 +147,31 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
-    /// Reads the article about a tower, and goes to the tower next to it.
+    /// Reads the article about a church in two languages, and goes to another church that it names.
     @MainActor func testArticle() {
         look(at: "Bologna")
-        search("Asinelli")
-        button(startingWith: "1, Asinelli").tap()
+        search("Basilica di San Petronio")
+        button(startingWith: "1, Basilica di San Petronio").tap()
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
         picture("12-about")
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
         picture("13-article")
-        tap("Contents")
-        picture("14-contents")
-        app.tap()
         tap("Language")
         tap("Italiano")
-        let link = app.links.matching(NSPredicate(format: "label CONTAINS 'Garisenda'")).firstMatch
+        picture("14-article-italian")
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS 'San Pietro'")).firstMatch
         for _ in 0 ..< 8 where !link.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
-        picture("15-article-italian")
         link.tap()
-        XCTAssertTrue(app.staticTexts["Garisenda"].waitForExistence(timeout: 5))
-        picture("16-linked-place")
-        app.buttons["Back to Asinelli"].tap()
+        XCTAssertTrue(app.staticTexts["Cattedrale di San Pietro"].waitForExistence(timeout: 5))
+        picture("15-linked-place")
+        app.buttons["Back to Basilica di San Petronio"].tap()
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 5))
-        picture("17-back-in-the-article")
+        picture("16-back-in-the-article")
+        tap("Contents")
+        picture("17-contents")
+        tap("La facciata")
+        picture("18-section")
     }
 
     @MainActor func testTownWithoutAMap() {

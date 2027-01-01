@@ -349,6 +349,9 @@ def text_of(article, lang):
         walk(section, 0)
     while lang == "fr" and out and re.match(r"Portail (?:de |du |des |d['’]|sur )", out[-1].get("p", out[-1].get("i", ""))):
         out.pop()  # Links at the end of the page
+    # Some Italian ones start with a poem or a quote, and a page that only lists meanings starts with "may refer to:"
+    while out and re.search(r":$|^\(.*\)$", out[0].get("p", "")) or out and "i" in out[0]:
+        out.pop(0)
     # A heading with nothing below it had a table or a gallery
     kept, below = [], None  # below: what the next part is
     for part in reversed(out):
@@ -366,7 +369,8 @@ def lead_of(article, parts, lang):
         if "p" not in part or len(out) >= 200:
             break
         out = f"{out} {part['p']}".strip()
-    return out or tidy(article.get("abstract"), lang)
+    out = out or tidy(article.get("abstract"), lang)
+    return "" if out.endswith(":") else out
 
 
 # The store

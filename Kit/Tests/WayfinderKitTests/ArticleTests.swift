@@ -33,10 +33,12 @@ import Testing
     @Test func readsTheArticlesOfAMap() throws {
         let maps = ArticleSearch([try Packs.gordes.get(), try Packs.bologna.get()])
         let tower = try #require(maps.place("Q16511590"))
-        #expect(tower.name == "Asinelli")
+        #expect(tower.name == "Asinelli" && maps.languages(of: tower, preferred: ["en-US"]) == ["it"])
         // The person's language, then the country's, then English
-        #expect(maps.languages(of: tower, preferred: ["en-US"]) == ["en", "it"])
-        #expect(maps.languages(of: tower, preferred: ["de-CH", "it-CH"]) == ["it", "en"])
+        let church = try #require(maps.place("Q810103"))
+        #expect(maps.languages(of: church, preferred: ["en-US"]) == ["en", "it"])
+        #expect(maps.languages(of: church, preferred: ["de-CH", "it-CH"]) == ["it", "en"])
+        #expect(maps.languages(of: church, preferred: ["de-CH"]) == ["it", "en"])
         let article = try #require(maps.article(of: tower, in: "it"))
         #expect(article.title == "Torre degli Asinelli" && article.url?.host() == "it.wikipedia.org" && article.date > "2020")
         #expect(article.lead.contains("Bologna") && article.parts.first?.text.hasPrefix(article.lead.prefix(40)) == true)
