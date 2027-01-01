@@ -93,10 +93,16 @@ class Lines(unittest.TestCase):
     def test_what_is_no_line(self):
         fine = {"route": "train", "ref": "FL1"}
         self.assertTrue(railways.is_line(fine))
-        for more in ({"service": "long_distance"}, {"service": "long_distance;night"}, {"ref": "REG2377"}, {"ref": ""}, {"route": "bus"}, {"state": "proposed"}):
+        for more in ({"service": "long_distance"}, {"service": "long_distance;night"}, {"ref": "REG2377"}, {"ref": ""}, {"route": "bus"}, {"state": "proposed"},
+                     {"name": "Frecciarossa Torino - Salerno"}, {"name": "InterCity Notte"}, {"ref": "IC 2"}, {"network": "Intercity"}):
             self.assertFalse(railways.is_line({**fine, **more}), more)
+        for more in ({"name": "FL1 (Orte)"}, {"ref": "Icaro"}, {"name": "En Avant"}, {"network": "City"}):
+            self.assertTrue(railways.is_line({**fine, **more}), more)
         # Nobody can take a line without stops
         self.assertEqual(World().line(1, [up(0, 30)], []).map().lines, [])
+
+    def test_a_name_longer_than_the_sign(self):
+        self.assertEqual([(railways.short(t), railways.full(t)) for t in ({"ref": "Roma Viterbo (Urbana)"}, {"ref": "A"})], [("Roma Viterbo", "Roma Viterbo (Urbana)"), ("A", None)])
 
     def test_colors(self):
         self.assertEqual([railways.color({"colour": c}, "") for c in ("#f68b1f", "green", "#abc", "white", "nice", "#FFFFFF")], ["F68B1F", "2E8B3D", "AABBCC", None, None, None])

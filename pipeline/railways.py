@@ -30,6 +30,8 @@ NAMED = {"red": "E3000F", "green": "2E8B3D", "blue": "1C63B7", "yellow": "F2C500
          "pink": "D880B4", "gray": "808080", "grey": "808080", "lightblue": "7EB9E6", "turquoise": "00A9A5", "black": "222222"}
 # Trains that hardly anybody takes within a region. They would cover its own
 FAR = {"long_distance", "high_speed", "night", "international", "national", "car", "car_shuttle", "tourism"}
+# Many of them don't say so, but their names do
+FAR_NAMES = re.compile(r"frecci(a|e)|inter ?city|euro ?(city|night|star)|night ?(jet|train)|high.speed|italo treno|ouigo|thalys|\bTGV\b|(?-i:^(ICE|IC|ICN|EC|ECE|EN|NJ|AVE)\b)", re.I)
 TRACKS = {"rail", "subway", "light_rail", "tram", "narrow_gauge", "monorail", "funicular"}
 STATION = {"station", "halt", "tram_stop"}
 WORDS = {"station", "bahnhof", "bf", "hbf", "gare", "stazione", "staz", "ne", "fs", "s", "u"}
@@ -59,10 +61,17 @@ def short(tags):
     return re.sub(r"\s*\(.*?\)", "", text(tags, "ref", most=40) or text(tags, "name", most=40) or "").split(":")[0].strip()
 
 
+def full(tags):
+    """Its name where the sign leaves something out, such as Roma Viterbo (Urbana)."""
+    name = (text(tags, "ref", most=40) or "").strip()
+    return name if "(" in name else None
+
+
 def is_line(tags):
     mode, name = MODES.get(tags.get("route")), short(tags)
     return bool(mode and name) and tags.get("state", "") in ("", "permanent") and not any(k in tags for k in ("proposed", "construction", "disused", "abandoned")) \
-        and not (mode == "train" and (not tags.get("ref") or FAR & set(tags.get("service", "").split(";")) or re.search(r"\d{4}", name)))  # Four digits are one train's number
+        and not (mode == "train" and (not tags.get("ref") or FAR & set(tags.get("service", "").split(";")) or re.search(r"\d{4}", name)
+                                     or any(FAR_NAMES.search(tags.get(k, "")) for k in ("ref", "name", "network"))))  # Four digits are one train's number
 
 
 def read(osm):
@@ -275,7 +284,7 @@ class Map:
             ids = sorted(ids, key=lambda i: (-sum(map(length, tracks[i])), i))
             tags = [self.relations[i][0] for i in ids]
             mode = MODES[tags[0]["route"]]
-            self.lines.append({"id": f"r{min(ids)}", "ids": ids, "ref": short(tags[0]), "mode": mode, "network": text(tags[0], "network", "operator", most=80),
+            self.lines.append({"id": f"r{min(ids)}", "ids": ids, "ref": short(tags[0]), "name": full(tags[0]), "mode": mode, "network": text(tags[0], "network", "operator", most=80),
                                "color": next(filter(None, (color(t, mode) for t in tags)), COLORS[mode]), "tracks": [tracks[i] for i in ids]})
         digits = lambda ref: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", ref)]
         self.lines.sort(key=lambda l: (ORDER.index(l["mode"]), digits(l["ref"]), l["id"]))
@@ -554,7 +563,7 @@ def build(map, area, out_path):
             # The station's place on this line, which can be far from its middle
             at = [map.round([map.stations[s]["where"].get(n, map.stations[s]["at"])])[0] for s in stops]
             ways.append([[s, round(y, 5), round(x, 5)] for s, (x, y) in zip(stops, at)])
-        data = {"id": line["id"], "ref": line["ref"], "mode": line["mode"], "color": line["color"], "network": line["network"], "line": [polyline(p) for p in parts], "ways": ways}
+        data = {"id": line["id"], "ref": line["ref"], "mode": line["mode"], "color": line["color"], "network": line["network"], "name": line["name"], "line": [polyline(p) for p in parts], "ways": ways}
         xs, ys = [p[0] for part in parts for p in part], [p[1] for part in parts for p in part]
         db.execute("INSERT INTO line VALUES(?,?,?,?,?,?,?,?,?)", (line["id"], line["ref"], line["mode"], line["color"], min(xs), min(ys), max(xs), max(ys),
                                                              json.dumps({k: v for k, v in data.items() if v is not None}, ensure_ascii=False, separators=(",", ":"))))
