@@ -80,6 +80,7 @@ class Run:
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.lists = None  # What this run published last
+        self.borders = {}  # The manifests of the maps that this run built
         self.files, self.day = {}, self.today  # The operators' files, and the day that they were cut up for
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("osm", "cut", "feeds", "split", "maps", "main", "old", "logs"):
@@ -314,6 +315,14 @@ class Run:
         soon = time.time() + 86400
         expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
         problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
+        if whole:
+            info = self.read(f"maps/{name}/manifest.json", None)
+            # Maps from other days may differ, because a road was built
+            others = {m["info"]["id"]: m["info"] for m in (self.lists["maps"] if self.lists else self.listed) if m["info"]["date"] == info["date"]}
+            with self.lock:  # The later one of two neighbors finds the other one here
+                self.borders[name] = info
+                others |= self.borders
+            problems += check.borders(info, others)
         dropped = [(f["name"], *f["dropped"]) for f in feeds if f.get("dropped")]
         lost, every = sum(n for _, n, _ in dropped), sum(n for _, _, n in dropped)
         if lost > DROPPED * every:

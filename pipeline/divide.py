@@ -171,7 +171,7 @@ def main():
     print(f"{region['name']} is about {size / 1e6:.0f} MB to download. In regions.geojson it's now:")
     for f, share in zip(parts, shares):
         print(f"- {f['properties']['name']}: {len(f['properties']['provinces'])} provinces, about {share * size / 1e6:.0f} MB")
-    print("Now run regions.py for the shapes.")
+    print("Now run regions.py for their shapes. All other regions keep theirs.")
 
 
 if __name__ == "__main__":

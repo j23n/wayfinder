@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """The regions of the world that have a map of their own, in regions.geojson.
 
-    pipeline/regions.py <folder> <file>    works the borders out again from CoMaps' data/borders, and an OpenStreetMap file
-                                           with the boundaries of all `provinces`
+    pipeline/regions.py <folder> <file>                       works out the borders of regions that are new
+    pipeline/regions.py <folder> <file> Germany east-tyrol    and of these regions, or all of these countries
+    pipeline/regions.py <folder> <file> --all                 of every region
+
+<folder> is CoMaps' data/borders, and <file> an OpenStreetMap file with the boundaries of the `provinces`. All other
+regions keep their borders exactly, because a map whose border moved has to be built again, and its neighbors too.
 
 Each region is one or more of CoMaps' (https://codeberg.org/comaps/comaps/src/branch/main/data/borders), which come
 from OpenStreetMap. To add one, add a feature with an `id`, a `name`, the `country`, the `timezone` and the names of the
@@ -23,6 +27,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(HERE, "regions.geojson")
 TOWNS = os.path.join(os.path.dirname(HERE), "Kit/Sources/WayfinderKit/Resources/towns.sqlite")
 STEP = 0.003  # How much a border may move, in degrees: about 300 m
+ROUND = 0.0001  # Borders have four decimals, which are 10 m
+TINY = 1e-9  # Square degrees: about 10 m²
+SLIVER = 1e-5  # Square degrees: about 8 hectares
 
 
 def load():
@@ -106,6 +113,46 @@ def fitted(borders):
     return [coverage_union_all(faces[owner == i]) for i in range(len(borders))]
 
 
+def beside(shape, others):
+    """Which of the others has the longest border with a shape, or None when it touches none."""
+    from shapely import dwithin, intersection, length
+    around = shape.buffer(ROUND * 1.5)
+    found = max(((length(intersection(around, o.boundary)), i) for i, o in others.items() if dwithin(o, shape, ROUND * 1.5)), default=(0, None))
+    return found[1] if found[0] > 0 else None
+
+
+def steady(borders, kept, land):
+    """The new shapes, fitted to those that stay as they are. `borders` has all by their number, `kept` the numbers of those
+    that stay, and `land` is what all of them cover. What is between a new shape and one that stays goes to the new one."""
+    from shapely import dwithin, get_parts, prepare, unary_union
+    old = {i: borders[i] for i in kept}
+    new = {i: b for i, b in enumerate(borders) if i not in kept}
+    if not old or not new:
+        return borders
+    fixed = unary_union(list(old.values()))
+    new = {i: b.difference(fixed) for i, b in new.items()}
+    prepare(fixed)
+    for gap in get_parts(land.difference(unary_union([fixed, *new.values()]))):
+        # At a coast, a gap only comes from the simpler shape
+        if gap.geom_type == "Polygon" and gap.area > TINY and dwithin(fixed, gap, ROUND) and (i := beside(gap, new)) is not None:
+            new[i] = new[i].union(gap)
+    return [old[i] if i in old else new[i] for i in range(len(borders))]
+
+
+def whole(borders, kept=()):
+    """Small pieces that a border cut off go to the shape around them. An island stays with its region."""
+    from shapely import get_parts, unary_union
+    out = dict(enumerate(borders))
+    for i in range(len(borders)):
+        if i in kept:
+            continue
+        pieces = sorted(get_parts(out[i]), key=lambda p: -p.area)
+        for p in pieces[1:]:
+            if p.area < SLIVER and (j := beside(p, {k: b for k, b in out.items() if k != i and k not in kept})) is not None:
+                out[i], out[j] = out[i].difference(p), unary_union([out[j], p])
+    return [out[i] for i in range(len(borders))]
+
+
 def largest_town(border):
     from shapely import contains_xy, prepare
     prepare(border)
@@ -116,29 +163,55 @@ def largest_town(border):
             return {"name": name, "lat": lat, "lon": lon}
 
 
+def chosen(features, names):
+    """The numbers of the features to work out: the regions and countries that are named, and those without a shape of their
+    own. The parts that divide.py makes have the same one."""
+    unknown = set(names) - {f["properties"][k] for f in features for k in ("id", "country")} - {"--all"}
+    if unknown:
+        sys.exit(f"regions.geojson has no {', '.join(sorted(unknown))}")
+    shapes = [json.dumps(f.get("geometry")) for f in features]
+    return {i for i, f in enumerate(features) if "--all" in names or not f.get("geometry") or shapes.count(shapes[i]) > 1 or {f["properties"]["id"], f["properties"]["country"]} & set(names)}
+
+
 def main():
-    from shapely import coverage_simplify, get_parts, make_valid, set_precision
-    from shapely.geometry import MultiPolygon, mapping
+    from shapely import STRtree, coverage_simplify, get_parts, make_valid, set_precision
+    from shapely.geometry import MultiPolygon, mapping, shape
     from shapely.ops import unary_union
-    if len(sys.argv) != 3:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
     features = json.load(open(FILE))["features"]
-    borders = [unary_union([read(os.path.join(sys.argv[1], b + ".poly")) for b in f["properties"]["borders"]]) for f in features]
-    codes = provinces(sys.argv[2], {c for f in features for c in f["properties"].get("provinces", [])})
-    for whole in {tuple(f["properties"]["borders"]) for f in features if "provinces" in f["properties"]}:
-        same = [i for i, f in enumerate(features) if tuple(f["properties"]["borders"]) == whole]
-        pieces = parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])
-        for i, piece in zip(same, pieces):
-            borders[i] = piece
-    for f, g in zip(features, coverage_simplify(fitted(borders), STEP)):
-        # Four decimals are 10 m
-        g = make_valid(set_precision(g, 0.0001))
+    new = chosen(features, sys.argv[3:])
+    if not new:
+        sys.exit("Every region has its border. Name those to work out again, or take --all")
+    # Each region's shape in CoMaps. Regions that share one are its parts
+    from_comaps = [unary_union([read(os.path.join(sys.argv[1], b + ".poly")) for b in f["properties"]["borders"]]) for f in features]
+    groups = {}
+    for i, f in enumerate(features):
+        groups.setdefault(tuple(f["properties"]["borders"]), []).append(i)
+    borders = list(from_comaps)
+    codes = provinces(sys.argv[2], {c for i in new for k in groups[tuple(features[i]["properties"]["borders"])] for c in features[k]["properties"].get("provinces", [])})
+    for same in groups.values():
+        if set(same) & new and "provinces" in features[same[0]]["properties"]:
+            for i, piece in zip(same, parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])):
+                borders[i] = piece
+    # Only the new ones' surroundings matter
+    near = sorted(new | {int(i) for i in STRtree(from_comaps).query([from_comaps[k] for k in new], "dwithin", distance=2 * STEP)[1]})
+    land = unary_union([from_comaps[i] for i in near])
+    kept = {at for at, i in enumerate(near) if i not in new}
+    fitting = [b for b in coverage_simplify(fitted([borders[i] for i in near]), STEP)]
+    for at in kept:
+        fitting[at] = shape(features[near[at]]["geometry"])
+    for at, g in enumerate(whole(steady(fitting, kept, land), kept)):
+        if at in kept:
+            continue
+        f = features[near[at]]
+        g = make_valid(set_precision(g, ROUND))
         g = MultiPolygon([p for p in get_parts(g) if p.geom_type == "Polygon" and p.area > 1e-6])
         f["properties"]["start"] = largest_town(g)
         rounded = lambda c: [rounded(x) for x in c] if isinstance(c[0], (tuple, list)) else [round(v, 4) for v in c]
         f["geometry"] = {"type": "MultiPolygon", "coordinates": rounded(mapping(g)["coordinates"])}
     save(features)
-    print(f"{len(features)} regions, {os.path.getsize(FILE) / 1e6:.1f} MB")
+    print(f"{len(new)} of {len(features)} regions worked out, {os.path.getsize(FILE) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

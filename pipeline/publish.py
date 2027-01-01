@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unicodedata
 from urllib.parse import quote
 
@@ -34,19 +35,33 @@ import check
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
+NEW = "new-" + LIST
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
 NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
 
-def gh(*args):
-    try:
-        r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
-    except FileNotFoundError:
-        raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
-    if r.returncode:
-        raise RuntimeError((r.stderr or r.stdout).strip())
-    return json.loads(r.stdout) if r.stdout.strip() else None
+WAITS = (5, 30, 120, 300)  # Seconds until the next try, when GitHub is down for a moment
+
+
+class Down(RuntimeError):
+    """GitHub doesn't answer, which says nothing about what was asked."""
+
+
+def gh(*args, waits=None):
+    """`waits` is empty for what must not be asked twice."""
+    for wait in (*(WAITS if waits is None else waits), None):
+        try:
+            r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+        except FileNotFoundError:
+            raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
+        if not r.returncode:
+            return json.loads(r.stdout) if r.stdout.strip() else None
+        why = (r.stderr or r.stdout).strip()
+        is_down = re.search(r"HTTP 5\d\d|error connecting|timeout|timed out|connection re|EOF", why, re.I)
+        if not is_down or wait is None:
+            raise (Down if is_down else RuntimeError)(why)
+        time.sleep(wait)
 
 
 class GitHub:
@@ -61,16 +76,20 @@ class GitHub:
                 raise
             # Not the latest release: that is for versions of the app
             self.release = gh(f"repos/{REPO}/releases", "-f", f"tag_name={tag}", "-f", f"name=Offline maps{'' if tag == TAG else ': ' + tag[len(TAG) + 1:]}", "-f", f"body={NOTES}", "-f", "make_latest=false")
-        self.files, page = {}, 1
-        while True:
-            some = gh(f"repos/{REPO}/releases/{self.release['id']}/assets?per_page=100&page={page}")
-            self.files.update({a["name"]: a for a in some})
-            if len(some) < 100:
-                break
-            page += 1
+        self.files = self.there()
         # An upload that broke off stays, and is in the way of the next one
         for name in [n for n, a in self.files.items() if a["state"] != "uploaded"]:
             self.delete(name)
+
+    def there(self):
+        """The files that GitHub has."""
+        files, page = {}, 1
+        while True:
+            some = gh(f"repos/{REPO}/releases/{self.release['id']}/assets?per_page=100&page={page}")
+            files.update({a["name"]: a for a in some})
+            if len(some) < 100:
+                return files
+            page += 1
 
     def of(self, country):
         """The release with a country's files."""
@@ -86,26 +105,56 @@ class GitHub:
         return f"https://github.com/{REPO}/releases/download/{self.tag}/{name}"
 
     def put(self, path, name):
-        self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
-                              f"https://uploads.github.com/repos/{REPO}/releases/{self.release['id']}/assets?name={quote(name)}")
+        for wait in (*WAITS, None):
+            try:
+                self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
+                                      f"https://uploads.github.com/repos/{REPO}/releases/{self.release['id']}/assets?name={quote(name)}", waits=())
+                return
+            except Down:
+                if wait is None:
+                    raise
+            time.sleep(wait)
+            # It may have come all the same, or only a part, which is in the way of the next one
+            found = self.there().get(name)
+            if found:
+                self.files[name] = found
+                if found["state"] == "uploaded" and found["size"] == os.path.getsize(path):
+                    return
+                self.delete(name)
 
     def delete(self, name):
-        gh("-X", "DELETE", f"repos/{REPO}/releases/assets/{self.files.pop(name)['id']}")
+        try:
+            gh("-X", "DELETE", f"repos/{REPO}/releases/assets/{self.files[name]['id']}")
+        except RuntimeError as e:
+            if "404" not in str(e):  # It went at the first try
+                raise
+        del self.files[name]
+
+    def rename_list(self):
+        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files[NEW]['id']}", "-f", f"name={LIST}")
+        del self.files[NEW]
 
     def read_list(self):
+        if LIST not in self.files and NEW in self.files:
+            self.rename_list()  # A run stopped right before that. Without it, all other maps would be gone from the list
         if LIST not in self.files:
+            if any(name.endswith(".gz") for name in self.files) or self.has_maps():
+                raise RuntimeError(f"GitHub has maps, but not {LIST}, which names them. Put an older one there first")
             return {"maps": []}
         return gh("-H", "Accept: application/octet-stream", f"repos/{REPO}/releases/assets/{self.files[LIST]['id']}")
 
+    def has_maps(self):
+        """Whether a country's release is there."""
+        return any(r["tag_name"].startswith(TAG + "-") for r in gh(f"repos/{REPO}/releases?per_page=100"))
+
     def write_list(self, path):
         # Up under another name first, so that the list is only gone for a moment
-        new = "new-" + LIST
-        if new in self.files:
-            self.delete(new)
-        self.put(path, new)
+        if NEW in self.files:
+            self.delete(NEW)
+        self.put(path, NEW)
         if LIST in self.files:
             self.delete(LIST)
-        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files.pop(new)['id']}", "-f", f"name={LIST}")
+        self.rename_list()
 
     def clean(self, used):
         for other in self.others.values():
