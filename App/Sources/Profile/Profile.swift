@@ -315,7 +315,8 @@ enum Profile {
         }
     }
 
-    /// Someone looks at a long trip, leaves it again after a second, and then wants a short walk. PROFILE_FAR has the long one.
+    /// Someone looks at a long trip, leaves it again after a second, and then wants a short walk. PROFILE_FAR has the long one,
+    /// PROFILE_MODE the way to travel, and PROFILE_WAIT the seconds at home.
     private static func mind(_ m: AppModel) async {
         let n = (environment["PROFILE_FAR"] ?? "").split(separator: ";").first.map { $0.split(separator: ",").dropFirst().compactMap { Double($0) } } ?? []
         guard n.count == 4 else { return }
@@ -331,12 +332,12 @@ enum Profile {
             await sleep(1)
         }
         await walk("a walk")
-        m.settings.mode = .car
+        m.settings.mode = environment["PROFILE_MODE"].flatMap(TravelMode.init) ?? .car
         m.directions(from: .point(Coordinate(lat: n[0], lon: n[1]), name: "Start"))
         m.set(.to, to: .place(.point(Coordinate(lat: n[2], lon: n[3]), name: "End")))
         await sleep(1)
         m.goHome()
-        await phase("home after leaving a long trip", rest: 0) { await sleep(5); return [:] }
+        await phase("home after leaving a long trip", rest: 0) { await sleep(environment["PROFILE_WAIT"].flatMap(Double.init) ?? 5); return [:] }
         await walk("a walk after leaving a long trip")
     }
 
