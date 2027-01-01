@@ -257,6 +257,13 @@ public final class PlaceIndex: Sendable {
         return best.map { ($0.row, names[$0.row] ?? "", $0.at, $0.score) }
     }
 
+    /// The streets that have all the words in their name.
+    func streets(_ words: [String]) -> [Place] {
+        guard !words.isEmpty else { return [] }
+        return (try? db.rows("SELECT \(Self.columns) FROM place_fts f JOIN place p ON p.id=f.rowid WHERE place_fts MATCH ? AND p.kind='street'",
+                             [.text("{name other} : (" + Self.match(words, prefix: false) + ")")], Self.place)) ?? []
+    }
+
     /// The house number on the streets that have all the words in their name.
     func addresses(_ number: String, on street: [String]) -> [Place] {
         guard !street.isEmpty else { return [] }

@@ -118,8 +118,7 @@ extension MapSearch {
 
         /// "Piazza Verdi" is clear when Piazza Giuseppe Verdi is the town's only street with these words.
         func isOnlyStreet(_ words: [String], after part: Int) -> Bool {
-            let streets = maps.flatMap { map in map.places(inRows: map.named(words, inName: true, count: 50) { -away($1) }.map(\.row)) }
-                .filter { $0.kindID == "street" && town(of: $0.city, $0.coordinate, after: part) != nil }.map { Words.split($0.name) }
+            let streets = maps.flatMap { $0.streets(words) }.filter { town(of: $0.city, $0.coordinate, after: part) != nil }.map { Words.split($0.name) }
             return Set(streets).count == 1 && Set(words).isSubset(of: streets[0])
         }
 
