@@ -34,6 +34,8 @@ final class Downloads {
 
     /// The maps that can be downloaded, once they're known.
     private(set) var maps: [Catalog.Map]?
+    /// Countries' main roads and trains that can be downloaded.
+    private var listedNetworks: [Catalog.Map] = []
     private(set) var isLoading = false
     private(set) var couldNotLoad = false
     private(set) var states: [String: State] = [:]
@@ -110,7 +112,8 @@ final class Downloads {
         do {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: list, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
             if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 { throw Problem.connection }
-            maps = try Catalog(json: data).maps
+            let catalog = try Catalog(json: data)
+            (maps, listedNetworks) = (catalog.maps, catalog.networks)
             couldNotLoad = false
         } catch is CancellationError {} catch {
             Self.log.error("No list of maps: \(String(describing: error), privacy: .public)")
@@ -122,9 +125,29 @@ final class Downloads {
     var others: [Catalog.Map] { offered.filter { library.pack($0.id) == nil } }
 
     /// The list, and the maps on their way that it doesn't have, such as when it couldn't be loaded.
-    private var offered: [Catalog.Map] {
-        let listed = maps ?? []
-        return listed + states.keys.sorted().filter { id in !listed.contains { $0.id == id } }.compactMap(map)
+    private var offered: [Catalog.Map] { all(maps ?? []) { !$0.isNetwork } }
+
+    private var offeredNetworks: [Catalog.Map] { all(listedNetworks, \.isNetwork) }
+
+    private func all(_ listed: [Catalog.Map], _ isWanted: (PackInfo) -> Bool) -> [Catalog.Map] {
+        listed + states.keys.sorted().filter { id in !listed.contains { $0.id == id } }.compactMap(map).filter { isWanted($0.info) }
+    }
+
+    /// The countries' networks that aren't on this device.
+    var otherNetworks: [Catalog.Map] { offeredNetworks.filter { library.copy($0.id) == nil } }
+
+    /// A network takes the place of the maps between the ends of a drive when it's smaller than they are.
+    /// - Parameter places: the ends and the stops, which need their own maps.
+    func needed(_ missing: [Catalog.Map], from places: [Coordinate], mode: TravelMode) -> [Catalog.Map] {
+        guard mode == .car else { return missing }
+        var out = missing
+        for network in otherNetworks {
+            let between = out.filter { map in map.info.country == network.info.country && !map.info.isNetwork && !places.contains(where: map.info.contains) }
+            guard let first = between.first, size(of: network) < between.reduce(0, { $0 + size(of: $1) }), let at = out.firstIndex(of: first) else { continue }
+            out[at] = network
+            out.removeAll(where: between.contains)
+        }
+        return out
     }
 
     /// The maps on this device and those to download, by their country.
@@ -137,10 +160,10 @@ final class Downloads {
     var onTheWay: [Catalog.Map] { others.filter { states[$0.id] != nil } }
 
     /// What is newer than the maps on this device.
-    var updates: [Catalog.Map] { offered.filter { map in library.pack(map.id).map { map.isNewer(than: $0.info) } ?? false } }
+    var updates: [Catalog.Map] { (offered + offeredNetworks).filter { map in library.copy(map.id).map { map.isNewer(than: $0.info) } ?? false } }
 
     /// What is newer than a map on this device.
-    func update(of pack: Pack) -> Catalog.Map? { offered.first { $0.id == pack.id && $0.isNewer(than: pack.info) } }
+    func update(of info: PackInfo) -> Catalog.Map? { updates.first { $0.id == info.id } }
 
     /// How much there is to download, without the files that the device has already.
     func size(of map: Catalog.Map) -> Int { needed(map).reduce(0) { $0 + $1.download } }
@@ -153,11 +176,12 @@ final class Downloads {
         case .failed, nil: break
         }
         do {
-            // Both the packed and the unpacked files are there for a while
-            let need = missing(map).reduce(0) { $0 + $1.range.count } + map.info.bytes
+            let need = self.need(map)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-            if let free, free < Int64(need) { throw Problem.space(need) }
+            // The maps before it take their space too
+            let others = waiting.filter { if case .downloading = states[$0] { $0 != map.id } else { false } }.compactMap(self.map).reduce(0) { $0 + self.need($1) }
+            if let free, free < Int64(need + others) { throw Problem.space(need) }
             if self.map(map.id) != map { keep(map) }
             try FileManager.default.createDirectory(at: place(map.id), withIntermediateDirectories: true)
             var all = folder, values = URLResourceValues()
@@ -171,6 +195,9 @@ final class Downloads {
             fail(map.id, error as? Problem ?? .damaged, error)
         }
     }
+
+    /// How many bytes a map still takes. Both the packed and the unpacked files are there for a while.
+    private func need(_ map: Catalog.Map) -> Int { missing(map).reduce(0) { $0 + $1.range.count } + map.info.bytes }
 
     func stop(_ id: String) {
         guard states[id] != .opening else { return }
@@ -198,9 +225,9 @@ final class Downloads {
     }
 
     /// Deletes a map from this device. An update on its way would bring it back.
-    func delete(_ pack: Pack) throws {
-        stop(pack.id)
-        try library.delete(pack)
+    func delete(_ id: String) throws {
+        stop(id)
+        try library.delete(id)
     }
 
     /// The person allowed or forbade mobile data. The parts on their way start again with that.
@@ -261,8 +288,7 @@ final class Downloads {
 
     /// The downloaded files of a map on this device, by their SHA-256.
     private func known(_ id: String) -> [String: URL] {
-        guard let pack = library.pack(id) else { return [:] }
-        return Self.sources(in: pack.folder)
+        library.copy(id).map { Self.sources(in: $0.folder) } ?? [:]
     }
 
     nonisolated private static func sources(in folder: URL) -> [String: URL] {
@@ -371,7 +397,7 @@ final class Downloads {
     // MARK: Arrived
 
     private func open(_ map: Catalog.Map) {
-        let id = map.id, from = place(id), known = known(id), added = library.added, partSize = partSize
+        let id = map.id, from = place(id), known = known(id), added = library.home(of: map.info), partSize = partSize
         states[id] = .opening
         installs[id] = Task {
             do {
@@ -414,7 +440,7 @@ final class Downloads {
                 if f.isFolder == true { try unpackFolder(source, to: target) } else { try WayfinderKit.unpack(source, to: target) }
             }
             try JSONEncoder().encode(Dictionary(map.files.map { ($0.path, $0.sha256) }, uniquingKeysWith: { a, _ in a })).write(to: part.appendingPathComponent("files.json"))
-            guard try Pack(folder: part).id == map.id else { throw Problem.damaged }
+            guard try Library.id(in: part) == map.id else { throw Problem.damaged }
             return part
         } catch {
             try? files.removeItem(at: part)

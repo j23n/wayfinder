@@ -44,6 +44,8 @@ struct DirectionsView: View {
         case .found: found
         case .looking, nil: ProgressView().frame(maxWidth: .infinity, minHeight: 46)
         case .noLocation: noLocation
+        case .needs(let maps, let trips): MissingMaps(maps: maps, without: trips.first)
+        case .failed(.outside) where model.downloads.maps == nil: LookForMaps()
         case .failed(let problem): Text(text(problem)).font(.subheadline).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
         }
     }
@@ -53,7 +55,7 @@ struct DirectionsView: View {
         let i = model.ends.firstIndex(of: .here) ?? 0, isDenied = model.location.isDenied, isOutside = model.location.coordinate != nil
         HStack(spacing: 10) {
             if !isDenied, !isOutside { ProgressView() }
-            Text(isDenied ? "Your location is off" : isOutside ? "You’re outside this offline map" : "Finding your location").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
+            Text(isDenied ? "Your location is off" : isOutside ? "You’re outside your offline maps" : "Finding your location").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(2)
             Spacer(minLength: 0)
             if isDenied, let url = URL(string: UIApplication.openSettingsURLString) { Button("Settings") { UIApplication.shared.open(url) }.buttonStyle(BoxButton(isWide: false)) }
             Button(i == 0 ? "Choose a start" : i == model.ends.count - 1 ? "Choose an end" : "Choose a stop") { model.choose(model.spot(at: i)) }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
@@ -63,7 +65,8 @@ struct DirectionsView: View {
 
     private func text(_ problem: DirectionsProblem) -> String {
         switch problem {
-        case .outside: model.ends.count > 2 ? "One of the places is outside this offline map." : "The start or the end is outside this offline map."
+        case .outside where model.unmapped.isEmpty: "Your maps don’t have a way there."
+        case .outside: "There’s no map to download for \(names(model.unmapped.map(model.title))) yet."
         case .walkingIsFaster: "Walking is faster than any bus or train here."
         case .noWay where model.settings.mode == .transit: "No bus or train goes there within a week."
         case .noWay: "There’s no way there that this map knows."
@@ -95,7 +98,9 @@ struct DirectionsView: View {
     private func time(_ mode: TravelMode) -> String {
         switch model.ways[mode] {
         case .found(let trips): Units.duration(trips.first?.seconds ?? 0)
+        case .failed(.outside) where model.downloads.maps == nil: "No map"
         case .failed: "None"
+        case .needs(_, let trips): trips.first.map { Units.duration($0.seconds) } ?? "No map"
         case .looking, nil: "…"
         case .noLocation: "–"
         }
@@ -138,7 +143,64 @@ struct DirectionsView: View {
         if case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
             Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
         }
-        if trips.contains(where: { t in t.leave.map { model.area?.timetable?.isPast($0) == true } ?? false }) { OldTimetable() }
+        if trips.contains(where: { t in t.leave.map(model.isPastTimetables) ?? false }) { OldTimetable() }
+    }
+}
+
+private func names(_ all: [String]) -> String { all.formatted(.list(type: .and)) }
+
+/// The maps that the best way needs, and one button to download them all.
+private struct MissingMaps: View {
+    @Environment(AppModel.self) private var model
+    let maps: [Catalog.Map]
+    /// A way that does without them.
+    let without: Trip?
+
+    var body: some View {
+        let downloads = model.downloads, waiting = maps.filter { downloads.states[$0.id] == nil }
+        let size = Int64(waiting.reduce(0) { $0 + downloads.size(of: $1) }).formatted(.byteCount(style: .file))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(without == nil ? "This trip" : "The fastest way") needs \(maps.count == 1 ? "a map" : "\(maps.count) maps") that you don’t have yet.").foregroundStyle(Theme.muted)
+            ForEach(maps) { map in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(map.info.title).font(.headline)
+                        Spacer()
+                        if downloads.states[map.id] == nil { Text(Int64(downloads.size(of: map)).formatted(.byteCount(style: .file))).foregroundStyle(Theme.muted).monospacedDigit() }
+                    }
+                    .accessibilityElement(children: .combine)
+                    if downloads.states[map.id] != nil { DownloadRow(map: map, label: "Download") }
+                }
+            }
+            if !waiting.isEmpty {
+                Button("Download \(waiting.count == 1 ? "map" : "\(waiting.count) maps") (\(size))") { for map in waiting { downloads.start(map) } }.buttonStyle(BoxButton())
+            }
+            if let without {
+                Button("Go without \(maps.count == 1 ? "it" : "them") (\(Units.duration(without.seconds)))") { model.goWithoutMoreMaps() }.buttonStyle(BoxButton())
+            }
+            if !waiting.isEmpty { Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted) }
+        }
+        .font(.subheadline)
+    }
+}
+
+/// Without the list of maps, nobody knows which ones a way needs. The app only asks for it when the person wants it.
+private struct LookForMaps: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let downloads = model.downloads, places = model.unmapped.map(model.title)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(places.isEmpty ? "Your maps don’t have a way there. Another map may help." : "You have no offline map of \(names(places)) yet.").foregroundStyle(Theme.muted)
+            if downloads.isLoading {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 46)
+            } else {
+                if downloads.couldNotLoad { Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.red) }
+                Button(downloads.couldNotLoad ? "Try again" : "Look for maps") { Task { await model.lookForMaps() } }.buttonStyle(BoxButton())
+                Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted)
+            }
+        }
+        .font(.subheadline)
     }
 }
 

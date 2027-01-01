@@ -125,6 +125,8 @@ final class AppModel {
     var zone: TimeZone { area.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current }
     /// The person's own position, if it's in the area.
     var here: Coordinate? { location.coordinate.flatMap { c in area?.info.contains(c) == true ? c : nil } }
+    /// The person's own position, if a downloaded map has it. Directions can start there, whatever the person looks at.
+    var located: Coordinate? { location.coordinate.flatMap { hasMap(at: $0) ? $0 : nil } }
     /// Where the person moved the map to, in the area.
     private var looked: Coordinate?
     /// What search puts first is near here: the person, or what they look at when that's another area. Without an
@@ -207,6 +209,8 @@ final class AppModel {
         if !query.isEmpty { search() }
         walksFrom = nil
         findWalks(to: walkTargets)
+        // The map that the way needed may be there now
+        if screen == .directions { findWays() }
     }
 
     /// The person moved the map.
@@ -639,8 +643,8 @@ final class AppModel {
     }
 
     /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
-    private func withOwnNames(_ hits: [Hit], asked text: String, in box: Box? = nil) -> [Hit] {
-        let known = store.saved.renamed(matching: text).filter { box?.contains($0.place.coordinate) != false }
+    private func withOwnNames(_ hits: [Hit], asked text: String, onMaps: Bool = false) -> [Hit] {
+        let known = store.saved.renamed(matching: text).filter { !onMaps || hasMap(at: $0.place.coordinate) }
         guard !known.isEmpty else { return hits }
         let ids = Set(known.map(\.id)), asked = Words.split(text)
         var first: [Hit] = [], last: [Hit] = []
@@ -832,6 +836,8 @@ final class AppModel {
         case looking
         case found([Trip])
         case failed(DirectionsProblem)
+        /// The best way needs maps that aren't on this device. There may be trips that do without them.
+        case needs([Catalog.Map], without: [Trip])
         /// It leads from or to where the person is, and that isn't known.
         case noLocation
     }
@@ -848,11 +854,17 @@ final class AppModel {
 
     var destination: Place? { ends.last.flatMap(place) }
 
-    /// Nothing for the person's location while it isn't known, or when it's outside the area.
+    /// Nothing for the person's location while it isn't known, or when no map has it.
     func place(of end: End) -> Place? {
         if case .place(let p) = end { return p }
-        return here.map { .point($0, name: "Your location") }
+        return located.map { .point($0, name: "Your location") }
     }
+
+    /// The places on the way that no downloaded map has.
+    var unmapped: [Place] { ends.compactMap(place).filter { !hasMap(at: $0.coordinate) } }
+
+    /// Whether the timetables of the maps along the way end before a time.
+    func isPastTimetables(_ time: Date) -> Bool { ends.compactMap(place).contains { library.pack(at: $0.coordinate)?.timetable?.isPast(time) == true } }
 
     /// What the person would change with the end at an index.
     func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
@@ -902,10 +914,12 @@ final class AppModel {
         }
         let place = place(at: c, name: name)
         open(place)
-        // Without a map there are no directions, and the place's page offers the one to download
-        guard case .directions(let from, let stops, _) = link, hasMap(at: c) else { return }
+        guard case .directions(let from, let stops, _) = link else { return }
+        // Without a start, directions can't say which maps the trip needs, but the place's page offers the one of the place
+        let start = from.flatMap(self.end)
+        guard hasMap(at: c) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
         directions(to: place)
-        let start = from.flatMap(self.end), between = stops.compactMap(self.end).prefix(Self.mostStops)
+        let between = stops.compactMap(self.end).prefix(Self.mostStops)
         change(to: [start ?? .here] + Array(between) + [.place(place)])
         if (from != nil && start == nil) || between.count < stops.count { say("The link’s start or a stop is missing here. Add it yourself.") }
     }
@@ -1001,24 +1015,30 @@ final class AppModel {
     private func searchSpot() {
         searchingSpot?.cancel()
         let text = spotQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard case .choose(let spot) = screen, !text.isEmpty, let places = area?.places else { spotHits = []; isSearchingSpot = false; return }
+        guard case .choose(let spot) = screen, !text.isEmpty, !library.packs.isEmpty else { spotHits = []; isSearchingSpot = false; return }
         isSearchingSpot = true
-        let origin = center, zone = zone, path = spot.isStop ? trip?.path : nil
+        let origin = center, zone = zone, all = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info)
+        let way = spot.isStop ? trip?.path : nil
         searchingSpot = Task {
             let found = await Self.off {
-                path.map { places.search(text, along: $0, zone: zone, guess: Guesser.kinds) } ?? places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+                if let way { return all.search(text, along: way, zone: zone, guess: Guesser.kinds) }
+                let found = all.search(text, from: origin, zone: zone, guess: Guesser.kinds)
+                // A town without a map can't be on the way, but it can be where the way leads once its map is there
+                if Task.isCancelled || spot.isStop { return found }
+                return Towns.world?.add(to: found, asked: text, reading: all.read(text, from: origin), from: origin, outside: maps) ?? found
             }
             guard !Task.isCancelled else { return }
-            spotHits = withOwnNames(found, asked: text, in: area?.info.box)
+            spotHits = withOwnNames(found, asked: text, onMaps: spot.isStop)
             findWalks(to: spotHits.map(\.place))
             isSearchingSpot = false
         }
     }
 
-    /// The last places and the saved ones that this map has and the way doesn't.
+    /// The last places and the saved ones that the way doesn't have. A stop has to be on a map.
     var knownPlaces: [Place] {
         var seen = Set(ends.compactMap { place(of: $0)?.id })
-        return (settings.recents.places + store.saved.all.map(\.place)).filter { area?.info.contains($0.coordinate) == true && seen.insert($0.id).inserted }.prefix(20).map { $0 }
+        let needsMap = if case .choose(let spot) = screen { spot.isStop } else { true }
+        return (settings.recents.places + store.saved.all.map(\.place)).filter { (!needsMap || hasMap(at: $0.coordinate)) && seen.insert($0.id).inserted }.prefix(20).map { $0 }
     }
 
     /// "Café, 90 m from your route" for a stop, and how far it is for an end.
@@ -1064,8 +1084,8 @@ final class AppModel {
 
     /// Replaces the departures on screen with the ones from now on. The chosen one stays while it's among them.
     private func renewDepartures() async {
-        guard let area, ends.count > 1, let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: .transit) else { return }
-        let old = ways[.transit], way = await answer(question, in: area)
+        guard ends.count > 1, let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: .transit) else { return }
+        let old = ways[.transit], way = await answer(question)
         guard !Task.isCancelled, ways[.transit] == old, case .found(let trips) = way else { return }
         let chosen = settings.mode == .transit ? trip : nil, same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive }
         departure = same ?? 0
@@ -1076,7 +1096,7 @@ final class AppModel {
     }
 
     private func findWays(only: TravelMode? = nil) {
-        guard ends.count > 1, let area else { return }
+        guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
         for mode in only.map({ [$0] }) ?? TravelMode.allCases {
             finding[mode]?.cancel()
@@ -1087,7 +1107,7 @@ final class AppModel {
             }
             ways[mode] = .looking
             finding[mode] = Task {
-                let way = await answer(question, in: area)
+                let way = await answer(question)
                 guard !Task.isCancelled else { return }
                 ways[mode] = way
                 if mode == settings.mode { showTrip() }
@@ -1105,8 +1125,26 @@ final class AppModel {
                                          options: settings.options, miles: settings.miles, heading: heading, leaving: time)
     }
 
-    private func answer(_ question: DirectionsEngine.Question, in area: Pack) async -> Way {
-        do { return .found(try await engine.trips(question, in: area)) } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
+    private func answer(_ question: DirectionsEngine.Question) async -> Way {
+        do {
+            let others = downloads.others, answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info))
+            let missing = answer.missing.compactMap { id in others.first { $0.id == id } }
+            if missing.isEmpty { return .found(answer.trips) }
+            return .needs(downloads.needed(missing, from: [question.from, question.to] + question.stops.map(\.coordinate), mode: question.mode), without: answer.trips)
+        } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
+    }
+
+    /// Gets the list of maps, and looks again for the ones that the way needs.
+    func lookForMaps() async {
+        await downloads.load()
+        if screen == .directions, !downloads.couldNotLoad { findWays() }
+    }
+
+    /// Shows the way that does without the maps that the best one needs.
+    func goWithoutMoreMaps() {
+        guard case .needs(_, let trips)? = ways[settings.mode], !trips.isEmpty else { return }
+        ways[settings.mode] = .found(trips)
+        showTrip()
     }
 
     private func showTrip() {
@@ -1132,8 +1170,8 @@ final class AppModel {
 
     /// Whether the way on screen starts where the person is.
     var startsHere: Bool {
-        guard let trip, let here, let first = trip.path.points.first else { return false }
-        return here.distance(to: first) < 150
+        guard let trip, let located, let first = trip.path.points.first else { return false }
+        return located.distance(to: first) < 150
     }
 
     func startGuiding() {
@@ -1216,7 +1254,7 @@ final class AppModel {
         isOverview = false
         follows = true
         // The timetable goes on while the person is at a stop
-        if g.trip.mode == .transit, !isPreview, let c = here ?? g.next.map({ _ in g.progress.place }) {
+        if g.trip.mode == .transit, !isPreview, let c = located ?? g.next.map({ _ in g.progress.place }) {
             passedBefore = stop
             newRoute(from: c)
             return
@@ -1250,7 +1288,7 @@ final class AppModel {
                     if query.isEmpty { move(.go(c, zoom: 15)) }
                 }
             }
-            if ways.values.contains(.noLocation), here != nil { findWays() }
+            if ways.values.contains(.noLocation), located != nil { findWays() }
             if !walkTargets.isEmpty, walksFrom.map({ $0.at.distance(to: c) > 50 }) ?? true { findWalks(to: walkTargets) }
             return
         }
@@ -1265,13 +1303,15 @@ final class AppModel {
     }
 
     private func newRoute(from c: Coordinate? = nil, heading: Double? = nil) {
-        guard let g = guide, let area, !g.trip.isTrail, g.trip.mode != .transit || g.progress.stop != nil else { return }
+        guard let g = guide, !g.trip.isTrail, g.trip.mode != .transit || g.progress.stop != nil else { return }
         let passed = passedBefore + (g.trip.mode == .transit ? 0 : g.passed)
         guard let question = question(from: c ?? g.progress.place, after: passed, mode: g.trip.mode, heading: heading ?? g.progress.heading) else { return }
         isAskingAgain = true
         passedBefore = passed
         Task {
-            let way = await answer(question, in: area)
+            var way = await answer(question)
+            // On the way, nobody waits for a download
+            if case .needs(_, let trips) = way { way = trips.isEmpty ? .failed(.outside) : .found(trips) }
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {

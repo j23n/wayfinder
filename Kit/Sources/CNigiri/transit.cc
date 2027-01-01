@@ -9,6 +9,7 @@
 #include "geo/latlng.h"
 
 #include "nigiri/routing/get_fastest_direct.h"
+#include "nigiri/routing/one_to_all.h"
 #include "nigiri/routing/raptor/raptor_state.h"
 #include "nigiri/routing/raptor_search.h"
 #include "nigiri/rt/frun.h"
@@ -56,6 +57,57 @@ wt_text headsign(n::rt::frun const& run, n::rt::run_stop const& at) {
 
 n::location_idx_t loc(std::uint32_t const i) { return n::location_idx_t{i}; }
 
+// What nigiri found, as the plain lists that Swift reads.
+std::unique_ptr<wt_result> result(wt_timetable const* t, n::pareto_set<r::journey> const& journeys) {
+  auto const& tt = *t->tt_;
+  auto out = std::make_unique<wt_result>();
+  for (auto const& j : journeys) {
+    if (j.error_) {
+      continue;
+    }
+    auto journey = wt_journey{seconds(j.departure_time()), seconds(j.arrival_time()), 0, static_cast<std::int32_t>(out->legs_.size()), 0};
+    for (auto const& leg : j.legs_) {
+      auto x = wt_leg{};
+      auto const place = [&](n::location_idx_t const l) { return tt.locations_.coordinates_[l]; };
+      x.from = to_idx(leg.from_);
+      x.to = to_idx(leg.to_);
+      x.leave = seconds(leg.dep_time_);
+      x.arrive = seconds(leg.arr_time_);
+      auto const a = place(leg.from_), b = place(leg.to_);
+      x.from_lat = a.lat(), x.from_lon = a.lng(), x.to_lat = b.lat(), x.to_lon = b.lng();
+      x.to_name = text(tt.get_default_name(leg.to_));
+      x.color = -1;
+      x.first_call = static_cast<std::int32_t>(out->calls_.size());
+      x.first_point = static_cast<std::int32_t>(out->points_.size());
+      if (auto const ride = leg.get_run(); ride.has_value()) {
+        auto const run = n::rt::frun{tt, nullptr, ride->r_};
+        auto const on = run[ride->stop_range_.from_];
+        x.is_ride = true;
+        x.line = text(on.route_short_name(n::event_type::kDep, n::lang_t{}));
+        x.line_name = text(on.route_long_name(n::event_type::kDep, n::lang_t{}));
+        x.headsign = headsign(run, on);
+        x.kind = static_cast<std::int32_t>(on.get_clasz(n::event_type::kDep));
+        x.color = color(on.get_route_color(n::event_type::kDep));
+        for (auto const i : ride->stop_range_) {
+          auto const s = run[i];
+          auto const p = s.pos();
+          auto const first = i == ride->stop_range_.from_, last = i + 1 == ride->stop_range_.to_;
+          out->calls_.push_back({text(s.name(n::lang_t{})), p.lat(), p.lng(), seconds(s.time(first ? n::event_type::kDep : n::event_type::kArr)),
+                                 seconds(s.time(last ? n::event_type::kArr : n::event_type::kDep))});
+        }
+        run.for_each_shape_point(t->shapes_.get(), ride->stop_range_, [&](geo::latlng const& p) { out->points_.push_back({p.lat(), p.lng()}); });
+        ++journey.rides;
+      }
+      x.calls = static_cast<std::int32_t>(out->calls_.size()) - x.first_call;
+      x.points = static_cast<std::int32_t>(out->points_.size()) - x.first_point;
+      out->legs_.push_back(x);
+      ++journey.legs;
+    }
+    out->journeys_.push_back(journey);
+  }
+  return out;
+}
+
 }  // namespace
 
 extern "C" {
@@ -98,6 +150,22 @@ std::int32_t wt_stops_near(wt_timetable const* t, double const lat, double const
   return static_cast<std::int32_t>(count);
 }
 
+std::int32_t wt_walks_to(wt_timetable const* t, std::uint32_t const stop, wt_walk* out, std::int32_t const limit) {
+  auto count = std::int32_t{0};
+  auto const add = [&](n::location_idx_t const l, std::int32_t const minutes) {
+    if (count < limit) {
+      out[count++] = {to_idx(l), minutes};
+    }
+  };
+  add(loc(stop), 0);
+  for (auto const& f : t->tt_->locations_.footpaths_in_[n::kDefaultProfile][loc(stop)]) {
+    if (f.target() != loc(stop) && !t->tt_->location_routes_[f.target()].empty()) {
+      add(f.target(), static_cast<std::int32_t>(f.duration().count()));
+    }
+  }
+  return count;
+}
+
 wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count,
                      std::int64_t const from, std::int64_t const to, std::int64_t const latest, std::int32_t const wanted,
                      std::int32_t const on_foot) {
@@ -122,52 +190,103 @@ wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t 
     auto raptor = r::raptor_state{};
     auto const found = r::raptor_search(tt, nullptr, search, raptor, std::move(q), n::direction::kForward);
 
-    auto out = std::make_unique<wt_result>();
-    for (auto const& j : *found.journeys_) {
-      if (j.error_) {
+    return result(t, *found.journeys_).release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+wt_result* wt_search_back(wt_timetable const* t, wt_walk const* starts, std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count,
+                          std::int64_t const by, std::int32_t const minutes) {
+  try {
+    // It starts at the end, and goes back in time
+    auto q = r::query{};
+    q.start_time_ = minute(by);
+    q.start_match_mode_ = q.dest_match_mode_ = r::location_match_mode::kIntermodal;
+    for (auto const& w : std::span{ends, static_cast<std::size_t>(ends_count)}) {
+      q.start_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
+    }
+    for (auto const& w : std::span{starts, static_cast<std::size_t>(starts_count)}) {
+      q.destination_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
+    }
+    q.max_travel_time_ = n::duration_t{minutes};
+    q.fastest_direct_ = r::kUnreachableDirect;
+    auto search = r::search_state{};
+    auto raptor = r::raptor_state{};
+    auto const found = r::raptor_search(*t->tt_, nullptr, search, raptor, std::move(q), n::direction::kBackward);
+    return result(t, *found.journeys_).release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+wt_result* wt_search_over(wt_timetable const* const* timetables, std::int64_t const* times, std::int32_t const count, wt_walk const* starts,
+                          std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count, double const meters, std::int32_t const change,
+                          std::int32_t const hours) {
+  // A stop that someone can get to, and after how many minutes another line can leave there
+  struct spot {
+    geo::latlng pos_;
+    std::int32_t minutes_;
+  };
+
+  try {
+    auto const most = hours * 60;
+    auto spots = std::vector<spot>{};
+    for (auto const& w : std::span{starts, static_cast<std::size_t>(starts_count)}) {
+      spots.push_back({timetables[0]->tt_->locations_.coordinates_[loc(w.stop)], w.minutes});
+    }
+    // From the spots to the stops of a timetable at the same places
+    auto const query = [&](std::int32_t const i) {
+      auto const& tt = *timetables[i]->tt_;
+      auto q = r::query{};
+      q.start_time_ = minute(times[i]);
+      q.start_match_mode_ = q.dest_match_mode_ = r::location_match_mode::kIntermodal;
+      for (auto const& s : spots) {
+        auto const area = geo::box{s.pos_, meters};
+        tt.locations_.rtree_.search(area.min_.lnglat_float(), area.max_.lnglat_float(), [&](auto, auto, n::location_idx_t const l) {
+          if (!tt.locations_.is_virt(l) && !tt.location_routes_[l].empty() && geo::distance(s.pos_, tt.locations_.coordinates_[l]) <= meters) {
+            q.start_.add({l, n::duration_t{s.minutes_}, 0U});
+          }
+          return true;
+        });
+      }
+      return q;
+    };
+
+    for (auto i = 0; i + 1 < count; ++i) {
+      auto const& tt = *timetables[i]->tt_;
+      auto q = query(i);
+      if (q.start_.empty()) {
         continue;
       }
-      auto journey = wt_journey{seconds(j.departure_time()), seconds(j.arrival_time()), 0, static_cast<std::int32_t>(out->legs_.size()), 0};
-      for (auto const& leg : j.legs_) {
-        auto x = wt_leg{};
-        auto const place = [&](n::location_idx_t const l) { return tt.locations_.coordinates_[l]; };
-        x.from = to_idx(leg.from_);
-        x.to = to_idx(leg.to_);
-        x.leave = seconds(leg.dep_time_);
-        x.arrive = seconds(leg.arr_time_);
-        auto const a = place(leg.from_), b = place(leg.to_);
-        x.from_lat = a.lat(), x.from_lon = a.lng(), x.to_lat = b.lat(), x.to_lon = b.lng();
-        x.to_name = text(tt.get_default_name(leg.to_));
-        x.color = -1;
-        x.first_call = static_cast<std::int32_t>(out->calls_.size());
-        x.first_point = static_cast<std::int32_t>(out->points_.size());
-        if (auto const ride = leg.get_run(); ride.has_value()) {
-          auto const run = n::rt::frun{tt, nullptr, ride->r_};
-          auto const on = run[ride->stop_range_.from_];
-          x.is_ride = true;
-          x.line = text(on.route_short_name(n::event_type::kDep, n::lang_t{}));
-          x.line_name = text(on.route_long_name(n::event_type::kDep, n::lang_t{}));
-          x.headsign = headsign(run, on);
-          x.kind = static_cast<std::int32_t>(on.get_clasz(n::event_type::kDep));
-          x.color = color(on.get_route_color(n::event_type::kDep));
-          for (auto const i : ride->stop_range_) {
-            auto const s = run[i];
-            auto const p = s.pos();
-            auto const first = i == ride->stop_range_.from_, last = i + 1 == ride->stop_range_.to_;
-            out->calls_.push_back({text(s.name(n::lang_t{})), p.lat(), p.lng(), seconds(s.time(first ? n::event_type::kDep : n::event_type::kArr)),
-                                   seconds(s.time(last ? n::event_type::kArr : n::event_type::kDep))});
-          }
-          run.for_each_shape_point(t->shapes_.get(), ride->stop_range_, [&](geo::latlng const& p) { out->points_.push_back({p.lat(), p.lng()}); });
-          ++journey.rides;
+      q.max_travel_time_ = n::duration_t{most};
+      auto const reached = r::one_to_all<n::direction::kForward>(tt, nullptr, q);
+      for (auto l = n::location_idx_t{0U}; l != tt.n_locations(); ++l) {
+        if (tt.locations_.is_virt(l) || tt.location_routes_[l].empty()) {
+          continue;
         }
-        x.calls = static_cast<std::int32_t>(out->calls_.size()) - x.first_call;
-        x.points = static_cast<std::int32_t>(out->points_.size()) - x.first_point;
-        out->legs_.push_back(x);
-        ++journey.legs;
+        auto const fastest = r::get_fastest_one_to_all_offsets(tt, reached, n::direction::kForward, l, minute(times[i]), r::kMaxTransfers);
+        // The spots that the last timetable led to are in the list already
+        if (fastest.k_ != 0U && fastest.duration_ < most) {
+          spots.push_back({tt.locations_.coordinates_[l], fastest.duration_ + change});
+        }
       }
-      out->journeys_.push_back(journey);
     }
-    return out.release();
+
+    auto q = query(count - 1);
+    if (q.start_.empty()) {
+      return nullptr;
+    }
+    for (auto const& w : std::span{ends, static_cast<std::size_t>(ends_count)}) {
+      q.destination_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
+    }
+    q.max_travel_time_ = n::duration_t{most * 2};
+    q.fastest_direct_ = r::kUnreachableDirect;
+    auto const* last = timetables[count - 1];
+    auto search = r::search_state{};
+    auto raptor = r::raptor_state{};
+    auto const found = r::raptor_search(*last->tt_, nullptr, search, raptor, std::move(q), n::direction::kForward);
+    return result(last, *found.journeys_).release();
   } catch (std::exception const&) {
     return nullptr;
   }

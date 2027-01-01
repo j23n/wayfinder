@@ -7,45 +7,66 @@ import WayfinderKit
 @MainActor @Observable
 final class Library {
     private(set) var packs: [Pack] = []
+    /// Countries' main roads and trains. They aren't maps to look at, so they have a folder of their own.
+    private(set) var networks: [Network] = []
     private(set) var problems: [String] = []
     /// Goes up whenever the maps change, so that the drawn map asks for its tiles again.
     private(set) var version = 0
     /// Where they are. Each has a folder with a name of its own, so that a new copy never touches the one in use.
     @ObservationIgnored let added: URL
+    private var roads: URL { added.deletingLastPathComponent().appending(path: "Networks") }
     @ObservationIgnored var changed: (() -> Void)?
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "library")
 
     init(added: URL) {
         self.added = added
         // What an interrupted copy left behind
-        for url in Self.folders(in: added) where url.pathExtension == "part" { try? FileManager.default.removeItem(at: url) }
+        for url in Self.folders(in: added) + Self.folders(in: roads) where url.pathExtension == "part" { try? FileManager.default.removeItem(at: url) }
         load()
     }
 
-    var bytes: Int { packs.reduce(0) { $0 + $1.info.bytes } }
+    var bytes: Int { (packs.map(\.info) + networks.map(\.info)).reduce(0) { $0 + $1.bytes } }
 
     func pack(at c: Coordinate) -> Pack? { packs.first { $0.info.contains(c) } }
 
     func pack(_ id: String) -> Pack? { packs.first { $0.id == id } }
+
+    /// What is on this device of a map or a network, as the list of maps has it, and its folder.
+    func copy(_ id: String) -> (info: PackInfo, folder: URL)? {
+        if let pack = pack(id) { return (pack.info, pack.folder) }
+        guard let network = networks.first(where: { $0.id == id }) else { return nil }
+        // The list leaves out a network's regions, which would look like an update
+        var info = network.info
+        info.regions = nil
+        return (info, network.folder)
+    }
+
+    /// Where a map or a network goes.
+    func home(of info: PackInfo) -> URL { info.isNetwork ? roads : added }
 
     private static func folders(in folder: URL?) -> [URL] {
         folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) } ?? []
     }
 
     private func load() {
-        var best: [String: Pack] = [:], bad: [String] = []
-        for url in Self.folders(in: added) where url.pathExtension != "part" && FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
-            do {
-                let pack = try Pack(folder: url)
-                // An interrupted update can leave the old copy
-                if let other = best[pack.id], !pack.info.isNewer(than: other.info) { continue }
-                best[pack.id] = pack
-            } catch {
-                Self.log.error("\(url.lastPathComponent, privacy: .public) can't be read: \(String(describing: error), privacy: .public)")
-                bad.append(url.lastPathComponent)
+        var bad: [String] = []
+        func read<M>(_ folder: URL, _ open: (URL) throws -> M, _ info: (M) -> PackInfo) -> [M] {
+            var best: [String: M] = [:]
+            for url in Self.folders(in: folder) where url.pathExtension != "part" && FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
+                do {
+                    let map = try open(url)
+                    // An interrupted update can leave the old copy
+                    if let other = best[info(map).id], !info(map).isNewer(than: info(other)) { continue }
+                    best[info(map).id] = map
+                } catch {
+                    Self.log.error("\(url.lastPathComponent, privacy: .public) can't be read: \(String(describing: error), privacy: .public)")
+                    bad.append(url.lastPathComponent)
+                }
             }
+            return best.values.sorted { info($0).name > info($1).name }
         }
-        packs = best.values.sorted { $0.info.name > $1.info.name }
+        packs = read(added, Pack.init, \.info)
+        networks = read(roads, Network.init, \.info)
         problems = bad
         version += 1
         PackProtocol.use(packs)
@@ -62,9 +83,17 @@ final class Library {
         return url
     }
 
-    /// Takes a finished map from `newFolder`, in place of the copy that is there.
+    /// Opens a map or a network, and says which one it is.
+    nonisolated static func id(in folder: URL) throws -> String {
+        do { return try Pack(folder: folder).id } catch {
+            if let network = try? Network(folder: folder) { return network.id }
+            throw error
+        }
+    }
+
+    /// Takes a finished map or network from `newFolder`, in place of the copy that is there.
     func adopt(_ part: URL, id: String) throws {
-        let old = Self.folders(in: added).filter { $0.pathExtension != "part" && (try? Pack(folder: $0))?.id == id }
+        let old = Self.folders(in: part.deletingLastPathComponent()).filter { $0.pathExtension != "part" && (try? Self.id(in: $0)) == id }
         try FileManager.default.moveItem(at: part, to: part.deletingPathExtension())
         for url in old { try? FileManager.default.removeItem(at: url) }
         load()
@@ -81,9 +110,21 @@ final class Library {
         try adopt(part, id: pack.id)
     }
 
-    func delete(_ pack: Pack) throws {
-        try FileManager.default.removeItem(at: pack.folder)
+    func delete(_ pack: Pack) throws { try delete(pack.id) }
+
+    /// Deletes a map or a network.
+    func delete(_ id: String) throws {
+        guard let folder = copy(id)?.folder else { return }
+        try FileManager.default.removeItem(at: folder)
         load()
         changed?()
     }
+}
+
+extension PackInfo {
+    /// A country's main roads and trains have no places.
+    var isNetwork: Bool { sizes["places"] == nil }
+
+    /// Its name where it stands alone: "Milan, Lombardy" for a part of a region.
+    var title: String { isNetwork ? "Main roads and trains of \(country)" : region.map { "\(name), \($0)" } ?? name }
 }

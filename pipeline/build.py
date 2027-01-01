@@ -92,7 +92,7 @@ def lines(border):
     return [[line(p.exterior.coords)] + [line(r.coords) for r in p.interiors] for p in border.geoms]
 
 
-def cut(src, wanted, margin=0.03):
+def cut(src, wanted, margin=0.01):
     """Cuts areas out of an OpenStreetMap file. `wanted` has the area for each new file. Directions and outlines need a
     little more than the area itself."""
     from shapely.geometry import box, mapping
@@ -231,14 +231,17 @@ def build_map(osm, area, out, work, cores):
     trim.trim(out, area["bbox"], area.get("border"))
 
 
-def build_directions(osm, area, out, work, cores):
+def build_directions(osm, area, out, work, cores, hills=True):
+    """Without `hills`, the time on foot and by bike doesn't count them, and no heights are needed."""
     tiles = os.path.join(work, "valhalla")
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
-    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights(area, work)[0],
-                                        "--mjolnir-concurrency", str(cores)], check=True, capture_output=True, text=True).stdout)
+    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--mjolnir-concurrency", str(cores),
+                                        *(["--additional-data-elevation", heights(area, work)[0]] if hills else [])], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
+    if not hills:
+        config["additional_data"].pop("elevation", None)
     path = os.path.join(work, "valhalla.json")
     json.dump(config, open(path, "w"))
     with open(os.path.join(work, "valhalla.log"), "w") as log:
@@ -297,6 +300,12 @@ def main():
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))
+    crossed = None
+    if area.get("border") and from_osm and all(os.path.exists(path(part)) for part in ("places", "directions")):
+        import crossings
+        points = crossings.find(osm, area, areas())
+        crossings.save(points, path("places"))
+        crossed = crossings.summary(points, path("directions"))
     if "trails" in a.only:
         import trails
         trails.build(osm, area, path("trails"), lambda lat, lon: height(lat, lon, work))
@@ -326,10 +335,13 @@ def main():
     if from_osm:
         stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
         date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
-    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
+    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], **({"region": area["region"]} if area.get("region") else {}), "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
             "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
             "timetables": old.get("timetables", []) if ends is None else ends, "timetables_from": old.get("timetables_from", "") if ends is None else datetime.date.today().isoformat()}
+    crossed = crossed or old.get("crossings")
+    if crossed:
+        info["crossings"] = crossed
     with open(manifest, "w") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")
