@@ -451,7 +451,7 @@ extension Trip {
                 let label = line.ref.isEmpty ? line.name : line.ref
                 rides.append(Stretch(from: at, to: length, value: line))
                 steps.append(Step(sign: .ride(mode: line.mode), text: label + (headsign.isEmpty ? "" : " towards " + headsign),
-                                  detail: "Leaves " + Units.clock(first.time, in: zone) + " from " + first.name + ", get off at " + last.name, at: at, meters: m,
+                                  detail: "Leaves " + Units.clock(first.time, in: zone) + " from " + first.name + ", get off at " + last.name + (line.isOnRequest ? ". Book this ride ahead with its operator." : ""), at: at, meters: m,
                                   // With the wait before it
                                   seconds: last.time.timeIntervalSince(clock), line: line, stops: stops))
                 clock = last.time

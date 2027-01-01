@@ -93,6 +93,13 @@ class Transit(Case):
         self.split("bus", [("None", [0.1, 0.2], [8])])
         self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[2:3], [""])
 
+    def test_leaves_out_planes_and_private_cars(self):
+        for kind, files in ((1100, []), (1551, []), (715, ["west"]), (1501, ["west"])):
+            self.assertEqual(self.split("bus", [("1", [0.1, 0.2], [8])], kind=kind), files)
+        # The app reads from the type that a bus has to be booked
+        self.split("bus", [("1", [0.1, 0.2], [8])], kind=715)
+        self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[-1], "715")
+
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
 

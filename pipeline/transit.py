@@ -278,7 +278,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
     routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
-              if not 1100 <= int(r.get("route_type") or 3) < 1200 and only in (None, NAMES[modes[r["route_id"]]])}  # Not planes
+              if public(int(r.get("route_type") or 3)) and only in (None, NAMES[modes[r["route_id"]]])}
     if not routes:
         return []
     trip_head, rows = t.rows("trips.txt")
@@ -548,6 +548,11 @@ def prolong(on, services, today):
         bits &= (1 << final + 1) - 1
         out[s] = (bits | sum(1 << i for i in range(final + 1, end + 1) if usual[i % 7] is not None and bits >> usual[i % 7] & 1)) >> PAST
     return out, last, today + REPEAT * DAY
+
+
+def public(route_type):
+    """Whether a type of the longer list belongs on a map: not planes, and not people who offer a seat in their own car."""
+    return not (1100 <= route_type < 1200 or 1550 <= route_type < 1600)
 
 
 def basic(route_type):
