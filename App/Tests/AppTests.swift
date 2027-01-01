@@ -457,6 +457,21 @@ import WayfinderKit
         #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
     }
 
+    /// The one that the person taps comes first, and the others still come.
+    @Test func changesTheModeWhileItLooks() async throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")), c = bologna.info.start.coordinate
+        m.look(at: bologna)
+        m.settings.mode = .car
+        stand(m, at: c)
+        m.directions(to: .point(c.moved(1500, bearing: 120), name: "There"))
+        #expect(TravelMode.allCases.allSatisfy { m.ways[$0] == .looking })
+        m.choose(.bike)
+        try await wait { m.ways[.bike] != .looking }
+        #expect(m.trip?.mode == .bike)
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != .looking } }
+        for mode in TravelMode.allCases where mode != .transit { guard case .found? = m.ways[mode] else { Issue.record("no way for \(mode)"); continue } }
+    }
+
     /// The map on screen may be another one than those of the trip.
     @Test func namesTheTimetableThatEnded() throws {
         let m = try model(), bologna = try #require(m.library.pack("bologna")), last = try #require(bologna.timetable?.last)
