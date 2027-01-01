@@ -190,22 +190,24 @@ struct HomeView: View {
     }
 }
 
-/// Leads to the first map, and shows it arrive.
+/// Leads to the first map, offers the one of the area on screen, and shows it arrive.
 private struct FirstMap: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let onTheWay = model.downloads.onTheWay
+        // One that is on its way is there already
+        let area = model.areaWithoutMap.flatMap { c in onTheWay.contains { $0.info.contains(c) } ? nil : c }
         VStack(alignment: .leading, spacing: 12) {
             Text("Download a map").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Streets, search and directions come with the map of an area. After that, they work without a connection.").foregroundStyle(Theme.muted)
             ForEach(onTheWay) { map in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(map.info.title).font(.headline)
                     DownloadRow(map: map, label: "Download")
                 }
             }
-            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(BoxButton.main) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
+            if let area { MapOffer(at: area, button: .main) }
+            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(area == nil ? BoxButton.main : BoxButton()) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
         }
         .padding(.top, 6)
     }

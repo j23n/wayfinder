@@ -145,7 +145,7 @@ struct RootView: View {
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 12)
-                if model.isOffMaps, !model.offersFirstMap { NoMapBar { model.openMaps() }.padding(.horizontal, 12) }
+                if let c = model.areaWithoutMap, !model.offersFirstMap { NoMapBar(at: c).padding(.horizontal, 12) }
                 if model.size.isLow { NoticeBar() }
             }
             .padding(.leading, left)
@@ -191,22 +191,42 @@ private struct ChoosingPin: View {
     }
 }
 
-/// Says that the map has no more to show here.
+/// Offers the map of the area on screen, where there are no details without it.
 private struct NoMapBar: View {
-    let action: () -> Void
+    @Environment(AppModel.self) private var model
+    let at: Coordinate
 
     var body: some View {
-        HStack {
-            Text("No detailed map here").font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
-            Spacer()
-            Button("Get maps", action: action).font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
+        let downloads = model.downloads
+        Group {
+            if downloads.map(at: at) != nil {
+                MapOffer(at: at, button: BoxButton(fill: Theme.green, ink: .white)).padding(16)
+            } else if downloads.maps != nil {
+                line("No map of this area yet") {}
+            } else if downloads.couldNotLoad, !downloads.isLoading {
+                line("The list of maps couldn’t be loaded") {
+                    Button("Try again") { Task { await downloads.load() } }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
+                }
+            } else {
+                line("Looking for a map") { ProgressView().padding(.trailing, 8) }
+            }
         }
+        .frame(maxWidth: 480)
+        // On the card alone, or its text would have a shadow too
+        .background { RoundedRectangle(cornerRadius: 16).fill(.white).shadow(color: .black.opacity(0.18), radius: 4, y: 1) }
+    }
+
+    private func line(_ text: String, @ViewBuilder _ end: () -> some View) -> some View {
+        HStack {
+            Text(text).fontWeight(.medium).foregroundStyle(Theme.ink)
+            Spacer()
+            end().fontWeight(.semibold)
+        }
+        .font(.subheadline)
+        .frame(minHeight: 36)
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .frame(maxWidth: 480)
-        .background(.white, in: .rect(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
     }
 }
 

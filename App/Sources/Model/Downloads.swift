@@ -5,8 +5,9 @@ import Observation
 import os
 import WayfinderKit
 
-/// Downloads maps. It asks for the list only when the person opens the page with the maps, and for a map only when
-/// they choose it.
+/// Downloads maps. It asks for the list when the person opens the page with the maps, and at most once a day when they
+/// need a map that isn't here. The list is always the whole one, so nobody learns where that is. It asks for a map only
+/// when they choose it.
 ///
 /// Each map that is on its way has a folder with what is known about it and what has arrived. So a download goes on
 /// when the app isn't open, and after the app or the phone has been restarted.
@@ -38,6 +39,8 @@ final class Downloads {
     private var listedNetworks: [Catalog.Map] = []
     private(set) var isLoading = false
     private(set) var couldNotLoad = false
+    /// The list of maps arrived.
+    @ObservationIgnored var listed: () -> Void = {}
     private(set) var states: [String: State] = [:]
     private(set) var link = Link.fine
     /// When something last arrived. iOS waits for a host that doesn't answer, and doesn't say so.
@@ -86,7 +89,12 @@ final class Downloads {
         (self.partSize, self.linkAge, self.protocols) = (partSize, linkAge, protocols)
         monitor.pathUpdateHandler = { [weak self] path in
             let link: Link = path.status != .satisfied ? .none : path.isExpensive ? .metered : .fine
-            Task { @MainActor in self?.link = link }
+            Task { @MainActor in
+                guard let self else { return }
+                let isBack = self.link == .none && link != .none
+                self.link = link
+                if isBack, self.maps == nil, self.couldNotLoad { await self.load() }
+            }
         }
         monitor.start(queue: .main)
         guard !waiting.isEmpty else {
@@ -112,13 +120,35 @@ final class Downloads {
         do {
             let (data, response) = try await URLSession.shared.data(for: URLRequest(url: list, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
             if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 { throw Problem.connection }
-            let catalog = try Catalog(json: data)
-            (maps, listedNetworks) = (catalog.maps, catalog.networks)
-            couldNotLoad = false
+            show(try await Task.detached(priority: .userInitiated) { try Catalog(json: data) }.value)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? data.write(to: listFile, options: .atomic)
         } catch is CancellationError {} catch {
             Self.log.error("No list of maps: \(String(describing: error), privacy: .public)")
             couldNotLoad = true
         }
+    }
+
+    /// Gets the list for someone who needs a map that isn't here. One from the last day is good enough.
+    func loadIfNeeded() async {
+        guard maps == nil, !isLoading, !couldNotLoad else { return }
+        let file = listFile, date = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+        if let date, (0 ..< 86400).contains(Date().timeIntervalSince(date)) {
+            isLoading = true
+            let catalog = await Task.detached(priority: .userInitiated) { try? Catalog(json: Data(contentsOf: file)) }.value
+            isLoading = false
+            if let catalog { return show(catalog) }
+        }
+        await load()
+    }
+
+    /// The last list that arrived.
+    private var listFile: URL { folder.appendingPathComponent("maps.json") }
+
+    private func show(_ catalog: Catalog) {
+        (maps, listedNetworks) = (catalog.maps, catalog.networks)
+        couldNotLoad = false
+        listed()
     }
 
     /// The maps that aren't on this device.
@@ -406,6 +436,8 @@ final class Downloads {
     private func fail(_ id: String, _ problem: Problem, _ error: (any Error)?) {
         Self.log.error("\(id, privacy: .public) can't be downloaded: \(String(describing: error), privacy: .public)")
         states[id] = .failed(problem)
+        // The list may be older than the maps that are there now
+        if problem == .missing { Task { await load() } }
     }
 
     // MARK: Arrived

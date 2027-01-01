@@ -115,6 +115,8 @@ final class AppModel {
         area = library.pack(settings.area) ?? library.packs.first
         size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
+        // Now it's known which maps the way needs
+        downloads.listed = { [weak self] in if self?.screen == .directions { self?.findWays() } }
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
         camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
@@ -217,7 +219,11 @@ final class AppModel {
         if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
             // The map of the place on screen has arrived
             if pack.id != same?.id { open(p) }
-        } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) }
+        } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) } else if screen == .home, query.isEmpty, let c = looksAt?.center, let pack = library.pack(at: c), pack.id != same?.id {
+            // The map of the area on screen has arrived
+            change(to: pack)
+            looked = c
+        }
         if same == nil, screen == .home, query.isEmpty { size = restingSize }
         if !query.isEmpty { search() }
         walksFrom = nil
@@ -246,21 +252,35 @@ final class AppModel {
             say("Location is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         } else if let c = location.coordinate {
             let pack = library.pack(at: c)
-            if let pack { change(to: pack) } else { say("You’re outside the offline maps") }
-            // Closer, there's nothing to see without a map
+            if let pack { change(to: pack) }
+            // Closer, there's nothing to see without a map. The app offers it there
             move(.go(c, zoom: pack == nil ? 8 : 15.5))
-        } else { knowsWhereToLook = false }
+        } else {
+            knowsWhereToLook = false
+            waitsForLocation = true
+        }
     }
+
+    /// Whether the map goes to the person as soon as it's known where they are.
+    private var waitsForLocation = false
 
     // MARK: The map
 
     private var looksAt: (center: Coordinate, zoom: Double)?
 
-    /// Whether the map is so close, at a place without a detailed map, that there's nothing left to see.
-    var isOffMaps: Bool { guide == nil && looksAt.map { $0.zoom >= 8 && library.pack(at: $0.center) == nil } ?? false }
+    /// The middle of the map, when it's so close, at a place without a detailed map, that there's nothing left to see.
+    /// The zoom that the map reports can be a little below the one it was given.
+    var areaWithoutMap: Coordinate? {
+        guard guide == nil, let (center, zoom) = looksAt, zoom > 7.9, library.pack(at: center) == nil else { return nil }
+        return center
+    }
 
-    /// The map came to rest.
-    func mapStopped(at c: Coordinate, zoom: Double) { if guide == nil { looksAt = (c, zoom) } }
+    /// The map came to rest. Where it needs a map that isn't there, the app offers it.
+    func mapStopped(at c: Coordinate, zoom: Double) {
+        guard guide == nil else { return }
+        looksAt = (c, zoom)
+        if areaWithoutMap != nil { Task { await downloads.loadIfNeeded() } }
+    }
 
     func openMaps() {
         opensMaps = true
@@ -1328,12 +1348,6 @@ final class AppModel {
         } catch { return .failed(.broken("\(error)")) }
     }
 
-    /// Gets the list of maps, and looks again for the ones that the way needs.
-    func lookForMaps() async {
-        await downloads.load()
-        if screen == .directions, !downloads.couldNotLoad { findWays() }
-    }
-
     /// Shows the way that does without the maps that the best one needs.
     func goWithoutMoreMaps() {
         guard case .needs(_, let trips)? = ways[settings.mode], !trips.isEmpty else { return }
@@ -1491,11 +1505,13 @@ final class AppModel {
         guard var g = guide else {
             if !knowsWhereToLook {
                 knowsWhereToLook = true
+                let isAsked = waitsForLocation
+                waitsForLocation = false
                 if stack == [.home], let pack = library.pack(at: c) {
                     // Someone who is already typing gets what's near them, too
                     if pack.id != area?.id { change(to: pack) } else if !query.isEmpty { search() }
                     if query.isEmpty { move(.go(c, zoom: 15)) }
-                }
+                } else if stack == [.home], query.isEmpty, isAsked { goToMyLocation() }
             }
             if ways.values.contains(.noLocation), located != nil { findWays() }
             if !walkTargets.isEmpty, walksFrom.map({ $0.at.distance(to: c) > 50 }) ?? true { findWalks(to: walkTargets) }

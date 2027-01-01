@@ -10,11 +10,13 @@ final class TourTests: XCTestCase {
     }
 
     /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
-    @MainActor private func start(hasMaps: Bool, in folder: String? = nil) {
+    /// - Parameter place: where the person is, as latitude and longitude.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
         if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
+        if let place { app.launchEnvironment["WAYFINDER_LOCATION"] = place }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -63,6 +65,16 @@ final class TourTests: XCTestCase {
         picture("00-choose-a-map", after: 2)
         tap("Done")
         XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
+    }
+
+    /// The app offers the first map for where the person is. It needs a list with a map of Florence, such as the published one:
+    /// TEST_RUNNER_WAYFINDER_MAPS=https://github.com/j23n/wayfinder/releases/download/maps/maps.json
+    @MainActor func testFirstMapForMyLocation() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] == nil)
+        start(hasMaps: false, at: "43.7698,11.2556")
+        tap("My location")
+        XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
+        picture("00-first-map-here", after: 3)
     }
 
     @MainActor func testSearchSaveAndPlace() {
@@ -201,7 +213,6 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Directions"].exists)
         picture("09-town-without-map", after: 3)
-        tap("Look for a map")
         picture("10-map-to-download", after: 4)
     }
 
@@ -465,9 +476,10 @@ final class TourTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
         picture("42-north")
         for i in 0 ..< 6 { tap("Zoom in"); picture("43-in-\(i)", after: 1.5) }
-        tap("Get maps")
-        XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
-        picture("44-get-maps", after: 1)
+        picture("44-map-of-this-area", after: 1)
+        // With the published list, as in testFirstMapForMyLocation. The page with the maps already got it
+        guard ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] != nil else { return }
+        XCTAssertTrue(button(startingWith: "Download map ").waitForExistence(timeout: 20))
     }
 
     @MainActor func testStops() {

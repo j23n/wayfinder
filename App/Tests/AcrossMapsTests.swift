@@ -122,7 +122,7 @@ import WayfinderKit
         try await wait()
         // Without the list of maps, there's only the long way
         #expect(m.trip.map { $0.path.nearest(to: around)?.off ?? .infinity < 200 } == true)
-        await m.lookForMaps()
+        await m.downloads.load()
         try await wait()
         guard case .needs(let needed, let trips)? = m.ways[.car] else { Issue.record("\(String(describing: m.ways[.car]))"); return }
         #expect(needed.map(\.id) == ["short"] && trips.count == 1 && m.trip == nil)
