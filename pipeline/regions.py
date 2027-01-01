@@ -200,6 +200,9 @@ def main():
         if set(same) & new and "provinces" in features[same[0]]["properties"]:
             for i, piece in zip(same, parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])):
                 borders[i] = piece
+        elif not set(same) & new and len(same) > 1:  # Parts that stay all have the whole region's shape in CoMaps
+            for i in same:
+                borders[i] = shape(features[i]["geometry"])
     # Only the new ones' surroundings matter
     near = sorted(new | {int(i) for i in STRtree(from_comaps).query([from_comaps[k] for k in new], "dwithin", distance=2 * STEP)[1]})
     land = unary_union([from_comaps[i] for i in near])
