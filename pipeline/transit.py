@@ -232,8 +232,16 @@ def called(name):
 
 
 def with_kind(line, route_type, feed):
-    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE."""
+    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE. Rome's calls the metro's line A MEA."""
+    if route_type in ("1", "400", "401", "402"):
+        return re.sub(r"^ME(?=[A-Z]\d?$)", "", line)
     return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
+
+
+def line_of(short, long, agency):
+    """A line's name from its row. Germany's file calls the trains of some small companies only DRF, such as WESTbahn's and the
+    European Sleeper's. Their company's name says more."""
+    return agency if short == "DRF" and agency else called(short) or called(long)
 
 
 def split(path, name, regions, out, today, only=None, bend=BEND):
@@ -273,11 +281,12 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         return []
 
     # Which trips call where
-    who = {r.get("agency_id", ""): r.get("agency_name", "") for r in t.dicts("agency.txt")}
-    kinds = {r["route_id"]: NAMES[MODES.get(basic(int(r.get("route_type") or 3)), 0)] + (f" of {who.get(r.get('agency_id', ''), '?')}" if len(who) > 1 else "") for r in t.dicts("routes.txt")}
+    companies = {r.get("agency_id", ""): r.get("agency_name", "") for r in t.dicts("agency.txt")}
+    named_line = lambda r: line_of(r.get("route_short_name"), r.get("route_long_name"), companies.get(r.get("agency_id", "")))
+    kinds = {r["route_id"]: NAMES[MODES.get(basic(int(r.get("route_type") or 3)), 0)] + (f" of {companies.get(r.get('agency_id', ''), '?')}" if len(companies) > 1 else "") for r in t.dicts("routes.txt")}
     lines = collections.defaultdict(set)
     for r in t.dicts("routes.txt"):
-        lines[kinds[r["route_id"]]].add(called(r.get("route_short_name")) or called(r.get("route_long_name")))
+        lines[kinds[r["route_id"]]].add(named_line(r))
     trip_head, rows = t.rows("trips.txt")
     b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
     counts = collections.defaultdict(collections.Counter)
@@ -286,7 +295,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, lines, today)
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
-    routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
+    routes = {r["route_id"]: (r.get("agency_id", ""), named_line(r)) for r in t.dicts("routes.txt")
               if public(int(r.get("route_type") or 3)) and only in (None, NAMES[modes[r["route_id"]]])}
     if not routes:
         return []
@@ -438,8 +447,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
             with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
                 head, rows = t.rows("routes.txt")
-                kind = head.index("route_type")
-                write = lambda h, x, r: with_kind(called(x), r[kind], name) if h == "route_short_name" else called(x) if h.endswith("_name") else x
+                kind, agency = head.index("route_type"), head.index("agency_id") if "agency_id" in head else None
+                write = lambda h, x, r: with_kind(line_of(x, None, companies.get(r[agency]) if agency is not None else None), r[kind], name) if h == "route_short_name" else called(x) if h.endswith("_name") else x
                 csv.writer(y, lineterminator="\n").writerows([head, *([write(h, x, r) for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
