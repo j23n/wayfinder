@@ -15,7 +15,7 @@ struct MapPage: View {
                     Image(systemName: glance.symbol).font(.system(size: 22, weight: .bold)).frame(minWidth: 26)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(glance.main).font(.headline).monospacedDigit().lineLimit(1)
-                        Text(glance.title).font(.footnote).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(glance.title).font(.footnote).lineLimit(2).minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
                 }
@@ -23,7 +23,7 @@ struct MapPage: View {
                 .padding(.vertical, 5)
                 .background(Theme.card.opacity(0.92), in: .rect(cornerRadius: 16))
                 Spacer(minLength: 0)
-                if model.lacksStreets { Text("The streets come from your iPhone").font(.caption2).foregroundStyle(Theme.muted) }
+                if model.lacksStreets { Text("Streets need your iPhone").font(.caption2).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8) }
             }
             .foregroundStyle(isDim ? Color.white.opacity(0.75) : .white)
             .accessibilityElement(children: .combine)
@@ -53,7 +53,7 @@ private struct WristMap: View {
             // On a bus or train, nobody steers, and what's around matters more than what's ahead
             let heading = off?.heading ?? (isRiding ? 0 : trip.path.bearing(at: at, over: trip.mode == .car ? 25 : 12))
             let scale = Self.scale(trip.mode, isRiding: isRiding)
-            let view = Projection(center: off?.here ?? guide.progress.place, heading: heading, scale: scale, origin: CGPoint(x: size.width / 2, y: size.height * (isRiding ? 0.55 : 0.72)))
+            let view = Projection(center: off?.here ?? guide.progress.place, heading: heading, scale: scale, origin: CGPoint(x: size.width / 2, y: size.height * 0.72))
             let radius = hypot(size.width, size.height) * scale, box = Box(west: view.center.lon, south: view.center.lat, east: view.center.lon, north: view.center.lat).grown(byMeters: radius)
 
             draw(streets.filter { $0.box.overlaps(box) }, in: context, view, isCar: trip.mode == .car)
