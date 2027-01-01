@@ -1,4 +1,5 @@
 """Tests of pipeline/articles.py: what a map keeps of Wikipedia's articles, and which ones it asks for."""
+import base64
 import datetime
 import gzip
 import io
@@ -8,6 +9,7 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -161,6 +163,16 @@ class Articles(unittest.TestCase):
         for name, password, found in (('"Jane"', '"a"b\\c"', ("jane", 'a"b\\c')), ('0x4A616E650A  "Jane\\012"', '0x70C3A40A  "p\\303\\244\\012"', ("jane", "pä"))):
             articles.subprocess.run = lambda *a, **b: type("Done", (), {"stdout": f'attributes:\n    "acct"<blob>={name}\n    "svce"<blob>="x"\n', "stderr": f"password: {password}\n"})
             self.assertEqual(articles.Account.secret(), found)
+
+    def test_takes_an_access_token_for_a_day(self):
+        for left, fine in ((3600, True), (-5, False)):
+            token = "eyJhbGci." + base64.urlsafe_b64encode(json.dumps({"exp": time.time() + left}).encode()).decode().rstrip("=") + ".c2ln"
+            account = articles.Account()
+            account.secret = lambda: ("jane", token)
+            if fine:
+                self.assertEqual(account.bearer(), token)
+            else:
+                self.assertRaises(articles.Failed, account.bearer)
 
     def test_says_why_it_cant_sign_in(self):
         def closed(request, timeout):

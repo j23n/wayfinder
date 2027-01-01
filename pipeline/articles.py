@@ -15,6 +15,7 @@ language as it downloads it, and keeps only the wanted ones. It never stores the
 A map has the text of its places' articles, without tables, notes, references and pictures.
 """
 import argparse
+import base64
 import concurrent.futures
 import contextlib
 import datetime
@@ -95,6 +96,14 @@ class Account:
                 found = self.secret()
                 if not found:
                     raise Failed(401, f"the Keychain has no account called {SERVICE}, or doesn't give it")
+                if re.fullmatch(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", found[1]):
+                    # An access token from Wikimedia's page instead of the password. It works too, for a day
+                    part = found[1].split(".")[1]
+                    self.until = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("exp", 0) - 60
+                    if time.time() > self.until:
+                        raise Failed(401, "the Keychain has an access token, which is only good for a day and has expired. Save the account's password instead")
+                    self.token = found[1]
+                    return self.token
                 why = ""
                 body = json.dumps(dict(zip(("username", "password"), found))).encode()
                 try:
