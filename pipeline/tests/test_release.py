@@ -422,6 +422,24 @@ class Border(unittest.TestCase):
         self.assertEqual(build.lines(MultiPolygon([box(0, 0, 0.000001, 0.000001)])), [["?AA??@@??A"]])
 
 
+class Borders(unittest.TestCase):
+    def map(self, id, *points):
+        return {"id": id, "name": id.title(), "crossings": {"points": [list(p) for p in points], "minutes": ""}}
+
+    def test_finds_a_main_road_that_ends_at_the_border(self):
+        west = self.map("west", ("east", 0, 0, 44.5, 11.0), ("east", 2, 0, 44.6, 11.0), ("east", 6, 0, 44.7, 11.0), ("north", 0, 0, 45.0, 10.5))
+        # The same motorway, 50 m away. The third road is only a small one
+        east = self.map("east", ("west", 0, 0, 44.50045, 11.0))
+        found = check.borders(west, {"east": east})
+        self.assertEqual(found, ["1 main road from West into East is only in West's map, such as the primary at 44.60000, 11.00000"])
+        self.assertEqual(check.borders(east, {"west": west}), found)
+        east["crossings"]["points"].append(["west", 1, 0, 44.6, 11.0])  # A trunk road in the other one is the same road
+        self.assertEqual(check.borders(west, {"east": east}), [])
+
+    def test_an_older_map_without_crossings_has_none(self):
+        self.assertEqual(check.borders({"id": "west", "name": "West"}, {"east": self.map("east")}), [])
+
+
 class Files(Case):
     def files(self, there, r=WEST):
         """The names of a region's files, when the operators have `there`."""
@@ -540,7 +558,7 @@ class Release(Case):
         path = os.path.join(folder, "manifest.json")
         date = json.load(open(path))["date"] if only else self.date
         info = {"format": build.FORMAT, "id": name, "name": r["name"], "country": "Italy", "bbox": r["bbox"], "border": build.lines(r["border"]), "date": date, "timetables": [], "timetables_from": "2026-12-31", "start": r["start"],
-                **({"crossings": {"points": self.behind, "minutes": ""}} if self.crossings else {}),
+                **({"crossings": {"points": self.behind.get(name, []) if isinstance(self.behind, dict) else self.behind, "minutes": ""}} if self.crossings else {}),
                 "sizes": {part: build.size(os.path.join(folder, file)) for part, file in check.FILES.items() if os.path.exists(os.path.join(folder, file))}}
         json.dump(info, open(path, "w"))
         return type("Done", (), {"returncode": 0})
@@ -593,6 +611,15 @@ class Release(Case):
         self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
         # It isn't built again to be published
         self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+
+    def test_holds_back_the_second_of_two_neighbors_whose_roads_differ(self):
+        self.behind = {"west": [["east", 0, 0, 44.5, 11.0]], "east": []}
+        self.run_it()
+        self.assertEqual((len(self.web()), len(self.run.counts["held back"])), (1, 1))
+        # Also in the next run, which builds neither again
+        self.assertEqual((self.run_it(), len(self.web()), len(self.run.counts["held back"])), ([], 1, 1))
+        self.run_it(anyway=["west", "east"])
+        self.assertEqual(sorted(self.web()), ["east", "west"])
 
     def test_builds_as_many_at_once_as_the_cores_and_the_memory_carry(self):
         GB = 10 ** 9
