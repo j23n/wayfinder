@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zipfile
 from zoneinfo import ZoneInfo
 
@@ -704,7 +705,10 @@ class Release(Case):
         self.run_it()
         self.assertEqual((made, there()), ([], []))
         self.bad = set()
-        self.run_it()
+        # GitHub hands out the old list for a while
+        now = {kind: check.list_of("file://" + self.at("web", "maps.json"), kind) for kind in ("maps", "networks")}
+        with unittest.mock.patch.object(check, "list_of", lambda source, kind="maps": now[kind]):
+            self.run_it()
         self.assertEqual((made, [m["info"]["id"] for m in there()], "regions" in there()[0]["info"], sorted(self.web())), (["roads"], ["network-italy"], False, ["east", "west"]))
         self.run_it()
         self.assertEqual(made, ["roads"])
