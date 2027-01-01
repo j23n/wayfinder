@@ -90,6 +90,30 @@ import Testing
         #expect(asked.count < 12, "\(asked)")
     }
 
+    @Test func asksLittleForALongRide() throws {
+        // In the mountains a ride takes much longer than any guess, and every crossing could be on the best way
+        let west = (0 ..< 16).map { cross("middle", 6, 45.1 + Double($0) * 0.05, 11) }, east = (0 ..< 16).map { cross("middle", 6, 45.1 + Double($0) * 0.05, 12) }
+        var asked: [String] = []
+        let found = try Itineraries(from: Coordinate(lat: 45.5, lon: 10.1), to: Coordinate(lat: 45.5, lon: 12.9), mode: .bike, here: [info("west", 10), info("middle", 11), info("east", 12)],
+                                    crossings: ["west": west, "east": east], others: []) { map, a, b in
+            asked.append(map)
+            return a.map { x in b.map { x.distance(to: $0) / 2 } }
+        }.find()
+        #expect(found.first?.maps == ["west", "middle", "east"] && found.first?.pieces.count == 3)
+        // At most once for each of 8 crossings into the middle
+        #expect(asked.filter { $0 == "middle" }.count <= 8 && asked.count <= 11 && asked.filter { $0 == "west" }.count == 1, "\(asked)")
+    }
+
+    @Test func comesBackIntoAMapWhenItMust() throws {
+        // The middle has no road from the west to the east. The one through the west comes back into the middle
+        let points = [cross("middle", 6, 45.8, 11), cross("middle", 6, 45.2, 11)], out = [cross("middle", 6, 45.2, 12)]
+        let found = try Itineraries(from: Coordinate(lat: 45.9, lon: 11.05), to: Coordinate(lat: 45.5, lon: 12.9), mode: .bike, here: [info("west", 10), info("middle", 11), info("east", 12)],
+                                    crossings: ["west": points, "east": out], others: []) { map, a, b in
+            a.map { x in b.map { map == "middle" && (x.lat > 45.6) != ($0.lat > 45.6) ? nil : x.distance(to: $0) / 4 } }
+        }.find()
+        #expect(found.first?.pieces.map(\.map) == ["middle", "west", "middle", "east"])
+    }
+
     @Test func takesTheFasterRoadThroughTheNextMap() throws {
         // Both ends are in the west, where a mountain is in between. The road around it is in the middle
         let from = Coordinate(lat: 45.3, lon: 10.95), to = Coordinate(lat: 45.7, lon: 10.95), points = [cross("middle", 1, 45.3, 11), cross("middle", 1, 45.7, 11)]

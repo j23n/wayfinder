@@ -128,6 +128,9 @@ public final class Itineraries {
     /// The seconds that a way has to beat.
     private let under: TimeInterval
     private let times: Times
+    /// A ride or a walk of more than 100 km. Maps don't have the times of small roads, and in the mountains they are so much longer
+    /// than any guess that the search would ask about nearly every gate. So it takes a good way instead of the best one, and fewer crossings.
+    private let isLong: Bool
     private var known: [Spot: [Spot: TimeInterval]] = [:]
     private var knownEnds: [Spot: TimeInterval]?
     private lazy var gates = findGates()
@@ -147,6 +150,7 @@ public final class Itineraries {
 
     init(from: Coordinate, to: Coordinate, mode: TravelMode, here: [PackInfo], crossings: [String: [Crossing]], networks: [PackInfo] = [], others: [PackInfo], under: TimeInterval = .infinity, times: @escaping Times) {
         (self.from, self.to, self.mode, self.under, self.times) = (from, to, mode, under, times)
+        isLong = mode != .car && from.distance(to: to) > 100_000
         self.here = Set(here.map(\.id))
         // A network's own times come before those of the maps, which have small roads too
         let covered = networks.flatMap { n in (n.regions ?? []).map { ($0, n.id) } }
@@ -160,9 +164,9 @@ public final class Itineraries {
     /// The fastest way. When it needs maps that aren't on the device, and one without them is there too, that comes second.
     public func find() throws -> [Itinerary] {
         if under < .infinity, gates.isEmpty { return [] }
-        guard let best = try search(onlyHere: false), best.seconds < under else { return [] }
+        guard let best = try way(onlyHere: false), best.seconds < under else { return [] }
         if best.pieces.allSatisfy({ here.contains($0.map) || $0.network != nil }) { return [best] }
-        guard let own = try search(onlyHere: true) else { return [best] }
+        guard let own = try way(onlyHere: true) else { return [best] }
         // Nobody wants to download a map to save a minute
         return own.seconds < best.seconds * 1.05 + 120 ? [own] : [best, own]
     }
@@ -173,7 +177,13 @@ public final class Itineraries {
         return networks[map]
     }
 
-    private func search(onlyHere: Bool) throws -> Itinerary? {
+    private func way(onlyHere: Bool) throws -> Itinerary? {
+        if isLong, let way = try search(onlyHere: onlyHere, comesBack: false) { return way }
+        return try search(onlyHere: onlyHere, comesBack: true)
+    }
+
+    /// - Parameter comesBack: whether the way may go into a map again that it has left.
+    private func search(onlyHere: Bool, comesBack: Bool) throws -> Itinerary? {
         // A map on the device comes first, where two have a place
         func home(_ p: Coordinate) -> [String] { infos.values.filter { (!onlyHere || here.contains($0.id)) && $0.contains(p) }.sorted { (here.contains($0.id) ? 0 : 1, $0.id) < (here.contains($1.id) ? 0 : 1, $1.id) }.prefix(1).map(\.id) }
         guard let first = home(from).first, let last = home(to).first else { return nil }
@@ -188,11 +198,14 @@ public final class Itineraries {
             done.insert(spot)
             let map = spot == .start ? first : gates[spot.gate].to
             guard let sofar = best[spot] else { continue }
+            var left: Set<String> = [], at = spot
+            while !comesBack, let a = before[at] { (at, _) = (a, left.insert(a == .start ? first : gates[a.gate].to)) }
             for (next, seconds) in try ways(from: spot, in: map, last: last) where !done.contains(next) && isUsable(map, spot, next) {
+                if !comesBack, next != .end, gates[next.gate].to != last, left.contains(gates[next.gate].to) { continue }
                 let total = sofar + seconds
-                if total < best[next] ?? .infinity, let left = rest[next] {
+                if total < best[next] ?? .infinity, let more = rest[next] {
                     (best[next], before[next]) = (total, spot)
-                    open[next] = total + left
+                    open[next] = total + more
                 }
             }
         }
@@ -226,10 +239,10 @@ public final class Itineraries {
         return out
     }
 
-    private func least(_ a: Spot, _ b: Spot, in map: String) -> TimeInterval { guess(point(a), point(b)) * (here.contains(map) ? Self.least : 1) }
+    private func least(_ a: Spot, _ b: Spot, in map: String) -> TimeInterval { guess(point(a), point(b)) * (here.contains(map) ? least : 1) }
 
     /// The part of a guess that hardly any way beats.
-    private static let least = 0.7
+    private var least: Double { isLong ? 1 : 0.7 }
 
     /// How long a way probably takes, in a map that isn't on the device.
     private func guess(_ a: Coordinate, _ b: Coordinate) -> TimeInterval {
@@ -258,14 +271,14 @@ public final class Itineraries {
                 guard !other || rank < otherRank else { continue }
                 let near = all.filter { $0.allows(mode) }.compactMap { c -> (Crossing, Double)? in
                     let x = from.distance(to: c.coordinate), y = c.coordinate.distance(to: to)
-                    return x + y > longest || !c.isMain && min(x, y) > close || Self.least * (guess(from, c.coordinate) + guess(c.coordinate, to)) > under ? nil : (c, x + y)
+                    return x + y > longest || !c.isMain && min(x, y) > close || least * (guess(from, c.coordinate) + guess(c.coordinate, to)) > under ? nil : (c, x + y)
                 }.sorted { ($0.1, $0.0.road) < ($1.1, $1.0.road) }
                 // Of the small roads, some that are not all in one place
-                let apart = min(2000, max(100, direct / 100))
+                let apart = isLong ? direct / 50 : min(2000, max(100, direct / 100)), most = isLong ? 8 : 16
                 var used = [near.filter { mode == .car && $0.0.isMain }.map(\.0), [], []]
                 for (c, _) in near {
                     let group = mode == .car && c.isMain ? 0 : c.road <= 5 || c.road == Crossing.ferry ? 1 : 2
-                    if group > 0, used[group].count < 16, !used[group].contains(where: { $0.way == c.way && $0.coordinate.distance(to: c.coordinate) < apart }) { used[group].append(c) }
+                    if group > 0, used[group].count < most, !used[group].contains(where: { $0.way == c.way && $0.coordinate.distance(to: c.coordinate) < apart }) { used[group].append(c) }
                 }
                 for c in used.joined() {
                     // Seen from the other map, the ways are the other way around
