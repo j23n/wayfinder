@@ -18,7 +18,11 @@ final class LiveTrip {
         self.isLive = isLive
         guard isLive else { return }
         // From before the system or the person stopped the app
-        for old in Activity<TripActivity>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+        for old in Activity<TripActivity>.activities {
+            // The system lets any thread change one
+            nonisolated(unsafe) let old = old
+            Task { await old.end(nil, dismissalPolicy: .immediate) }
+        }
     }
 
     /// Only an app on screen can start one.
@@ -39,18 +43,20 @@ final class LiveTrip {
         guard state != shown?.state ? state.title != shown?.state.title || age >= 5 : age > 300 else { return }
         shown = (state, Date())
         let content = content(state), before = working
+        nonisolated(unsafe) let sent = activity
         working = Task {
             await before?.value
-            await activity.update(content)
+            await sent.update(content)
         }
     }
 
     func end() {
         guard let activity else { return }
         let before = working
+        nonisolated(unsafe) let ended = activity
         working = Task {
             await before?.value
-            await activity.end(nil, dismissalPolicy: .immediate)
+            await ended.end(nil, dismissalPolicy: .immediate)
         }
         (self.activity, shown) = (nil, nil)
     }
