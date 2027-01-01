@@ -95,7 +95,7 @@ final class Downloads {
         catchUp = Task {
             for task in await session.allTasks where task.state != .completed { if let key = task.taskDescription { tasks[key] = task } }
             isCaughtUp = true
-            for id in waiting { go(on: id) }
+            goOn()
         }
     }
 
@@ -177,6 +177,7 @@ final class Downloads {
         try? FileManager.default.removeItem(at: place(id))
         states[id] = nil
         cancel { $0.hasPrefix(id + "/") }
+        goOn()
     }
 
     private func cancel(_ isUnwanted: (String) -> Bool) {
@@ -217,8 +218,7 @@ final class Downloads {
         if isActive { wasActive = true }
         guard wasActive, isLeaving == isActive else { return }
         isLeaving = !isActive
-        guard isLeaving else { return }
-        for id in waiting { if case .downloading = states[id] { go(on: id) } }
+        if isLeaving { goOn() }
     }
 
     // MARK: On the way
@@ -285,15 +285,22 @@ final class Downloads {
         shown[id] = Date()
     }
 
+    /// Goes on with every map that is on its way, if there's room for more parts.
+    private func goOn() {
+        for id in waiting.sorted() { if case .downloading = states[id] { go(on: id) } }
+    }
+
+    /// Whether a map waits until the maps before it have arrived.
+    func isInLine(_ id: String) -> Bool { !tasks.isEmpty && !tasks.keys.contains { $0.hasPrefix(id + "/") } }
+
     /// Asks for the parts that are missing, or opens the map when none is.
     private func go(on id: String) {
         guard isCaughtUp, let map = map(id), installs[id] == nil else { return }
         let missing = missing(map)
         guard !missing.isEmpty else { return open(map) }
-        // Parts that arrive side by side are all done at the end only, so there are few at once. iOS makes an app wait that asks for more while it isn't open
+        // Parts that arrive side by side are all done at the end only, so there are few at once, of all maps together. iOS makes an app wait that asks for more while it isn't open
         let most = isLeaving || Self.eventsHandled != nil ? Int.max : 4
-        var count = tasks.keys.count { $0.hasPrefix(id + "/") }
-        for part in missing where tasks[part.key] == nil && count < most {
+        for part in missing where tasks[part.key] == nil && tasks.count < most {
             let task: URLSessionDownloadTask
             if let data = try? Data(contentsOf: rest(part.key)) {
                 try? FileManager.default.removeItem(at: rest(part.key))
@@ -308,7 +315,6 @@ final class Downloads {
             task.taskDescription = part.key
             task.countOfBytesClientExpectsToReceive = Int64(part.range.count)
             tasks[part.key] = task
-            count += 1
             task.resume()
         }
     }
@@ -351,6 +357,8 @@ final class Downloads {
         } else {
             fail(id, wasRefused ? .missing : .connection, error)
         }
+        // Another map may have waited for the room
+        goOn()
     }
 
     private static func id(of key: String) -> String { String(key.prefix { $0 != "/" }) }

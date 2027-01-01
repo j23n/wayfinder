@@ -183,8 +183,8 @@ import WayfinderKit
         return (Downloads(library: library, settings: settings, folder: support.appending(path: "Downloads"), list: list, partSize: 1_000_000, linkAge: linkAge, protocols: [Host.self]), library)
     }
 
-    private func offerInParts(date: String = "2026-12-21") throws -> Catalog.Map {
-        try offer("elsewhere", date: date)
+    private func offerInParts(_ id: String = "elsewhere", date: String = "2026-12-21") throws -> Catalog.Map {
+        try offer(id, date: date)
         var map = try #require(try Catalog(json: Data(contentsOf: list)).maps.first)
         for i in map.files.indices {
             var address = try #require(URLComponents(string: "https://maps.test"))
@@ -263,6 +263,26 @@ import WayfinderKit
         d.start(try offerInParts(date: "2027-01-21"))
         try await wait("the newer map") { isStill(d) }
         #expect(d.states.isEmpty && library.pack("elsewhere")?.info.date == "2027-01-21" && host.sent == parts)
+    }
+
+    @Test func downloadsSeveralMapsInLine() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let maps = try ["one", "three", "two"].map { try offerInParts($0) }, host = Host.Plan(folder)
+        host.answer = { _ in .silent }
+        let (stuck, _) = try downloads()
+        for map in maps { stuck.start(map) }
+        try await wait("the first parts") { host.count == 4 }
+        #expect(!stuck.isInLine("one") && stuck.isInLine("two") && stuck.isInLine("three"))
+        // The next map takes the room of one that is stopped
+        stuck.stop("one")
+        try await wait("the next map") { host.count == 8 }
+        #expect(!stuck.isInLine("three") && stuck.isInLine("two") && stuck.states["one"] == nil)
+
+        host.answer = { _ in .part }
+        let (again, library) = try downloads()
+        again.start(maps[0])
+        try await wait("all maps") { again.states.isEmpty }
+        #expect(Set(library.packs.map(\.id)) == ["one", "two", "three"])
     }
 
     @Test func asksForEverythingWhenThePersonLeaves() async throws {
