@@ -106,11 +106,29 @@ struct MapView: UIViewRepresentable {
                 return MLNPolygonFeature(coordinates: lines[0].map(\.location), count: UInt(lines[0].count), interiorPolygons: holes)
             }
             (style.source(withIdentifier: "maps") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
+            let edges = Self.edges(of: polygons).map { line in
+                var points = line.map(\.location)
+                return MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
+            }
+            (style.source(withIdentifier: "map-edges") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: edges)
             // A detailed map has its own names of towns
             guard !polygons.isEmpty else { return }
             let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
             let isTown: [Any] = ["==", ["get", "t"], "city"]
             (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
+        }
+
+        /// The lines around all maps together. Neighbors have the same points along their border, where nothing ends.
+        nonisolated static func edges(of polygons: [[[Coordinate]]]) -> [[Coordinate]] {
+            let side = { (a: Coordinate, b: Coordinate) in (a.lat, a.lon) < (b.lat, b.lon) ? [a, b] : [b, a] }
+            let rings = polygons.flatMap { $0 }
+            let times = Dictionary(rings.flatMap { zip($0, $0.dropFirst()).map { (side($0, $1), 1) } }, uniquingKeysWith: +)
+            return rings.flatMap { ring in
+                zip(ring, ring.dropFirst()).reduce(into: [[Coordinate]]()) { lines, ends in
+                    guard times[side(ends.0, ends.1)] == 1 else { return }
+                    if lines.last?.last == ends.0 { lines[lines.count - 1].append(ends.1) } else { lines.append([ends.0, ends.1]) }
+                }
+            }
         }
 
         private func draw(_ marks: [MapMark], in style: MLNStyle) {
