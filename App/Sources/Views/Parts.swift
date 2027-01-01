@@ -206,7 +206,7 @@ struct LineBadge: View {
 
     var body: some View {
         let hex = Theme.lineHex(line)
-        Text(line.ref.isEmpty ? line.name : line.ref)
+        Text(line.sign)
             .font(isLarge ? .headline : .footnote.bold())
             .lineLimit(1)
             .foregroundStyle(Theme.inkOn(hex))

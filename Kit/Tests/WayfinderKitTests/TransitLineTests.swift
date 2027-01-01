@@ -42,6 +42,12 @@ struct TransitLineTests {
         #expect(TransitLine.sharedWords("Termini (MA-MB-FS)", "Roma Termini") == 1 && TransitLine.sharedWords("Città", "CITTA") == 1)
     }
 
+    @Test func namesLinesAsTheirSigns() {
+        func title(_ ref: String, _ name: String, _ mode: String) -> String { TransitLine(id: "1", line: .init(ref: ref, name: name, mode: mode, color: ""), ways: []).title }
+        #expect(title("64", "", "bus") == "Bus 64" && title("FREE1_OP1", "", "bus") == "Bus FREE1" && title("", "Night bus", "bus") == "Night bus")
+        #expect(title("Roma Viterbo", "Roma Viterbo (Urbana)", "train") == "Roma Viterbo (Urbana)" && title("A", "A", "subway") == "Metro A")
+    }
+
     @Test func keepsOneWayToEachEnd() {
         let kept = Timetable.main([way("A", "B", "C", "D"), way("D", "C", "B", "A"), way("B", "C", "D"), way("A", "B", "C"), way("A", "B", "E")])
         #expect(kept.map(\.to) == ["D", "A", "E"])

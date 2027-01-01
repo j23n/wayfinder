@@ -32,15 +32,16 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
     /// "Metro A", "Bus 64"
     public var title: String {
         guard !line.ref.isEmpty else { return line.name }
+        let sign = line.sign
         // "Metromare" says it already
-        if line.ref.count > 6 { return line.name.isEmpty ? line.ref : line.name }
+        if sign.count > 6 { return line.name.isEmpty ? sign : line.name }
         return switch line.mode {
-        case "subway": "Metro \(line.ref)"
-        case "tram": "Tram \(line.ref)"
-        case "train": "Train \(line.ref)"
-        case "ferry": "Ferry \(line.ref)"
-        case "funicular", "cable": line.ref
-        default: "Bus \(line.ref)"
+        case "subway": "Metro \(sign)"
+        case "tram": "Tram \(sign)"
+        case "train": "Train \(sign)"
+        case "ferry": "Ferry \(sign)"
+        case "funicular", "cable": sign
+        default: "Bus \(sign)"
         }
     }
 
@@ -249,7 +250,9 @@ extension Timetable {
                 d.line.key.map(keys.contains) == true && seen.insert([d.line.ref, d.headsign, String(d.time.timeIntervalSince1970)]).inserted
             }
         }
-        all.sort { $0.time < $1.time }
+        // Two operators' files can have the same trains, a minute or two apart
+        let most = Dictionary(grouping: all) { $0.line.key?.source }.max { ($0.value.count, $1.key ?? 0) < ($1.value.count, $0.key ?? 0) }
+        all = (most?.value ?? []).sorted { $0.time < $1.time }
         // Where a line has branches, only the trains to this end
         let own = all.filter { TransitLine.sharedWords($0.headsign, line.ways[way].to) > 0 }
         return Service((own.isEmpty ? all : own).map(\.time), now: now)
@@ -273,7 +276,7 @@ extension Timetable {
             known[d.line] = .some(railway)
             var line = d.line
             if let sign = railway?.line { (line.ref, line.name, line.mode, line.color) = (sign.ref, sign.name, sign.mode, sign.color) }
-            let key = [line.ref, line.name, line.mode, d.headsign]
+            let key = [line.sign, line.name, line.mode, d.headsign]
             if let i = at[key] { if out[i].times.count < 3, out[i].times.last != d.time { out[i].times.append(d.time) } } else if out.count < limit {
                 at[key] = out.count
                 out.append(Next(line: line, railway: railway?.id, headsign: d.headsign, times: [d.time]))

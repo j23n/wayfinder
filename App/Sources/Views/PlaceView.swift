@@ -17,9 +17,10 @@ struct PlaceView: View {
                 header
                 buttons.padding(.bottom, 14)
                 if !hasMap { MapOffer(place: place).padding(.bottom, 14) }
+                // At a stop, what leaves next matters more than its history
+                if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
                 About(place: place).padding(.bottom, 6)
                 facts
-                if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place) }
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
             }
             .padding(.horizontal, 20)
