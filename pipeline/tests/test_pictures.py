@@ -152,6 +152,21 @@ class PicturesTests(unittest.TestCase):
 
         self.assertEqual(get(TODAY + datetime.timedelta(days=300), closed), (found, wrong))
 
+    @unittest.skipUnless(find_spec("PIL"), "needs pillow")
+    def test_asks_first_about_the_places_that_get_a_picture(self):
+        towns = {f"Q{n}": "village" for n in range(1, 31)}
+        places = self.places(**{id: "place:" + kind for id, kind in towns.items()})
+        # Q1 isn't a village, so that the 21st gets a picture too
+        commons = Commons({id: claims(f"{id}.jpg", **(HERE if id != "Q1" else {"P569": [{}]})) for id in towns}, {f"{id}.jpg": "CC0" for id in towns})
+        views, has = {id: 100 - int(id[1:]) for id in towns}, set(towns) - {"Q3", "Q30"}
+        get = lambda rest: pictures.get(places, self.at("store.sqlite"), TODAY, commons.ask, commons.load, views, has=has, rest=rest)
+        found, wrong = get(False)
+        # And nobody is asked about one without an article
+        self.assertEqual((set(found), wrong, set(commons.asked)), ({f"Q{n}" for n in range(2, 22) if n != 3}, {"Q1"}, {f"Q{n}" for n in range(1, 22) if n != 3}))
+        commons.asked.clear(), commons.loaded.clear()
+        self.assertEqual(get(True), (found, wrong))
+        self.assertEqual((set(commons.asked), commons.loaded), ({f"Q{n}" for n in range(22, 30)}, []))
+
     def test_reads_the_ranks(self):
         import gzip
         with gzip.open(self.at("qrank.csv.gz"), "wt") as f:
