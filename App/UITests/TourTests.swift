@@ -226,17 +226,44 @@ final class TourTests: XCTestCase {
                 tap("Done")
                 XCTAssertTrue(app.buttons["Leave now instead"].waitForExistence(timeout: 5))
                 picture("10-directions-later", after: 3)
-                app.swipeUp()
-                picture("10-directions-all-departures")
-                app.swipeDown()
-                picture("10-directions-few-departures")
                 tap("Leave now instead")
+                takeATrip()
+                continue
             }
             guard app.buttons["Preview"].waitForExistence(timeout: 10) else { XCTFail("no way for \(mode)"); continue }
             tap("Preview")
             picture("11-guiding-\(mode)", after: 9)
             tap("End")
         }
+    }
+
+    /// Opens the first way by public transport, and goes through what the banner says on it.
+    @MainActor private func takeATrip() {
+        let way = app.buttons.matching(identifier: "way").firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 20))
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("12-trip", after: 3)
+        app.swipeUp()
+        picture("12-trip-steps")
+        let stops = app.buttons.matching(NSPredicate(format: "label CONTAINS ' stops, '")).firstMatch
+        if stops.exists { stops.tap(); picture("12-trip-stops") }
+        app.swipeDown()
+        app.swipeDown()
+        tap("Preview")
+        picture("13-transit-0", after: 2)
+        let skip = app.buttons["Skip to the next step"]
+        for i in 1 ..< 3 where skip.exists {
+            skip.tap()
+            picture("13-transit-\(i)", after: 1)
+            guard i == 2, app.buttons["End"].exists else { continue }
+            // Pulls up the panel. A swipe in the middle of the screen would move the map
+            let left = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' left, arrive '")).firstMatch
+            left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+            picture("13-transit-steps")
+            left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        }
+        if app.buttons["End"].exists { tap("End"); picture("14-trip-again") }
     }
 
     /// The end is on another map than the one on screen.
@@ -291,8 +318,12 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
         app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
-        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
+        let way = app.buttons.matching(identifier: "way").firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 20))
         picture("14-directions-from-gordes", after: 3)
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("14-trip-from-gordes", after: 3)
     }
 
     /// Downloads a map that follows a region's borders, and looks at its frame. Only runs with a list of maps, as

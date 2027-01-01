@@ -9,6 +9,8 @@ import WayfinderKit
 final class AppModel {
     enum Screen: Hashable {
         case home, layers, directions, navigation
+        /// One trip by public transport, with its steps and when else it leaves.
+        case trip
         case place(Place), article(Place), review(Place), edit(Place)
         /// Looking for a place for the directions, in a list or on the map.
         case choose(Spot), pickOnMap(Spot)
@@ -298,14 +300,24 @@ final class AppModel {
                 if first.distance(to: last) > 100 { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
                 out.append(MapMark(.point(last), icon: "target", order: 1))
             }
-        case .directions, .navigation, .choose, .pickOnMap:
+        case .directions, .trip, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
                 guard let p = place(of: end) else { continue }
                 out.append(MapMark(p, icon: i == ends.count - 1 ? "target" : "pin-\(i)", order: i == ends.count - 1 ? 1 : 100 - i))
             }
             if let trip {
                 if guide == nil, let first = trip.path.points.first { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
-                for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.name, isPin: false)) } }
+                // The person's arrow would cover the name of the stop where they wait, and the banner has it
+                let here: Coordinate? = if case .wait(let ride) = guide?.moment(at: clock) { ride.stops.first?.coordinate } else { nil }
+                // Where there is no room for all names, the first ones stay
+                var named: [Journey.Stop] = []
+                for s in trip.steps.flatMap({ [$0.stops.first, $0.stops.last].compactMap { $0 } }) {
+                    // Where someone changes, both stops often have the same name
+                    let hasName = named.contains { $0.name == s.name && $0.coordinate.distance(to: s.coordinate) < 200 }
+                    out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: hasName || s.coordinate == here ? "" : s.name, isPin: false))
+                    named.append(s)
+                }
+                for s in guide?.current?.stops.dropFirst().dropLast() ?? [] { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "between", name: s.name, isPin: false)) }
             }
         }
         return out
@@ -339,7 +351,7 @@ final class AppModel {
     /// Whether the way on screen is on the map.
     private var showsWay: Bool {
         switch screen {
-        case .directions, .navigation, .choose, .pickOnMap: trip != nil
+        case .directions, .trip, .navigation, .choose, .pickOnMap: trip != nil
         default: false
         }
     }
@@ -630,7 +642,7 @@ final class AppModel {
             if was != .layers {
                 if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
             }
-        case .directions:
+        case .directions, .trip:
             size = .middle
             showTrip()
         case .place(let p):
@@ -1220,6 +1232,16 @@ final class AppModel {
         showTrip()
     }
 
+    /// Opens one of the trips by public transport.
+    func open(departure i: Int) {
+        // Two quick taps would open it twice
+        guard screen == .directions else { return }
+        departure = i
+        stack.append(.trip)
+        size = .middle
+        showTrip()
+    }
+
     /// Looks for public transport from a time on, or from now on.
     func leave(at time: Date?) {
         guard time != leaving else { return }
@@ -1231,7 +1253,7 @@ final class AppModel {
     func keepDeparturesNew() async {
         while !Task.isCancelled, case .found(let trips)? = ways[.transit], let first = trips.compactMap(\.leave).min() {
             // Walks are timed to the second and searched to the minute, so it may have been a little in the past already
-            if first.addingTimeInterval(60) < Date(), screen == .directions { await renewDepartures() }
+            if first.addingTimeInterval(60) < Date(), screen == .directions || screen == .trip { await renewDepartures() }
             try? await Task.sleep(for: .seconds(20))
         }
     }
@@ -1241,12 +1263,15 @@ final class AppModel {
         guard ends.count > 1, let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: .transit) else { return }
         let old = ways[.transit], way = await answer(question)
         guard !Task.isCancelled, ways[.transit] == old, case .found(let trips) = way else { return }
-        let chosen = settings.mode == .transit ? trip : nil, same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive }
+        let chosen = settings.mode == .transit ? trip : nil
+        let same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive } ?? chosen.flatMap { old in trips.indices.filter { trips[$0].takesTheSameLines(as: old) }.min { trips[$0].leave ?? .distantPast < trips[$1].leave ?? .distantPast } }
+        // The trip that the person looks at doesn't turn into another one
+        if screen == .trip, same == nil { return }
         departure = same ?? 0
         // The first departure has left, so the time to leave has passed too
         leaving = nil
         ways[.transit] = way
-        if chosen != nil, same == nil { showTrip() }
+        if chosen != nil, trip != chosen { showTrip() }
     }
 
     private func findWays(only: TravelMode? = nil) {
@@ -1317,7 +1342,7 @@ final class AppModel {
     }
 
     private func showTrip() {
-        guard screen == .directions, let trip else { return }
+        guard screen == .directions || screen == .trip, let trip else { return }
         move(.show(trip.path.points, maxZoom: 17))
     }
 
@@ -1331,7 +1356,10 @@ final class AppModel {
     private(set) var isOverview = false
     /// Meters per second.
     private(set) var speed = 0.0
+    /// What time it is on the way by public transport. A preview has its own.
+    private(set) var clock = Date()
     private var preview: Task<Void, Never>?
+    private var ticking: Task<Void, Never>?
     private var lastAt = 0.0
     private var isAskingAgain = false
     /// The stops that were behind the person when the way on screen was found.
@@ -1344,7 +1372,7 @@ final class AppModel {
     }
 
     func startGuiding() {
-        guard let trip, screen == .directions else { return }
+        guard let trip, screen == .directions || screen == .trip else { return }
         passedBefore = 0
         lead(along: trip, isPreview: !startsHere)
     }
@@ -1382,6 +1410,8 @@ final class AppModel {
         lastAt = 0
         // A hike takes hours, and the voice says when the person leaves the trail. So the screen may turn off
         UIApplication.shared.isIdleTimerDisabled = !trip.isTrail
+        clock = isPreview ? trip.leave ?? Date() : Date()
+        if trip.mode == .transit, !isPreview { keepTime() }
         if isPreview {
             location.isPreview = true
             runPreview()
@@ -1391,10 +1421,12 @@ final class AppModel {
     }
 
     private func stopGuiding() {
-        let wasTrail = guide?.trip.isTrail == true
+        let wasTrail = guide?.trip.isTrail == true, wasTransit = guide?.trip.mode == .transit
         alongTrail = []
         preview?.cancel()
         preview = nil
+        ticking?.cancel()
+        ticking = nil
         guide = nil
         follows = false
         isOverview = false
@@ -1402,17 +1434,22 @@ final class AppModel {
         location.setNavigating(false)
         voice.stop()
         UIApplication.shared.isIdleTimerDisabled = false
-        if !wasTrail { findWays(only: settings.mode) }
+        // The trip's page is still there, and looks for the next departures on its own
+        if !wasTrail, !wasTransit { findWays(only: settings.mode) }
     }
 
     func endGuiding() { back() }
 
     func skipStep() {
         guard var g = guide else { return }
-        g.skip()
+        if !isPreview { clock = Date() }
+        g.skip(time: clock)
         guide = g
         lastAt = g.progress.at
-        if isPreview { runPreview() }
+        if isPreview {
+            setClock()
+            runPreview()
+        }
         ride(after: 0.4)
     }
 
@@ -1431,7 +1468,10 @@ final class AppModel {
         voice.say(g.goOn())
         guide = g
         lastAt = g.progress.at
-        if isPreview { runPreview() }
+        if isPreview {
+            setClock()
+            runPreview()
+        }
         ride(after: 0.6)
     }
 
@@ -1463,7 +1503,8 @@ final class AppModel {
         }
         speed = max(0, fix.speed)
         lastAt = g.progress.at
-        let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed)
+        if !isPreview { clock = Date() }
+        let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed, time: clock)
         guide = g
         if let text { voice.say(text) }
         if g.progress.hasArrived || g.progress.stop != nil { size = .small }
@@ -1495,30 +1536,35 @@ final class AppModel {
         }
     }
 
-    /// Points the map where the person goes.
+    /// On a bus or train, nobody steers, and the whole of what's around matters more than what's ahead.
+    var isNorthUp: Bool { guide?.current?.line != nil }
+    /// How far down the free part of the map the person is. Below the middle, more of what's ahead is on it.
+    var puckDown: Double { isNorthUp ? 0.5 : 0.72 }
+
+    /// Points the map where the person goes. Positions after the end don't move it, but the last step there does.
     private func ride(after seconds: Double) {
-        guard follows, let g = guide, !g.progress.hasArrived else { return }
+        guard follows, let g = guide, !g.progress.hasArrived || seconds < 1 else { return }
         let p = g.progress, mode = g.trip.mode
-        let isRiding = g.current?.line != nil
+        let isRiding = isNorthUp, isWaiting = if case .wait = g.moment(at: clock) { true } else { false }
         // The map takes a second to get there, and by then the person is further
         let ahead = seconds >= 1 ? max(0, min(60, p.at - lastAt)) : 0
         let at = min(g.trip.path.length, p.at + ahead)
         let center: Coordinate, heading: Double
         if p.isOff, let c = location.coordinate { (center, heading) = (c, location.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? p.heading) } else { (center, heading) = (g.trip.path.point(at: at), g.trip.path.bearing(at: at, over: mode == .car ? 25 : 12)) }
         let isNear = p.toNext < (mode == .car ? 160 : 60)
-        let zoom = isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
-        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, seconds: seconds))
+        let zoom = isWaiting ? 16 : isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
+        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, down: puckDown, seconds: seconds))
     }
 
     private func runPreview() {
         preview?.cancel()
         guard let trip = guide?.trip else { return }
+        guard trip.mode != .transit else { previewTimetable(of: trip); return }
         // Faster than in real life, so that a look at the way doesn't take as long as going there
         let (pace, hurry): (Double, Double) = switch trip.mode {
-        case .walk: (1.35, 4)
+        case .walk, .transit: (1.35, 4)
         case .bike: (4.8, 2.5)
         case .car: (11, 1.6)
-        case .transit: (2, 6)
         }
         // A look at a whole trail takes three minutes at most
         let least = trip.isTrail ? trip.path.length / 180 : 0
@@ -1529,10 +1575,53 @@ final class AppModel {
                 guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
                 let limit = Double(g.progress.limit ?? 50) / 3.6
                 let speed = trip.mode == .car ? min(limit * 0.94, g.progress.toNext < 60 ? 6 : g.progress.toNext < 140 ? 10 : 40) : pace
-                at = min(trip.path.length, at + max(least, speed * hurry * (g.current?.line != nil ? 6 : 1)))
+                at = min(trip.path.length, at + max(least, speed * hurry))
                 let p = trip.path.point(at: at)
                 self.location.pretend(CLLocation(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
                                                  course: trip.path.bearing(at: at), speed: speed, timestamp: Date()))
+            }
+        }
+    }
+
+    /// A preview by public transport follows the timetable, and its clock runs ahead.
+    private func previewTimetable(of trip: Trip) {
+        preview = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
+                let wait: TimeInterval? = if case .wait(let ride) = g.moment(at: clock) { ride.start.timeIntervalSince(clock) } else { nil }
+                clock += wait.map { max(30, $0 / 3) } ?? (g.current?.line == nil ? 10 : 20)
+                let from = g.progress.at, at = max(from, trip.meters(at: clock)), p = trip.path.point(at: at)
+                // As fast as the preview is, so that the guide looks far enough ahead
+                location.pretend(CLLocation(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                            course: trip.path.bearing(at: at), speed: (at - from) / 10, timestamp: Date()))
+            }
+        }
+    }
+
+    /// Sets a preview's clock to when the timetable has someone where the preview is. At a stop, that's shortly before the ride.
+    private func setClock() {
+        guard let g = guide, g.trip.mode == .transit else { return }
+        let time = g.trip.time(at: g.progress.at)
+        guard case .wait(let ride) = g.moment(at: .distantPast) else { clock = time; return }
+        let came = g.parts.last { $0.end <= ride.start && $0.ride == nil }?.end ?? ride.start
+        clock = max(came, ride.start.addingTimeInterval(-120))
+    }
+
+    /// Keeps the minutes until a departure right, and goes on by the timetable where no position comes.
+    private func keepTime() {
+        ticking?.cancel()
+        ticking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, var g = guide, g.trip.mode == .transit else { return }
+                clock = Date()
+                let before = g.progress.at, text = g.tick(clock)
+                guard g.progress.at != before else { continue }
+                lastAt = before
+                guide = g
+                if let text { voice.say(text) }
+                ride(after: 1)
             }
         }
     }

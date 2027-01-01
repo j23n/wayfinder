@@ -22,6 +22,7 @@ enum MapImages {
         case "target": return target()
         // The style makes a line's smaller when the whole line is on screen
         case "stop", "line-stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
+        case "between": return dot(UIColor.white, UIColor(Theme.ink), size: 9)
         case "stops": return dot(UIColor.white, UIColor(Color(hex: Theme.busesHex)), size: 9)
         case "entrance": return entrance()
         case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)

@@ -124,6 +124,8 @@ targets:
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Symbols.swift
         group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/TransitTrip.swift
+        group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Trip.swift
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Wrist.swift

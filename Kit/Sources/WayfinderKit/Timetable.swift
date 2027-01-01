@@ -202,6 +202,14 @@ public final class Timetable: @unchecked Sendable {
         }
     }
 
+    /// When a ride's line goes on to the same place from the stop where the ride starts, after it.
+    public func later(than ride: Ride, hours: Int64 = 3, limit: Int = 3) -> [Date] {
+        guard let first = ride.stops.first else { return [] }
+        let all = departures(near: first.coordinate, within: 40, after: first.time.addingTimeInterval(60), hours: hours, limit: 400)
+        return all.filter { $0.line.sign == ride.line.sign && $0.line.mode == ride.line.mode && $0.headsign == ride.headsign }.map(\.time)
+            .reduce(into: []) { times, time in if times.count < limit, times.last != time { times.append(time) } }
+    }
+
     // MARK: Words
 
     static func line(_ ref: wt_text, _ name: wt_text, _ kind: Int32, _ color: Int32, _ id: wt_line? = nil) -> Journey.Line {

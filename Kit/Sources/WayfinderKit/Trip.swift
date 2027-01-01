@@ -53,8 +53,6 @@ public struct Step: Codable, Hashable, Sendable, Identifiable {
     public var text: String
     /// The street after the turn, or empty.
     public var street = ""
-    /// Such as "Leaves 14:05, get off at Hermannplatz".
-    public var detail = ""
     /// Where it happens, in meters from the start, and how long the way after it is.
     public var at: Double
     public var meters: Double
@@ -63,8 +61,12 @@ public struct Step: Codable, Hashable, Sendable, Identifiable {
     public var early = ""
     public var now = ""
     public var lanes: [Lane] = []
-    public var line: Journey.Line?
-    public var stops: [Journey.Stop] = []
+    /// By public transport: the bus or train to take.
+    public var ride: Ride?
+    /// By public transport: the turns of a walk, where the streets are known. Each is as far from the trip's start as `at` says.
+    public var turns: [Step] = []
+    public var line: Journey.Line? { ride?.line }
+    public var stops: [Journey.Stop] { ride?.stops ?? [] }
     public var id: Double {
         if case .stop = sign { return at + 0.00005 }
         return at + Double(text.count) / 10000
@@ -394,6 +396,7 @@ extension Trip {
             var steps = leg.steps.map { step in
                 var step = step
                 step.at += start
+                for n in step.turns.indices { step.turns[n].at += start }
                 return step
             }
             let last = all.steps.last?.sign == .arrive ? all.steps.removeLast() : nil
@@ -437,7 +440,8 @@ extension Trip {
     }
 
     /// A journey as one trip, with the walks along real streets where those are known.
-    public init(_ journey: Journey, to name: String, walks: [Int: Trip] = [:], zone: TimeZone) {
+    /// - Parameter later: when the line of a ride goes on after it, by the ride's place among the legs.
+    public init(_ journey: Journey, to name: String, walks: [Int: Trip] = [:], later: [Int: [Date]] = [:]) {
         var points: [Coordinate] = [], steps: [Step] = [], rides: [Stretch<Journey.Line>] = [], length = 0.0
         func append(_ more: [Coordinate]) -> Double {
             let before = length
@@ -454,19 +458,24 @@ extension Trip {
             case .walk(let a, let b, let toName, let meters, let seconds):
                 let isLast = i == journey.legs.count - 1
                 if meters < 25, !isLast { continue }
-                let street = walks[i]
-                let m = append([a] + (street?.path.points ?? []) + [b])
-                steps.append(Step(sign: .straight, text: "Walk to " + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds))
+                let street = walks[i], streets = street?.path.points ?? []
+                // From the place to the street that it's on
+                let before = append([a] + streets.prefix(1)), m = before + append(streets + [b])
+                let turns = (street?.steps ?? []).filter { $0.sign != .arrive }.map { turn in
+                    var turn = turn
+                    turn.at += at + before
+                    return turn
+                }
+                steps.append(Step(sign: .straight, text: Self.walkTo + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds, turns: turns))
                 clock += seconds
             case .ride(let line, let headsign, let stops, let path):
-                guard let first = stops.first, let last = stops.last else { continue }
+                guard let last = stops.last else { continue }
                 let m = append(path)
-                let label = line.ref.isEmpty ? line.name : line.ref
                 rides.append(Stretch(from: at, to: length, value: line))
-                steps.append(Step(sign: .ride(mode: line.mode), text: label + (headsign.isEmpty ? "" : " towards " + headsign),
-                                  detail: "Leaves " + Units.clock(first.time, in: zone) + " from " + first.name + ", get off at " + last.name + (line.isOnRequest ? ". Book this ride ahead with its operator." : ""), at: at, meters: m,
+                steps.append(Step(sign: .ride(mode: line.mode), text: line.sign + (headsign.isEmpty ? "" : " towards " + headsign),
+                                  at: at, meters: m,
                                   // With the wait before it
-                                  seconds: last.time.timeIntervalSince(clock), line: line, stops: stops))
+                                  seconds: last.time.timeIntervalSince(clock), ride: Ride(line: line, headsign: headsign, stops: stops, along: path, later: later[i] ?? [])))
                 clock = last.time
             }
         }
