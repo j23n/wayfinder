@@ -38,6 +38,9 @@ private struct ReviewRow: View {
     @Environment(AppModel.self) private var model
     let review: Review
     @State private var showsPictures = false
+    /// What the review is in, when the device can translate it for the person.
+    @State private var language: String?
+    @State private var translator = Translator()
 
     var body: some View {
         let isWaiting = model.community.isWaiting(review), isOwn = isWaiting || model.community.ownReviews.contains(review)
@@ -56,7 +59,8 @@ private struct ReviewRow: View {
                 }
             }
             if let stars = review.stars { Stars(count: stars) }
-            if !review.text.isEmpty { Text(review.text).font(.subheadline).textSelection(.enabled) }
+            if !review.text.isEmpty { Text(translator.texts[0] ?? review.text).font(.subheadline).textSelection(.enabled) }
+            if let language, !isOwn { translation(from: language) }
             if !review.pictures.isEmpty {
                 // Their server sees which ones someone opens, so that's up to the person. Waiting ones are on this device
                 if showsPictures || isWaiting { PictureStrip(pictures: review.pictures.map(model.community.stored)) } else {
@@ -67,6 +71,34 @@ private struct ReviewRow: View {
             Text(review.license.map { review.source.rawValue + ", " + $0 } ?? review.source.rawValue).font(.footnote).foregroundStyle(Theme.muted)
         }
         .padding(.vertical, 12)
+        .task(id: review.text) {
+            guard let found = Language.foreign(review.text, preferred: Locale.preferredLanguages), await Language.canTranslate(found, to: Language.own) else { return }
+            language = found
+        }
+        .translates(with: translator)
+    }
+
+    @ViewBuilder private func translation(from language: String) -> some View {
+        if translator.texts[0] != nil {
+            HStack {
+                Text("Translated from \(Language.name(language)) on this device").foregroundStyle(Theme.muted)
+                Spacer(minLength: 0)
+                Button("Show original") { translator.clear() }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect)
+            }
+            .font(.footnote)
+        } else {
+            Button {
+                // Not disabled, as that would dim the progress
+                if !translator.isBusy || translator.isWaiting { translator.translate([review.text], from: language) }
+            } label: {
+                Group {
+                    if let progress = translator.progress { HStack { ProgressView(); Text(progress) } } else { Label("Translate to \(Language.name(Language.own))", systemImage: "translate") }
+                }
+                .frame(minHeight: 36).contentShape(.rect)
+            }
+            .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit)
+            if translator.progress == nil { TranslationNote(translator: translator) }
+        }
     }
 
     @ViewBuilder private var author: some View {
