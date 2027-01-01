@@ -7,7 +7,7 @@ import WatchKit
 @MainActor
 final class Taps: NSObject, UNUserNotificationCenterDelegate {
     private static let id = "prompt"
-    private static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "taps")
+    private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "taps")
 
     func start() {
         let center = UNUserNotificationCenter.current()

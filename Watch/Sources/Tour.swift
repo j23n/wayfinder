@@ -8,7 +8,8 @@ extension WatchModel {
     private static let goal = Wrist.Spot(id: "tour-1", name: "Papierboot", symbol: "cup.and.saucer.fill", group: "food", coordinate: start.moved(900, bearing: 60), note: "Recent")
 
     private static func trip(_ mode: TravelMode) -> Trip {
-        let a = start, b = a.moved(300, bearing: 90), c = b.moved(400, bearing: 30), d = c.moved(300, bearing: 100), path = Path([a, b, c, d]), speed = [TravelMode.walk: 1.3, .bike: 4, .car: 7][mode] ?? 1
+        let a = start, b = a.moved(300, bearing: 90), c = b.moved(400, bearing: 30), d = c.moved(300, bearing: 100), path = Path([a, b, c, d])
+        let speed = switch mode { case .walk, .transit: 1.3; case .bike: 4.0; case .car: 7.0 }
         func step(_ sign: Sign, _ text: String, _ street: String, _ i: Int) -> Step {
             let meters = i < 3 ? path.meters[i + 1] - path.meters[i] : 0
             return Step(sign: sign, text: text, street: street, at: path.meters[i], meters: meters, seconds: meters / speed)

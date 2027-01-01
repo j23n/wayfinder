@@ -11,7 +11,7 @@ final class Phone: NSObject, WCSessionDelegate {
     var onKnown: ((Wrist.Known) -> Void)?
     private var starting: [CheckedContinuation<Void, Never>] = []
     private var isStarted = false
-    private static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "phone")
+    private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "phone")
 
     func start() {
         WCSession.default.delegate = self
