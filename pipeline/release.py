@@ -286,23 +286,24 @@ class Run:
         goal = {"whole": whole, "timetable": self.print_of(feeds)}
         there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "timetable"))
         done = json.load(open(ready)) if os.path.exists(ready) else None
-        if done != goal:
+        # A map that waits to be published may only need newer timetables. And it gets the articles and pictures that came since
+        again = whole and done and done["whole"]
+        if done != goal or again:
             began = time.time()
             if done:
                 os.remove(ready)
-            # A map that waits to be published may only need newer timetables
-            again = whole and done and done["whole"]
             if not again:
                 shutil.rmtree(new, ignore_errors=True)
-            self.cut_again(r, feeds)
-            self.write(f"maps/{name}.feeds.json", feeds)
+            if done != goal:
+                self.cut_again(r, feeds)
+                self.write(f"maps/{name}.feeds.json", feeds)
             args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
             # The country's are there by now, or there was a reason
             args.append("--stored-articles")
             if self.stored_pictures:
                 args.append("--stored-pictures")
             if again:
-                args += ["--only", "timetable"]
+                args += ["--only", "articles", *["timetable"] * (done != goal)]
             elif whole:
                 args += ["--osm", self.at("cut", name + ".osm.pbf"), "--is-cut"]
             else:
@@ -318,7 +319,7 @@ class Run:
                 json.dump(goal, f)
             if not self.keep:
                 self.drop("cut", name + ".osm.pbf")
-            self.say(f"{r['name']}: built in {(time.time() - began) / 60:.0f} minutes, with {len(feeds)} files of operators")
+            self.say(f"{r['name']}: {'brought up to date' if again else 'built'} in {(time.time() - began) / 60:.0f} minutes, with {len(feeds)} files of operators")
         if not whole:
             for folder in (new, old):
                 self.stub(folder)

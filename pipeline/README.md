@@ -124,7 +124,7 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with. These stay:
 
 - `feeds/`, the operators' last good files, and `state.json`, which says what was published.
-- `maps/`, with maps that were held back or that a dry run built. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
+- `maps/`, with maps that were held back or that a dry run built. The next run brings their articles, pictures and timetables up to date, and builds nothing else of them again. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
 - After a run that failed or was stopped, also the downloads and the regions' OpenStreetMap files that the next run needs to carry on.
 
 `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.

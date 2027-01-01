@@ -601,9 +601,11 @@ class Release(Case):
 
     def build(self, args, **more):
         """Stands in for build.py."""
-        name, out, only = args[2], args[args.index("--out") + 1], "--only" in args
+        name, out, only = args[2], args[args.index("--out") + 1], args[args.index("--only") + 1:] if "--only" in args else []
         folder, r = os.path.join(out, name), {"west": WEST, "east": EAST}[name]
-        self.built.append(name + (" timetable" if only else ""))
+        self.built.append(" ".join([name, *only]))
+        if only == ["articles"]:
+            return type("Done", (), {"returncode": 0})
         os.makedirs(os.path.join(folder, "timetable"), exist_ok=True)
         open(os.path.join(folder, "timetable", "tt.bin"), "w").write(self.version)
         for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar", *self.more):
@@ -642,7 +644,7 @@ class Release(Case):
         self.run_it()
         self.assertEqual(sorted(self.web()), ["west"])
         self.run_it(anyway=["east"])
-        self.assertEqual((self.built, sorted(self.web())), ([], ["east", "west"]))
+        self.assertEqual((self.built, sorted(self.web())), (["east articles"], ["east", "west"]))
 
     def test_builds_only_what_changed(self):
         self.assertEqual(self.run_it(), ["east", "west"])
@@ -702,15 +704,15 @@ class Release(Case):
         self.bad = {"west"}
         self.assertEqual(self.run_it(), ["east", "west"])
         self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
-        # It isn't built again to be published
-        self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+        # It isn't built again to be published, and only gets newer articles
+        self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), (["west articles"], ["east", "west"]))
 
     def test_holds_back_the_second_of_two_neighbors_whose_roads_differ(self):
         self.behind = {"west": [["east", 0, 0, 44.5, 11.0]], "east": []}
         self.run_it()
         self.assertEqual((len(self.web()), len(self.run.counts["held back"])), (1, 1))
         # Also in the next run, which builds neither again
-        self.assertEqual((self.run_it(), len(self.web()), len(self.run.counts["held back"])), ([], 1, 1))
+        self.assertEqual((self.run_it(), len(self.web()), len(self.run.counts["held back"])), (["east articles"], 1, 1))
         self.run_it(anyway=["west", "east"])
         self.assertEqual(sorted(self.web()), ["east", "west"])
 
@@ -753,7 +755,7 @@ class Release(Case):
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
         self.version = "2"  # Meanwhile an operator has a new file
-        self.assertEqual((self.run_it(), sorted(self.web())), (["east timetable", "west timetable"], ["east", "west"]))
+        self.assertEqual((self.run_it(), sorted(self.web())), (["east articles timetable", "west articles timetable"], ["east", "west"]))
 
     def left(self):
         """The files in the working folder, without those that every run leaves."""
@@ -790,7 +792,7 @@ class Release(Case):
         left = self.left()
         self.assertEqual({f.split(os.sep)[0] for f in left}, {"feeds", "split", "maps"})
         self.assertLessEqual({"maps/west.json", "maps/west/map.mbtiles", "maps/east.json"}, left)
-        self.assertEqual((self.run_it(), self.left()), ([], {"feeds/bus.zip"}))
+        self.assertEqual((self.run_it(), self.left()), (["east articles", "west articles"], {"feeds/bus.zip"}))
 
     def test_leaves_what_the_next_run_needs(self):
         self.work_files()
@@ -845,7 +847,7 @@ class Release(Case):
         self.behind = [["the old name of the south", 0, 0, 0.5, 0.5]]
         self.run_it()
         self.behind = [["east", 0, 0, 0.5, 1]]
-        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
+        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], ["east articles", "west articles"]))
 
     def test_makes_a_countrys_network_from_all_its_maps(self):
         made, wrong = [], []
