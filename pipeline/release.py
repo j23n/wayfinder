@@ -6,6 +6,7 @@
     pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
     pipeline/release.py --timetables             never builds a new map
     pipeline/release.py --maps                   builds every map again, however new it is
+    pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
 
 1. It looks at what is published. A map that is missing or older than 30 days is built again from OpenStreetMap.
@@ -20,6 +21,7 @@ what happened. It needs about 40 GB there, because a map is deleted once it's pu
 """
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import hashlib
 import json
@@ -34,24 +36,37 @@ import traceback
 
 import build
 import check
+import native
 import publish
 import regions
 import transit
 from build import HERE, ROOT
 
 OLD = 30  # Days after which a map is built again
+DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
+MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
+DISK = 4_000_000_000  # The same for its disk space, for the map and its working files, which go once it's built. Lombardy took 3.7 GB
+SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
 EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
 CODES = {"Austria": "at", "France": "fr", "Germany": "de", "Italy": "it", "Switzerland": "ch"}  # What Transitous calls them
 
 
+def at_once(cores, memory):
+    """How many maps to build at the same time. Most of a build runs on one core."""
+    return max(1, min(cores, memory // MEMORY))
+
+
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, jobs=1, today=None):
-        self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), jobs
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None):
+        self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
+        self.cores, self.each = cores, cores
+        self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
         self.source = self.place.url(publish.LIST) if to else check.LIST
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
+        self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("osm", "cut", "feeds", "split", "maps", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
@@ -86,18 +101,21 @@ class Run:
         borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
+            os.makedirs(self.at("split"))
             done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
         day = datetime.date.fromisoformat(done["day"])
         files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
         every = [r for r in regions.load() if CODES[r["country"]] in codes]
         new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
         self.say(f"{len(files)} files of operators, {len(new)} to cut up")
-        for name in new:
+        gone = {name for name in done["files"] if name not in files and name.split("_")[0].split("-")[0] in codes}
+        done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
+        for name in [*new, *gone]:
             for r in every:
-                for end in (".json", ".npy", ".zip"):
+                for end in (".json", ".npy", ".ways.npz", ".zip"):
                     if os.path.exists(self.at("split", r["id"], name + end)):
                         os.remove(self.at("split", r["id"], name + end))
-        with concurrent.futures.ProcessPoolExecutor(self.jobs + 1) as pool:
+        with concurrent.futures.ProcessPoolExecutor(min(self.jobs + 1, self.cores)) as pool:
             # The largest first, so that none is left for the end
             waits = {pool.submit(transit.split, path, name, every, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
             for wait in concurrent.futures.as_completed(waits):
@@ -138,7 +156,7 @@ class Run:
     def cut(self, wanted):
         """Cuts regions of one country out of its file."""
         wanted = [r for r in wanted if not os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
-        several = max(1, os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 5_000_000_000)
+        several = max(1, memory() // 5_000_000_000)
         names = sorted({x for r in wanted for x in r["extracts"]})
         piece = lambda r, x: self.at("cut", f"{r['id']}.{x.replace('/', '-')}.osm.pbf")
         for x in names:
@@ -159,6 +177,38 @@ class Run:
         for x in names:
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
 
+    def sources(self, r, spots):
+        """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
+        folder, notes = self.at("split", r["id"]), []
+        if spots and os.path.isdir(folder):
+            found = transit.worst(transit.lacking(folder, spots))
+            if found:
+                day, part = found
+                self.poor[r["name"]] = f"{r['name']} ({part:.0%})"
+                notes.append(f"on a {transit.WEEKDAYS[day].title()}, {part:.0%} of the stops have no timetable. It needs another source")
+            if any(transit.SECOND in f for f in os.listdir(folder)):
+                found = transit.worst(transit.lacking(folder, spots, second=False))
+                self.alone[r["name"]] = not found
+                notes.append("Transitous alone would do" if not found else f"with Transitous alone, {found[1]:.0%} of the stops would have no timetable on a {transit.WEEKDAYS[found[0]].title()}")
+        return notes
+
+    @contextlib.contextmanager
+    def space(self, r):
+        """Waits until the disk has room for a region's map besides those that are being built. With none of them, it goes ahead."""
+        with self.room:
+            full = lambda: self.taken and free(self.work) < (len(self.taken) + 1) * DISK + SPARE
+            if full():
+                self.say(f"{r['name']}: waits for room on the disk, which has {free(self.work) / 1e9:.0f} GB free")
+            while full():
+                self.room.wait(60)  # Others may free some too
+            self.taken.add(r["id"])
+        try:
+            yield
+        finally:
+            with self.room:
+                self.taken.remove(r["id"])
+                self.room.notify_all()
+
     # One region
 
     def region(self, r, whole, feeds):
@@ -177,7 +227,7 @@ class Run:
             if not again:
                 shutil.rmtree(new, ignore_errors=True)
             self.write(f"maps/{name}.feeds.json", feeds)
-            args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json")]
+            args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
             if again:
                 args += ["--only", "timetable"]
             elif whole:
@@ -195,10 +245,16 @@ class Run:
         if not whole:
             for folder in (new, old):
                 self.stub(folder)
+        feeds = self.read(f"maps/{name}.feeds.json", feeds)  # With what the build found
         soon = time.time() + 86400
         expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
-        problems, notes = check.check(new, there, self.tool, self.today, expected)
-        for n in notes:
+        problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
+        dropped = [(f["name"], *f["dropped"]) for f in feeds if f.get("dropped")]
+        lost, every = sum(n for _, n, _ in dropped), sum(n for _, _, n in dropped)
+        if lost > DROPPED * every:
+            problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
+        notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
+        for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
             self.say(f"{r['name']}: {p}", look=True)
@@ -268,11 +324,14 @@ class Run:
         self.say(f"{len(whole)} maps to build, {len(rest)} timetables to build, {same} regions without a change")
         if not whole and not rest:
             return
+        # What tilemaker and Valhalla may use for one map, while the other maps take a core each
+        self.each = self.cores - min(self.jobs, max(1, len(whole))) + 1
         self.tool = check.packcheck()
 
         def one(r, is_whole):
             try:
-                self.region(r, is_whole, feeds[r["id"]])
+                with self.space(r) if is_whole else contextlib.nullcontext():
+                    self.region(r, is_whole, feeds[r["id"]])
             except Exception as e:
                 traceback.print_exc()
                 self.counts["failed"].append(r["name"])
@@ -283,25 +342,41 @@ class Run:
             for country in sorted({r["country"] for r in whole}):
                 here = [r for r in whole if r["country"] == country]
                 self.cut([r for r in here if not self.is_built(r)])
-                list(pool.map(lambda r: one(r, True), here))
+                # The largest first, so that none is left for the end
+                size = lambda r: os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
+                list(pool.map(lambda r: one(r, True), sorted(here, key=size, reverse=True)))
 
     def is_built(self, r):
         ready = self.at("maps", r["id"] + ".json")
         return os.path.exists(ready) and json.load(open(ready))["whole"]
 
     def end(self):
+        if self.poor:
+            self.say(f"These need another source of timetables, because too many stops have none: {', '.join(x for _, x in sorted(self.poor.items()))}")
+        if self.alone:
+            self.say(f"Without the second source, {len(self.alone) - sum(self.alone.values())} of {len(self.alone)} regions would need one")
         self.say("; ".join(f"{len(names)} {what}" + (f" ({', '.join(sorted(names))})" if what != "published" else "") for what, names in self.counts.items() if names) or "nothing to do")
+
+
+def memory():
+    """This computer's, in bytes."""
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+
+
+def free(folder):
+    """The bytes left on its disk."""
+    return shutil.disk_usage(folder).free
 
 
 def missing():
     """What this computer lacks."""
     from importlib.util import find_spec
-    tools = {"osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
+    tools = {"cmake": "cmake", "osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
              "gtfsclean": os.environ.get("GTFSCLEAN", "gtfsclean"), "nigiri-import": os.environ.get("NIGIRI_IMPORT", "nigiri-import")}
     if not os.environ.get("PACKCHECK"):
         tools["swift"] = "swift"
     return [name for name, tool in tools.items() if not shutil.which(tool)] + \
-        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "mapbox_vector_tile", "valhalla") if not find_spec(m)]
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla") if not find_spec(m)]
 
 
 def main():
@@ -313,7 +388,7 @@ def main():
     kind.add_argument("--maps", action="store_true", help="build every map again")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions or operators' files to take in spite of their problems")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
-    p.add_argument("--jobs", type=int, default=max(1, os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 12_000_000_000), help="how many maps to build at once. Each takes up to 10 GB of memory")
+    p.add_argument("--cores", type=int, default=os.cpu_count(), help=f"how many cores to use. It builds as many maps at once, as long as there are {MEMORY // 10 ** 9} GB of memory for each")
     p.add_argument("--work", default=os.path.join(ROOT, ".build/release"))
     a = p.parse_args()
     every = regions.load()
@@ -321,16 +396,26 @@ def main():
     unknown = set(a.regions) - {r["id"] for r in every} - {r["country"] for r in every}
     if unknown:
         sys.exit(f"regions.geojson has no {', '.join(sorted(unknown))}")
+    if a.cores < 1:
+        sys.exit("It needs a core.")
     if missing():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.jobs)
+    if not a.timetables:
+        try:
+            native.tool("places")  # Now, and not after an hour
+        except RuntimeError as e:
+            sys.exit(str(e))
+    os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory())
     held = publish.lock(run.at("lock"))  # Until the program ends
-    run.say(f"{run.today}: {len(chosen)} regions")
+    run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     try:
         run.all(chosen, a.maps, a.timetables)
     except Exception as e:
         traceback.print_exc()
         run.say(f"it stopped: {e}. Run it again to carry on.", look=True)
+        if not any(run.counts.values()):
+            sys.exit(run.look)
     run.end()
     sys.exit(run.look)
 

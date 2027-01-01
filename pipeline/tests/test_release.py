@@ -1,14 +1,18 @@
 """The timetables and the release of the regions, with small made-up files. `make test-pipeline` runs them."""
+import concurrent.futures
 import contextlib
 import datetime
+import importlib.util
 import io
 import json
 import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
@@ -17,6 +21,7 @@ import netex
 import publish
 import release
 import transit
+import versions
 from shapely.geometry import MultiPolygon, box
 
 TODAY = datetime.date(2026, 12, 31)  # A Thursday
@@ -30,20 +35,23 @@ def region(name, west, east, **more):
 WEST, EAST = region("west", 0, 1), region("east", 1, 2)
 
 
-def gtfs(path, lines, last="20271231"):
-    """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop."""
+def gtfs(path, lines, last="20271231", metros=(), metros_end=None, agency="Blue Bus", kind=3):
+    """`lines` has an ID, the longitudes of its stops and the hours that it leaves at. It takes 10 minutes to each stop.
+
+    `metros` are metro lines. They and the buses at 5 run until `metros_end`.
+    """
     stops, times, trips, shapes = {}, [], [], []
     for name, places, hours in lines:
         for x in places:
             stops[f"s{x}"] = f"s{x},Stop {x},0.5,{x}"
         shapes += [f"{name},0.5,{places[0] + (places[-1] - places[0]) * i / 100},{i}" for i in range(101)]
         for h in hours:
-            trips.append(f"{name},daily,{name}-{h},{name}")
+            trips.append(f"{name},{'short' if name in metros or h == 5 else 'daily'},{name}-{h},{name}")
             times += [f"{name}-{h},{h:02}:{10 * i:02}:00,{h:02}:{10 * i:02}:00,s{x},{i}" for i, x in enumerate(places)]
     with zipfile.ZipFile(path, "w") as z:
-        for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Blue Bus,http://x,Europe/Rome"]),
-                                 ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},3" for n, *_ in lines]),
-                                 ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}"]),
+        for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", [f"a,{agency},http://x,Europe/Rome"]),
+                                 ("routes", "route_id,agency_id,route_short_name,route_type", [f"{n},a,{n},{1 if n in metros else kind}" for n, *_ in lines]),
+                                 ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", [f"daily,1,1,1,1,1,1,1,20260101,{last}", f"short,1,1,1,1,1,1,1,20260101,{metros_end or last}"]),
                                  ("stops", "stop_id,stop_name,stop_lat,stop_lon", stops.values()), ("trips", "route_id,service_id,trip_id,shape_id", trips),
                                  ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", times), ("shapes", "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence", shapes)):
             z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
@@ -74,8 +82,13 @@ class Transit(Case):
         self.assertEqual(len(self.read("out", "west", "bus.zip", "shapes.txt")), 1 + 2)
         info = json.load(open(self.at("out", "west", "bus.json")))
         self.assertEqual((info["agencies"], info["trips"], len(info["expected"])), (["Blue Bus"], 2 * 28, 4))
-        lat, lon, time, line, stop, _ = info["expected"][0]
+        lat, lon, time, line, stop, *_ = info["expected"][0]
         self.assertEqual((lat, line, datetime.datetime.fromtimestamp(time, datetime.timezone.utc).hour in (7, 8)), (0.5, "1", True))
+
+    def test_leaves_out_names_that_are_no_names(self):
+        self.assertEqual([transit.called(x) for x in ("NULL", "None", "8158_#1", "Linea Nonesuch", "12", None)], ["", "", "8158", "Linea Nonesuch", "12", ""])
+        self.split("bus", [("None", [0.1, 0.2], [8])])
+        self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[2:3], [""])
 
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
@@ -98,6 +111,70 @@ class Transit(Case):
         self.assertEqual(until, last)
         self.assertEqual([(runs("week", 2027, 1, d), runs("rest", 2027, 1, d)) for d in (4, 5, 6, 8, 9, 10, 11)],
                          [(False, True)] * 2 + [(True, False)] * 2 + [(False, True)] * 2 + [(True, False)])
+
+    def test_repeats_a_metro_that_ends_before_the_buses(self):
+        self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [5, 8, 9, 10])], metros=["M"], metros_end="20270101")
+        info = json.load(open(self.at("out", "west", "city.json")))
+        self.assertEqual((info["last"], info["repeated"], info["ended"]), ("2027-01-01", "2027-03-01", {"metro": "2027-01-01"}))
+        days = [r.split(",")[:2] for r in self.read("out", "west", "city.zip", "calendar_dates.txt")[1:]]
+        last = {s: max(d for x, d in days if x == s) for s, _ in days}
+        # The bus on the metro's service ends as its operator says
+        self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
+        self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
+
+    def test_leaves_a_metro_alone_that_goes_on(self):
+        self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
+        info = json.load(open(self.at("out", "west", "city.json")))
+        self.assertEqual((info["repeated"], info["ended"]), (None, {}))
+
+    def test_keeps_the_only_file_with_the_metro_on_sundays(self):
+        hours = list(range(24))
+        lines = [("M", [0.1, 0.2], hours), *((str(i), [0.3 + i / 10, 0.35 + i / 10], hours) for i in range(5))]
+        self.split("few", lines, metros=["M"])
+        # The larger file has all of it but the metro's weekends
+        path = gtfs(self.at("most.zip"), [*lines, ("9", [0.95, 0.97], hours)], metros=["M"])
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n) for n in z.namelist()}
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x.replace(b"short,1,1,1,1,1,1,1,", b"short,1,1,1,1,1,0,0,"))
+        transit.split(path, "most", [WEST, EAST], self.at("out"), TODAY)
+        self.assertEqual([os.path.basename(f["path"]) for f in transit.choose(self.at("out", "west"), print)], ["most.zip", "few.zip"])
+
+    def test_keeps_the_only_file_that_calls_the_metro_so(self):
+        hours = list(range(24))
+        for name, more, metros in (("right", [], ["M"]), ("wrong", [("9", [0.95, 0.97], hours)], [])):
+            transit.split(gtfs(self.at(name + ".zip"), [("M", [0.1, 0.2], hours), ("1", [0.3, 0.4], hours), ("2", [0.5, 0.6], hours), *more], metros=metros), name, [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"]): f["without"] for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual((sorted(found), len(found["wrong.zip"]) > 0), (["right.zip", "wrong.zip"], True))
+
+    def test_prefers_the_mended_file(self):
+        for name in ("it_nap-rail", "it_rail"):
+            self.split(name, [("1", [0.1, 0.2], range(24))])
+        self.assertEqual([os.path.basename(f["path"]) for f in transit.choose(self.at("out", "west"), lambda text: None)], ["it_rail.zip"])
+
+    def test_keeps_a_trip_once(self):
+        path = gtfs(self.at("bus.zip"), [("1", [0.1, 0.2], [8, 9])])
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n).decode() for n in z.namelist()}
+        tables["calendar.txt"] += "sunday,0,0,0,0,0,0,1,20260101,20271231\nwinter,1,1,1,1,1,1,1,20260101,20270110\n"
+        # 8 again on Sundays, and 9 again with days of its own once the first has ended
+        tables["trips.txt"] = "route_id,service_id,trip_id,shape_id\n1,daily,1-8,1\n1,sunday,b,1\n1,winter,1-9,1\n1,daily,c,1\n"
+        tables["stop_times.txt"] += "".join(r.replace("1-8", "b") + "\n" for r in tables["stop_times.txt"].split("\n") if r.startswith("1-8")) + "".join(r.replace("1-9", "c") + "\n" for r in tables["stop_times.txt"].split("\n") if r.startswith("1-9"))
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x)
+        transit.split(path, "bus", [WEST, EAST], self.at("out"), TODAY)
+        zipped = transit.Tables(self.at("out", "west", "bus.zip"))
+        on = zipped.services(TODAY)
+        days = {r["trip_id"]: on[r["service_id"]] for r in zipped.dicts("trips.txt")}
+        self.assertEqual(sorted(days), ["1-8", "1-9", "c"])
+        self.assertEqual((days["1-9"].bit_length(), days["1-9"] & days["c"], days["1-9"] | days["c"] == days["1-8"]), (11, 0, True))
+
+    def test_expects_each_departure_once(self):
+        self.split("one", [("1", [0.1, 0.2], [8, 9])])
+        self.split("two", [("A", [0.1001, 0.2001], [9])])
+        self.assertEqual([len(f["expected"]) for f in transit.choose(self.at("out", "west"), print)], [2, 0])
 
     def test_leaves_out_doubles(self):
         hours = list(range(24))
@@ -126,6 +203,83 @@ class Transit(Case):
         files["it_Bus"] = (files["it_Bus"][0], "3")
         self.assertEqual(go("it_Bus"), "3")
 
+        with open(self.at("web.zip"), "w") as f:
+            f.write("half a file")
+        files["it_Bus"] = (files["it_Bus"][0], "4")
+        self.assertEqual((go(), "can't be used" in said[-1]), ("3", True))
+        gtfs(self.at("web.zip"), many)
+        self.assertEqual(go(), "4")
+
+        def gone(countries):
+            raise OSError("no answer")
+        transit.listed = gone
+        self.assertEqual((go(), "Transitous can't be read" in said[-1]), ("4", True))
+        with self.assertRaises(OSError):  # Germany would have no timetables at all
+            transit.refresh(self.at("feeds"), {"it", "de"}, TODAY, lambda text, look=False: None)
+
+
+class Versions(Case):
+    """Two files that have the same network with other times."""
+
+    def compare(self, mine, other, agency="Blue Bus", kind=3, **more):
+        for name, lines, options in (("it_city", mine, {**more, "kind": kind}), ("it_nap-city", other, {"agency": agency, "kind": kind})):
+            transit.split(gtfs(self.at(name + ".zip"), lines, **options), name, [WEST, EAST], self.at("out"), TODAY)
+        return {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+
+    def left(self, feed, of=lambda day: day.weekday()):
+        first = datetime.date.fromisoformat(feed["day"])
+        days = versions.without(feed["path"], self.at("left.zip"), feed["without"], first, transit.Tables(feed["path"]).services(first), feed["has"])
+        return {trip: {of(first + i * transit.DAY) for i in range(28) if bits >> i & 1} for trip, bits in days.items()}
+
+    LINES = [("1", [0.1, 0.12, 0.14], [8, 10, 12]), ("2", [0.2, 0.22, 0.24], [8, 10, 12]), ("3", [0.3, 0.32, 0.34], [8, 10, 12])]
+
+    def test_shows_a_line_once(self):
+        other = [(name + "_OP1", at, [9, 11, 13]) for name, at, _ in self.LINES]
+        found = self.compare(self.LINES, [*other, ("9_OP1", [0.6, 0.65], [9])])
+        self.assertEqual(found["it_city"]["without"], {})
+        self.assertEqual(self.left(found["it_nap-city"]), {"9_OP1-9": set(range(7))})
+
+    def test_keeps_the_days_that_only_one_file_has(self):
+        path, other = self.at("it_city.zip"), [(name, at, [9, 11, 13]) for name, at, _ in self.LINES]
+        self.compare(self.LINES, other)
+        with zipfile.ZipFile(path) as z:
+            tables = {n: z.read(n).replace(b"daily,1,1,1,1,1,1,1,", b"daily,1,1,1,1,1,0,0,") for n in z.namelist()}
+        with zipfile.ZipFile(path, "w") as z:
+            for n, x in tables.items():
+                z.writestr(n, x)
+        transit.split(path, "it_city", [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual(set(map(tuple, self.left(found["it_nap-city"]).values())), {(5, 6)})
+
+    def test_fills_a_single_day_without_trips(self):
+        path, other, day = self.at("it_city.zip"), [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], TODAY + 8 * transit.DAY
+        self.compare(self.LINES, other)
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr("calendar_dates.txt", f"service_id,date,exception_type\ndaily,{day:%Y%m%d},2\n")
+        transit.split(path, "it_city", [WEST, EAST], self.at("out"), TODAY)
+        found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
+        self.assertEqual(set(map(tuple, self.left(found["it_nap-city"], lambda day: day).values())), {(day,)})
+
+    def test_prefers_a_metro_that_is_not_called_a_bus(self):
+        found = self.compare(self.LINES, [(name + "_OP1", at, [9, 11, 13]) for name, at, _ in self.LINES], metros=["1"], metros_end="20261231")
+        self.assertEqual([days for days in self.left(found["it_nap-city"]).values() if days], [])
+
+    def test_keeps_another_operator_on_the_same_street(self):
+        found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
+        self.assertEqual(found["it_nap-city"]["without"], {})
+
+    def test_keeps_another_operators_trains(self):
+        # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains
+        found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
+        self.assertEqual(found["it_nap-city"]["without"], {})
+        lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
+
+    def test_shows_an_operators_buses_without_line_names_once(self):
+        found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
+        self.assertEqual(self.left(found["it_nap-city"]), {})
+
 
 class Netex(Case):
     def test_becomes_gtfs(self):
@@ -149,11 +303,59 @@ class Netex(Case):
         self.assertEqual(table("shapes")[1], "j,45.1,0.15,1")
         self.assertEqual(transit.busy(self.at("a.zip"), TODAY), 6)
 
+    def test_puts_stops_in_order(self):
+        def written(clocks, order):
+            rows = []
+            netex.write_times(type("", (), {"writerows": rows.extend}), "t", [(str(i), "", c) for i, c in clocks], {str(i): (f"s{i}", True, True, order(i)) for i, _ in clocks}, {f"s{i}": ("", 45, i / 10) for i in range(20)})
+            return [(r[3], r[1][:5]) for r in rows]
+        # Italo lists its stops as 1, 10, 11, 2
+        self.assertEqual(written([(1, "20:00:00"), (10, "04:00:00"), (11, "05:00:00"), (2, "21:00:00")], lambda i: i), [("s1", "20:00"), ("s2", "21:00"), ("s10", "28:00"), ("s11", "29:00")])
+        # Another operator numbers them wrongly
+        self.assertEqual(written([(1, "08:00:00"), (2, "09:00:00"), (3, "10:00:00")], lambda i: -i), [("s1", "08:00"), ("s2", "09:00"), ("s3", "10:00")])
+
+        # A third has its stops anywhere, with the right times
+        self.assertEqual(written([(1, "08:00:00"), (4, "11:00:00"), (2, "09:00:00"), (3, "10:00:00")], lambda i: 0), [("s1", "08:00"), ("s2", "09:00"), ("s3", "10:00"), ("s4", "11:00")])
+        # And here only one time is wrong
+        self.assertEqual(written([(1, "08:00:00"), (2, "09:00:00"), (3, "07:00:00"), (4, "11:00:00")], lambda i: i), [("s1", "08:00"), ("s2", "09:00"), ("s3", "09:00"), ("s4", "11:00")])
+
     def test_takes_the_part_of_a_line_between_two_stops(self):
         whole = [(45, 9 + i / 100) for i in range(11)]
         self.assertEqual(netex.between(whole, (45, 9.02), (45, 9.05)), whole[2:6])
         self.assertEqual(netex.between([p[::-1] for p in whole], (45, 9), (45, 9.1)), whole)
         self.assertEqual(netex.between(whole, (45, 9.05), (45, 9.02)), [(45, 9.05), (45, 9.02)])  # The line goes the other way
+
+
+class Weeks(unittest.TestCase):
+    def test_reads_a_week_as_a_week(self):
+        week = lambda found: [f"{d:%m-%d}" for d in sorted(found)]
+        self.assertEqual(week(netex.dates_of("2026-12-31", "2027-01-03", "1011", "")), ["12-31", "01-02", "01-03"])
+        self.assertEqual(week(netex.dates_of("2026-12-29", "2027-04-03", "0000011", "Calendario dal 2027-01-07 al 2027-01-17")), ["01-09", "01-10", "01-16", "01-17"])
+        self.assertEqual(week(netex.dates_of("2026-12-29", "2027-01-05", "1000000", "")), ["01-04"])
+
+
+class Unlike(unittest.TestCase):
+    def test_finds_a_metro_that_is_missing_on_one_day(self):
+        zone = ZoneInfo("Europe/Rome")
+        like = [[40.8, 14.2, datetime.datetime(2027, 1, day, 8, i, tzinfo=zone).timestamp(), 2, "naples"] for day in (22, 23) for i in range(20)]
+        found = check.unlike(like, [True] * 20 + [False] * 15 + [True] * 5, zone)
+        self.assertEqual(len(found), 2)
+        self.assertIn("20 departures of metros on a Saturday in all files, 15 have none like them", found[0])
+        # A small operator without its Saturdays doesn't show among all of them
+        many = [[*e[:4], "rome"] for e in like for _ in range(9)]
+        found = check.unlike(like + many, [True] * 20 + [False] * 20 + [True] * len(many), zone)
+        self.assertEqual(len(found), 1)
+        self.assertIn("in naples, 20 have none", found[0])
+        self.assertEqual(check.unlike(like, [True] * 38 + [False] * 2, zone), [])
+
+
+class Drive(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("valhalla"), "needs pyvalhalla")
+    def test_opens_several_maps_at_the_same_time(self):
+        maps = [os.path.join(check.ROOT, "TestMaps", x) for x in ("bologna", "gordes")] * 2
+        trips = [check.pairs(check.towns(x), 5) for x in maps]
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            found = list(pool.map(lambda x: check.drive(os.path.join(x[0], "routing.tar"), x[1]), zip(maps, trips)))
+        self.assertTrue(all(sum(x is not None for x in one["auto"]) > 2 for one in found))
 
 
 class Border(unittest.TestCase):
@@ -163,6 +365,41 @@ class Border(unittest.TestCase):
         self.assertEqual(build.lines(MultiPolygon([box(0, 0, 0.000001, 0.000001)])), [["?AA??@@??A"]])
 
 
+class Files(Case):
+    def files(self, there, r=WEST):
+        """The names of a region's files, when the operators have `there`."""
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: dict(there))):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return [os.path.basename(f["path"]) for f in run.timetables([r])[r["id"]]]
+
+    def test_cuts_up_a_file_without_stops_in_any_region(self):
+        self.assertEqual(self.files({"far": (gtfs(self.at("far.zip"), [("1", [5, 6], [8])]), "1")}), [])
+        with open(self.at("work", "split", "split.json")) as f:
+            self.assertEqual(json.load(f)["files"], {"far": "1"})
+
+    def test_forgets_a_file_that_is_no_longer_listed(self):
+        near = {name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))}
+        self.assertEqual(self.files(near), ["it_a.zip", "it_b.zip"])
+        del near["it_a"]
+        self.assertEqual(self.files(near), ["it_b.zip"])
+
+    def test_tells_where_another_source_is_needed(self):
+        """At six stops the bus of a file from Transitous calls, and at two one from a second source."""
+        at = [x / 10 for x in range(1, 10)]
+        self.files({name: (gtfs(self.at(name + ".zip"), [(name, lons, [8])]), "1") for name, lons in (("it_a", at[:6]), ("it_nap-b", at[6:8]))})
+        for stops, poor, alone in ((at[:7], {}, True), (at[:8], {}, False), (at + [0.01, 0.05], {"West": "West (27%)"}, False)):
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            notes = run.sources(WEST, [(0.5, x, 150) for x in stops])
+            self.assertEqual((len(notes), run.poor, run.alone), (1 + len(poor), poor, {"West": alone}), notes)
+
+    def test_looks_at_each_day(self):
+        self.assertIsNone(transit.worst([0.2] * 6 + [0.6]))  # Many buses don't run on a Sunday
+        self.assertEqual(transit.worst([0.1, 0.1, 0.8, 0.1, 0.1, 0.3, 0.5]), (2, 0.8))
+
+
 class Release(Case):
     """Which regions are built, held back and published, without building a map."""
 
@@ -170,7 +407,7 @@ class Release(Case):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.trails = "1", set(), [], "2026-12-30", ["trails.sqlite"]
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
-                                    (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}),
+                                    (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
@@ -203,6 +440,21 @@ class Release(Case):
     def web(self):
         return {m["info"]["id"]: m for m in check.list_of("file://" + self.at("web", "maps.json"))}
 
+    def test_holds_back_a_map_that_lost_many_trips(self):
+        lost = {"west": 1, "east": 5}
+        def build(args, **more):
+            path = args[args.index("--feeds") + 1]
+            with open(path) as f:
+                feeds = json.load(f)
+            with open(path, "w") as f:
+                json.dump([dict(f, name="Blue Bus", dropped=[lost[args[2]], 100]) for f in feeds], f)
+            return self.build(args, **more)
+        release.subprocess.run = build
+        self.run_it()
+        self.assertEqual(sorted(self.web()), ["west"])
+        self.run_it(anyway=["east"])
+        self.assertEqual((self.built, sorted(self.web())), ([], ["east", "west"]))
+
     def test_builds_only_what_changed(self):
         self.assertEqual(self.run_it(), ["east", "west"])
         first = self.web()
@@ -223,6 +475,42 @@ class Release(Case):
         self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
         # It isn't built again to be published
         self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+
+    def test_builds_as_many_at_once_as_the_cores_and_the_memory_carry(self):
+        GB = 10 ** 9
+        self.assertEqual([release.at_once(cores, 32 * GB) for cores in (1, 2, 5, 10)], [1, 2, 5, 6])
+        self.assertEqual([release.at_once(10, n * GB) for n in (4, 16)], [1, 3])
+        given = []
+        def build(args, **more):
+            given.append(args[args.index("--cores") + 1])
+            return self.build(args, **more)
+        release.subprocess.run = build
+        self.run_it(cores=10, memory=32 * GB)
+        self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
+
+    def test_a_map_waits_for_room_on_the_disk(self):
+        """Each needs 4 GB, and 5 have to stay free."""
+        self.addCleanup(setattr, release, "free", release.free)
+        for left, most in ((12, 1), (14, 2)):
+            release.free = lambda folder, left=left: left * 10 ** 9
+            run, seen = release.Run(self.at(f"disk{left}"), today=TODAY), []
+            def work(r):
+                with run.space(r):
+                    seen.append(len(run.taken))
+                    time.sleep(0.2)
+            with contextlib.redirect_stdout(io.StringIO()), concurrent.futures.ThreadPoolExecutor(2) as pool:
+                list(pool.map(work, (WEST, EAST)))
+            self.assertEqual((max(seen), run.taken, len(run.lines)), (most, set(), 2 - most))
+
+    def test_builds_the_largest_first(self):
+        def cut(run, wanted):
+            for r in wanted:
+                with open(run.at("cut", r["id"] + ".osm.pbf"), "w") as f:
+                    f.write("x" * (2 if r["id"] == "east" else 1))
+        self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
+        release.Run.cut = cut
+        self.run_it()
+        self.assertEqual(self.built, ["east", "west"])
 
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))

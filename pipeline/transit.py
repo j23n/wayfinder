@@ -7,16 +7,23 @@ In Italy, netex.py adds what is only in the state's own catalog.
 - `refresh` downloads what changed. A file that lost many of its trips is left out, and the last good one stays.
 - `split` makes one GTFS file for each region that a file has stops in. Trips stay whole, so a journey can go beyond a
   map. Lines keep one point where the road bends by 3 m, because operators record far more than anyone can see.
-  A file that ends soon, or did a few days ago, goes on with the trips of its last usual weeks.
+  A file that ends soon, or did a few days ago, goes on with the trips of its last usual weeks. So does the metro, or
+  one operator's buses, when only they end.
 - `choose` takes the files for a region. An operator's trips are often in its own file, in the region's and in the
-  country's. A file whose departures are nearly all in the ones before it is left out.
+  country's. A file whose departures are nearly all in the ones before it is left out. That has to be so on a
+  each day of a week, and for the metro, the trams and so on alone. versions.py finds the lines that
+  the others still have twice.
+- `lacking` tells how many of a region's stops have no timetable on a day, and `worst` whether that is so many that the
+  region needs another source.
 """
 import collections
 import concurrent.futures
 import csv
 import datetime
+import http.client
 import io
 import json
+import math
 import os
 import random
 import re
@@ -29,6 +36,7 @@ import zipfile
 from zoneinfo import ZoneInfo
 
 import netex
+import versions
 
 SOURCE = "https://api.transitous.org/gtfs/"
 AHEAD = 400  # Days to keep. nigiri has room for 512
@@ -38,7 +46,13 @@ BEND = 0.00003  # Degrees, about 3 m
 PAST = 28  # Days before today where a file's usual weeks may be
 ENDED = 14  # Days since a file's last day. Its operator is probably only late with the next one
 REPEAT = 60  # Days that a file has to last. One that ends before gets its last weeks again until then
-DOUBLE = 0.8  # Of a file's departures that are in others too
+DOUBLE = 0.95  # Of a file's departures that are in others too. Of what is left, versions.py finds the lines that are there twice
+SECOND = "_nap-"  # In the names of files that aren't from Transitous
+LACKING = 0.2  # Of a region's stops. With more than that without a timetable on a day, it needs another source
+APART = 1_000_000  # More seconds than any day has, so that no departure is like one on another day
+MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
+NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
+LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY = datetime.timedelta(days=1)
@@ -74,13 +88,25 @@ def listed(countries):
 def refresh(folder, countries, today, say, anyway=()):
     """Brings the files in a folder up to date. Returns the good ones, by name, with their version."""
     os.makedirs(folder, exist_ok=True)
-    good, there = {}, listed(countries)
+    good, last = {}, {}
+    for f in os.listdir(folder):
+        if f.endswith(".json"):
+            with open(os.path.join(folder, f)) as x:
+                last[f[:-5]] = None, json.load(x)["seen"]
+    mine = {name: x for name, x in last.items() if SECOND not in name and name.split("_")[0].split("-")[0] in countries}
+    try:
+        there = listed(countries)
+    except Exception as e:
+        if {name.split("_")[0].split("-")[0] for name in mine} != set(countries):
+            raise
+        say(f"Transitous can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
+        there = mine
     if "it" in countries:
         try:
             there.update(netex.listed(get, today))
         except Exception as e:
             say(f"Italy's catalog can't be read, so its last files stay. {type(e).__name__}: {e}", look=True)
-            there.update({f[:-5]: (None, json.load(open(os.path.join(folder, f)))["seen"]) for f in os.listdir(folder) if f.startswith("it_nap-") and f.endswith(".json")})
+            there.update({name: x for name, x in last.items() if name.startswith("it_nap-")})
     reading = threading.Lock()
 
     def one(item):
@@ -94,9 +120,13 @@ def refresh(folder, countries, today, say, anyway=()):
             try:
                 with get(url) as a, open(new, "wb") as b:
                     shutil.copyfileobj(a, b, 1 << 20)
-            except OSError as e:
+                    size = a.headers.get("Content-Length")
+                    if size and b.tell() != int(size):
+                        raise OSError(f"it has only {b.tell():,} of {int(size):,} bytes")
+            except (OSError, http.client.HTTPException) as e:
                 say(f"{name}: the download failed{', so the last good file stays' if kept else ''}. {e}", look=bool(kept))
                 return name, path, kept
+            seen = version
             with reading:
                 try:
                     if name.startswith("it_nap-"):
@@ -110,11 +140,15 @@ def refresh(folder, countries, today, say, anyway=()):
                         os.replace(new, path)
                         kept = version
                 except Exception as e:
-                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {e}", look=bool(kept))
+                    # Closing a broken file fails too, and hides why
+                    why = str(e.__context__ or e)
+                    say(f"{name}: the new file can't be used{', so the last good one stays' if kept else ''}. {why}", look=bool(kept))
+                    if why != "it has no trips":
+                        seen = None  # The next run tries again
             for x in (new, new + ".zip"):
                 if os.path.exists(x):
                     os.remove(x)
-            had = {"seen": version, "version": kept}
+            had = {"seen": seen, "version": kept}
             with open(note, "w") as f:
                 json.dump(had, f)
         return name, path, had["version"]
@@ -191,13 +225,19 @@ def seconds(text):
 
 # One file for each region
 
+def called(name):
+    """A line's name. Catania's metro is NULL in its file, La Spezia's buses are None, and the catalog has numbers such as 8158_#1."""
+    return re.sub(r"^(NULL|None)$|_#\d+$", "", name or "")
+
+
 def split(path, name, regions, out, today):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one."""
     import numpy as np
     import shapely
+    from array import array
     t = Tables(path)
-    # A Tuesday that isn't between the years on December 31. School buses stop on such days
-    test = (1 - today.weekday()) % 7 + 14
+    # A Monday to Sunday that aren't between the years on December 31. School buses stop on such days
+    week = [-today.weekday() % 7 + 14 + i for i in range(7)]
 
     # Where the stops are
     head, rows = t.rows("stops.txt")
@@ -226,22 +266,46 @@ def split(path, name, regions, out, today):
         return []
 
     # Which trips call where
+    who = {r.get("agency_id", ""): r.get("agency_name", "") for r in t.dicts("agency.txt")}
+    kinds = {r["route_id"]: NAMES[MODES.get(basic(int(r.get("route_type") or 3)), 0)] + (f" of {who.get(r.get('agency_id', ''), '?')}" if len(who) > 1 else "") for r in t.dicts("routes.txt")}
     trip_head, rows = t.rows("trips.txt")
-    c = trip_head.index("service_id")
-    on, until, repeated = prolong(t.services(today - PAST * DAY), collections.Counter(r[c] for r in rows), today)
-    routes = {r["route_id"]: (r.get("agency_id", ""), r.get("route_short_name") or r.get("route_long_name") or "") for r in t.dicts("routes.txt")
+    b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
+    counts = collections.defaultdict(collections.Counter)
+    for r in rows:
+        counts[kinds.get(r[b])][r[c]] += 1
+    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, today)
+    service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
+    modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
+    routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
               if not 1100 <= int(r.get("route_type") or 3) < 1200}  # Not planes
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
-    trips = {r[a]: (r[b], r[c]) for r in rows if on.get(r[c]) and r[b] in routes}
+    trips = {r[a]: (r[b], service(r)) for r in rows if on.get(service(r)) and r[b] in routes}
     repeats = {r["trip_id"] for r in t.dicts("frequencies.txt")}
     time_head, rows = t.rows("stop_times.txt")
     a, b = time_head.index("trip_id"), time_head.index("stop_id")
-    calls = collections.defaultdict(int)
+    calls, times, go = collections.defaultdict(int), {}, time_head.index("departure_time")
     for r in rows:
-        k = home.get(r[b])
-        if k is not None and r[a] in trips:
-            calls[r[a]] |= 1 << k
+        if r[a] in trips:
+            times[r[a]] = hash((times.get(r[a]), r[b], r[go]))
+            k = home.get(r[b])
+            if k is not None:
+                calls[r[a]] |= 1 << k
+    # Some have the same trip two or three times on a day, and the app would show each
+    there, days_of, double = collections.defaultdict(int), {}, False
+    for trip, h in times.items():
+        route, s = trips[trip]
+        if trip in calls and trip not in repeats:
+            key = (*routes[route], modes[route], h)
+            days = on[s] & ~there[key]
+            there[key] |= on[s]
+            if not days:
+                del calls[trip]
+            elif days != on[s]:
+                new = f"{s}~{len(days_of)}" if (s, days) not in days_of else days_of[s, days]
+                days_of[s, days], ends[new], on[new], trips[trip] = new, ends[s], days, (route, new)
+            double = double or days != on[s]
+    del times, there
     used = 0
     for bits in calls.values():
         used |= bits
@@ -260,14 +324,28 @@ def split(path, name, regions, out, today):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow(time_head)
-        # And the departures on that Tuesday, with the next stop, and some of any day that the timetable has to have
+        # And the departures on those days, with the next stop, and some of any day that the timetable has to have
         go, pick, order = (time_head.index(x) if x in time_head else None for x in ("departure_time", "pickup_type", "stop_sequence"))
-        tests, samples, seen, dice, last = {k: [] for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
-        soon = (1 << 14) - 2
+        tests, samples, seen, dice, last = {k: array("d") for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
+        soon, likes = (1 << 14) - 2, collections.defaultdict(list)
+        ways, way_of, now = {}, {}, [None, [], []]  # A way is a network and its stops, and for a train also its times
+
+        def end_trip():
+            trip, stops, minutes = now
+            if trip and trip not in repeats:
+                route = trips[trip][0]
+                way_of[trip] = ways.setdefault((routes[route][0], modes[route], tuple(stops), tuple(minutes) if NAMES[modes[route]] == "train" else None), len(ways))
+
         for r in t.rows("stop_times.txt")[1]:
             bits = calls.get(r[a])
             if not bits:
                 continue
+            if r[a] != now[0]:
+                end_trip()
+                now = [r[a], [], []]
+            if r[b] in spots:
+                now[1].append(r[b])
+                now[2].append(seconds(r[go]) // 60 if r[go] else -1)
             for k in used if ones(bits) > 1 else (bits.bit_length() - 1,):
                 if bits >> k & 1:
                     writers[k].writerow(r)
@@ -275,20 +353,30 @@ def split(path, name, regions, out, today):
                 k = home.get(last[b])
                 if k is not None and (pick is None or last[pick] in ("", "0")) and int(last[order]) < int(r[order]) and r[a] not in repeats:
                     days = on[trips[r[a]][1]]
-                    if days >> test & 1:
-                        tests[k].append((*spots[last[b]], seconds(last[go]), *spots[r[b]], seconds(r[go])))
+                    for i, test in enumerate(week):
+                        if days >> test & 1:
+                            tests[k].extend((*spots[last[b]], i * APART + seconds(last[go]), *spots[r[b]], i * APART + seconds(r[go]), modes[trips[r[a]][0]]))
+                    # Some departures by each kind on each day of a week, to see that the map has the like
+                    for test in week:
+                        if days >> test & 1:
+                            key = k, modes[trips[r[a]][0]], test
+                            seen[key] += 1
+                            j = len(likes[key]) if len(likes[key]) < LIKE else dice.randrange(seen[key])
+                            if j < LIKE:
+                                likes[key][j:j + 1] = [(*spots[last[b]], last[go])]
                     if days & soon:
                         seen[k] += 1
                         j = len(samples[k]) if len(samples[k]) < SAMPLE else dice.randrange(seen[k])
                         if j < SAMPLE:
                             samples[k][j:j + 1] = [(r[a], last[b], last[go])]
             last = r
+        end_trip()
         for f in files.values():
             f.close()
 
         # The other tables
-        others = ["agency.txt", "routes.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
-        if not repeated:
+        others = ["agency.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
+        if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
         a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
@@ -296,12 +384,24 @@ def split(path, name, regions, out, today):
         files = {k: open(os.path.join(f, "trips.txt"), "w", newline="", encoding="utf-8") for k, f in work.items()}
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
-            w.writerow(trip_head)
+            w.writerow([*trip_head, "way"])
+        rides = {k: collections.defaultdict(lambda: [0] * 7) for k in used}
+        networks = {k: collections.defaultdict(lambda: (set(), collections.Counter())) for k in used}  # Their lines and services
         for r in t.rows("trips.txt")[1]:
+            if r[a] not in calls:
+                continue
+            r[c] = trips[r[a]][1]
+            way = way_of.get(r[a])
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
-                    writers[k].writerow(r)
+                    writers[k].writerow([*r, "" if way is None else way])
                     services[k][r[c]] += 1
+                    if way is not None:
+                        for i, day in enumerate(week):
+                            rides[k][way][i] += on[r[c]] >> day & 1
+                        its = networks[k][routes[r[b]][0], modes[r[b]]]
+                        its[0].add(routes[r[b]][1])
+                        its[1][r[c]] += 1
                     lines[k][r[b]] += ones(on[r[c]] & ((1 << SOON) - 1))
                     if shape is not None and r[shape]:
                         shapes[r[shape]] = shapes.get(r[shape], 0) | 1 << k
@@ -311,11 +411,14 @@ def split(path, name, regions, out, today):
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
         for k in used:
-            if repeated:
+            if repeated or apart or double:
                 with open(os.path.join(work[k], "calendar_dates.txt"), "w", encoding="utf-8", newline="") as y:
                     w = csv.writer(y, lineterminator="\n")
                     w.writerow(["service_id", "date", "exception_type"])
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
+            with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
+                head, rows = t.rows("routes.txt")
+                csv.writer(y, lineterminator="\n").writerows([head, *([called(x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
@@ -327,10 +430,25 @@ def split(path, name, regions, out, today):
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
-            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min(until, last_day(services[k], on, today)).isoformat(),
-                    "repeated": repeated.isoformat() if repeated else None,
+            again = repeated or (today + REPEAT * DAY if any(x.startswith(tuple(f"{y}:" for y in apart)) for x in services[k]) else None)
+            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
+                    "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
-            np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 6), allow_pickle=False)
+            its, rows = list(networks[k]), []
+            info["day"] = today.isoformat()
+            info["like"] = [[lat, lon, noon(today + day * DAY, zone) - 43200 + seconds(at), mode] for (of, mode, day), some in likes.items() if of == k for lat, lon, at in some]
+            info["networks"] = [{"name": agencies.get(who, {}).get("agency_name", name), "mode": NAMES[mode], "lines": sorted(networks[k][who, mode][0]),
+                                 "good": (min(last_day(networks[k][who, mode][1], on, today), *(ends[s] for s in networks[k][who, mode][1]), today + SOON * DAY) - today).days} for who, mode in its]
+            for i, key in enumerate(its):
+                # How many trips there are on each day. A file can lack a single one
+                info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
+            info["week"] = week[0]
+            for (who, mode, stops, minutes), way in ways.items():
+                if way in rides[k]:
+                    rows += [(way, *spots[x], *spots[y], at) for x, y, at in zip(stops, stops[1:], minutes or [-1] * len(stops)) if home.get(x) == k]
+            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, *_), way in ways.items()]
+            versions.save(target + ".ways.npz", table, rows)
+            np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
             os.replace(target + ".zip.new", target + ".zip")
             with open(target + ".json", "w") as f:
@@ -412,52 +530,147 @@ def prolong(on, services, today):
     return out, last, today + REPEAT * DAY
 
 
+def basic(route_type):
+    """A type of the longer list as one of the short one."""
+    return {1: 2, 4: 1, 9: 0, 10: 4, 12: 4, 14: 7}.get(route_type // 100, 3) if route_type >= 100 else route_type
+
+
+def prolong_kinds(on, counts, today):
+    """Like `prolong`, but also for the metro or the buses of one operator that end while the rest of their file goes on.
+
+    `counts` has the trips of each service by kind, such as "metro of Atac". The last result has the kinds that end, with
+    their last day. Their services are named "metro of Atac:…", because others can be on the same ones.
+    """
+    first, rest, apart = today - PAST * DAY, collections.Counter(), {}
+    whole = last_day(sum(counts.values(), collections.Counter()), on, first)
+    for k, services in counts.items():
+        last = last_day(services, on, first)
+        # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
+        over = not any(per_day(services, on)[(last - first).days + 8:])
+        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY:
+            apart[k] = last
+        else:
+            rest += services
+    out, until, repeated = prolong(on, rest, today)
+    ends = dict.fromkeys(rest, until)
+    for k in apart:
+        days, _, _ = prolong({s: on.get(s, 0) for s in counts[k]}, counts[k], today)
+        out.update({f"{k}:{s}": bits for s, bits in days.items()})
+        ends.update(dict.fromkeys((f"{k}:{s}" for s in counts[k]), apart[k]))
+    return out, ends, repeated, apart
+
+
+def noon(day, zone):
+    return int(datetime.datetime(day.year, day.month, day.day, 12, tzinfo=ZoneInfo(zone)).timestamp())
+
+
 def expected(samples, trips, routes, on, spots, names, zone, today):
-    """Departures as latitude, longitude, Unix time, line, stop and trip."""
+    """Departures as latitude, longitude, Unix time, line, stop, trip and the day of its timetable."""
     out, dice = [], random.Random(7)
     for trip, stop, at in samples:
         route, service = trips[trip]
         day = today + dice.choice([i for i in range(1, 14) if on[service] >> i & 1]) * DAY
-        noon = datetime.datetime(day.year, day.month, day.day, 12, tzinfo=ZoneInfo(zone)).timestamp()
-        out.append([*spots[stop], int(noon) - 43200 + seconds(at), routes[route][1], names[stop], trip])
+        out.append([*spots[stop], noon(day, zone) - 43200 + seconds(at), routes[route][1], names[stop], trip, day.isoformat()])
     return out
 
 
 # The files for one region
 
-def match(a, b):
-    """Which of the departures in `a` are in `b` too: a minute and 150 m apart at most, at this stop and at the next."""
+def measured(departures, lat):
+    """In meters, with a minute as 150 of them. Two departures are the same when they are no more apart, at this stop and
+    at the next."""
+    k = 111200 * math.cos(math.radians(lat))
+    return departures[:, :6] * [111200, k, 2.5, 111200, k, 2.5]
+
+
+def like(folder):
+    """What `split` picked from every file, also from those that aren't used: a mistake in choosing them shows here."""
+    out = []
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f.endswith(".json"):
+            with open(os.path.join(folder, f)) as x:
+                info = json.load(x)
+            if (info["repeated"] or info["last"]) > datetime.date.today().isoformat():
+                out += [[*e, info["feed"]] for e in info["like"]]
+    return out
+
+
+def lacking(folder, spots, second=True):
+    """The part of these stops, from check.stops, that no line calls at, on each day from Monday to Sunday. Without `second`, with Transitous's files alone."""
     import numpy as np
     from scipy.spatial import cKDTree
-    if not len(a) or not len(b):
-        return np.zeros(len(a), bool)
-    k = 111200 * np.cos(np.radians(a[:, 0].mean()))
-    scale = np.array([111200, k, 2.5, 111200, k, 2.5])
-    return np.isfinite(cKDTree(b * scale).query(a * scale, p=np.inf, distance_upper_bound=150)[0])
+    files = [np.load(os.path.join(folder, info["feed"] + ".npy")) for info in alive(folder, second=second) if info["trips"]]
+    calls = np.concatenate([np.zeros((0, 7)), *files])
+    at = np.array(spots, dtype=float)
+    scale = [111200, 111200 * math.cos(math.radians(at[0, 0]))]
+    out = []
+    for day in range(7):
+        there = calls[calls[:, 2] // APART == day]
+        there = np.unique(np.concatenate([there[:, 0:2], there[:, 3:5]]), axis=0)
+        out.append(float((cKDTree(there * scale).query(at[:, :2] * scale)[0] > at[:, 2]).mean()) if len(there) else 1.0)
+    return out
+
+
+def worst(parts):
+    """The day with the most stops without a timetable, and their part. None when the timetables are enough.
+    Sunday doesn't count, because many buses don't run then."""
+    day = max(range(6), key=lambda d: parts[d])
+    return (day, parts[day]) if parts[day] > LACKING else None
+
+
+def alive(folder, say=lambda text: None, second=True):
+    """What `split` wrote about each file that hasn't ended. `second` takes those that aren't from Transitous too."""
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f.endswith(".json") and (second or SECOND not in f):
+            with open(os.path.join(folder, f)) as a:
+                info = json.load(a)
+            if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
+                say(f"{info['feed']} is left out: it ends on {info['last']}")
+            else:
+                yield info
 
 
 def choose(folder, say=print):
     """The files for a region, the one with the most departures first, as timetable.py wants them."""
     import numpy as np
+    from scipy.spatial import cKDTree
     found = []
-    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        if f.endswith(".json"):
-            info = json.load(open(os.path.join(folder, f)))
-            if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
-                say(f"{info['feed']} is left out: it ends on {info['last']}")
-            elif info["trips"]:
-                found.append((info, np.load(os.path.join(folder, f[:-5] + ".npy"))))
-    found.sort(key=lambda x: (-len(x[1]), -x[0]["trips"], x[0]["feed"]))
-    out, there, dice = [], [], np.random.default_rng(7)
+    for info in alive(folder, say):
+        if info["trips"]:
+            for kind, last in info["ended"].items():
+                say(f"{info['feed']}: the {kind} ends on {last}, before the rest. Its last weeks are repeated")
+            found.append((info, np.load(os.path.join(folder, info["feed"] + ".npy"))))
+    # Of the same file from Transitous and from Italy's catalog, the first has its mistakes mended
+    found.sort(key=lambda x: (-len(x[1]), SECOND in x[0]["feed"], -x[0]["trips"], x[0]["feed"]))
+    out, there, lat, dice = [], [], 0, np.random.default_rng(7)
     for info, test in found:
-        some = test[dice.permutation(len(test))[:3000]]
-        if len(some) >= 20 and there:
-            share = match(some, np.concatenate(there)).mean()
+        if len(test) >= 20 and there:
+            # A file can be the only one with the metro on Sundays, though its buses are in another
+            days = (test[:, 2] // APART).astype(int)
+            groups = [test[days == day] for day in range(7)] + [test[(days == day) & (test[:, 6] == mode)] for day in range(7) for mode in MODES.values()]
+            some = [g[dice.permutation(len(g))[:3000]] for g in [test, *groups] if len(g) >= 20]
+            these = measured(np.concatenate(some), lat)
+            # A metro has to be a metro there too. Italy's catalog has Turin's trams as buses
+            kinds = np.concatenate(some)[:, 6]
+            there_too = np.zeros(len(these), bool)
+            for every, by_kind in there:
+                there_too |= np.isfinite(every.query(these, p=np.inf, distance_upper_bound=150)[0]) & (kinds == 0)
+                there_too |= np.isfinite(by_kind.query(np.column_stack([these, kinds * APART]), p=np.inf, distance_upper_bound=150)[0])
+            share = min(x.mean() for x in np.split(there_too, np.cumsum([len(g) for g in some])[:-1]))
             if share >= DOUBLE:
                 say(f"{info['feed']} is left out: {share:.0%} of its departures are in other files")
                 continue
-        there.append(test)
+        if len(test):
+            lat = lat if there else test[:, 0].mean()
+            at = measured(test, lat)
+            there.append((cKDTree(at), cKDTree(np.column_stack([at, test[:, 6] * APART]))))
         out.append((info, len(test)))
+    ways, has = versions.choose([{"feed": i["feed"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
+    # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
+    seen = set()
+    for info, _ in out:
+        once = lambda e: (round(e[0], 2), round(e[1], 2), e[2] % 86400)
+        info["expected"] = [e for e in info["expected"] if once(e) not in seen and not seen.add(once(e))]
     total, before, taken = sum(n for _, n in out), 0, {}
     feeds = []
     for info, n in out:
@@ -468,5 +681,6 @@ def choose(folder, say=print):
         name = ", ".join(who[:3]) if len(who) < 4 else f"{who[0]}, {who[1]} and {len(who) - 2} more"
         taken[name] = taken.get(name, 0) + 1
         feeds.append({"name": name if taken[name] == 1 else f"{name} ({taken[name]})", "path": os.path.join(folder, info["feed"] + ".zip"),
-                      "last": info["last"], "repeated": info["repeated"], "isMinor": minor, "expected": info["expected"], "departures": n})
+                      "last": info["last"], "repeated": info["repeated"], "isMinor": minor, "expected": info["expected"], "departures": n,
+                      "without": ways.get(info["feed"], {}), "has": has, "day": info["day"]})
     return feeds

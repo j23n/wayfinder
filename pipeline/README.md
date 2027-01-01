@@ -5,7 +5,8 @@
 `pipeline/build.py <area>` makes one area's map from OpenStreetMap and the area's timetables. The areas are in `areas.json`, for the tests and Rome, and in `regions.geojson`.
 
 ```sh
-pip install osmium shapely pyshp pyvalhalla mapbox-vector-tile
+pip install osmium shapely pyshp pyvalhalla
+brew install cmake libosmium geos              # on Linux: apt install cmake libosmium2-dev libgeos-dev libexpat1-dev
 pipeline/build.py gordes                       # downloads the OpenStreetMap extract first
 pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
@@ -18,7 +19,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | File | What it is | Made by |
 | --- | --- | --- |
 | `manifest.json` | The name, the box, the date of the data, the sizes, and the day the timetable was built, `timetables_from`. `format` is 4. A region has its `border` too | `build.py` |
-| `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/` |
+| `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/`, and `trim.py` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
@@ -30,6 +31,13 @@ A timetable in `timetables` with `isMinor` has few of the area's trips. The app 
 
 Format 4 brought both, and a timetable that is downloaded as one file.
 
+## The tools in C++
+
+`native/` has the two steps that were too slow in Python. The pipeline builds them into `.build/native` by itself, on their first use and after a change. That downloads [Clipper2](https://github.com/AngusJohnson/Clipper2), and [protozero](https://github.com/mapbox/protozero) where it isn't installed.
+
+- `places.cpp` reads OpenStreetMap for `places.py`, with [libosmium](https://osmcode.org/libosmium/) and [GEOS](https://libgeos.org). It takes what may be a place, a street, an address or a town, and looks at what is around it. What counts as a place, and what goes into the file, is in `places.py` and `kinds.json`.
+- `cut.cpp` cuts the drawn map's tiles at the area's border for `trim.py`, with Clipper2.
+
 ## Releasing every region
 
 `make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on.
@@ -39,6 +47,7 @@ pipeline/release.py                          # every region
 pipeline/release.py molise corsica Austria   # some regions, or all of a country's
 pipeline/release.py --dry-run                # does everything but publish
 pipeline/release.py --timetables             # never builds a new map
+pipeline/release.py --cores 6                # leaves the other cores alone
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
@@ -47,7 +56,7 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 
-It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It builds one map at once for every 12 GB of memory, or as many as `--jobs` says. Besides what `build.py` needs, it takes `pip install numpy scipy`.
+It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 
 ### The regions
 
@@ -59,13 +68,18 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 
 - A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
 - A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
+- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. The app says that times are from earlier weeks.
 - Trips are kept whole, so a journey can go beyond the map.
-- After a change to `netex.py` or `transit.py`, delete `feeds/` and `split/` in `.build/release`. They are only made again for files that changed.
-- An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 80% of its departures on a Tuesday are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. nigiri joins the other doubles.
+- A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
+- After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.
+- An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on each day of a week, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
+- Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Trains of two operators are only the same when they leave at the same minutes. Lines, weekdays and single dates that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
-- Planes are left out.
+- Planes are left out, and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
 
 Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
+
+Transitous comes first. A region needs another source when more than 20% of its stops have no timetable on some day from Monday to Saturday. The report names these regions at its end. In Italy, Transitous alone is enough in only 6 of 20 regions, so the build also reads the state's catalog. It takes from it only what Transitous doesn't have, in every region: South Tyrol has enough stops with Transitous alone, but would lose buses from Brescia on weekends.
 
 ## Hiking
 
@@ -107,7 +121,7 @@ The `ground` layer is the area's land and sea (`sea` is 1), from the coast in Op
 - `world.json.gz` has the coasts, borders, rivers, lakes and names from [Natural Earth](https://www.naturalearthdata.com).
 - `heights.mbtiles` has the land in steps of height, as shapes in vector tiles up to zoom 6, from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Settings, About has the credits that they ask for.
 
-The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
+The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`, which uses `native/cut.cpp`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
 
 ## The world's towns
 
@@ -138,6 +152,9 @@ The app frames the area of each map and grays out the world around it. For that,
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
+| Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |
+| Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of one weekday have none like them within half an hour, or only as another kind. For trains it's 30% and 5 minutes. For a single file, more than 70% |
+| Departures at 50 stops | More than 5% are there twice |
 | OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
 | Trips of a map that is new | More than a quarter have no way |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |

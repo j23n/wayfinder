@@ -20,7 +20,14 @@ struct Questions: Decodable {
     var hours: [Double]?
     /// Departures from the operators' files: latitude, longitude and Unix time.
     var expected: [[Double]]?
+    /// More of them, from any file: latitude, longitude, Unix time and an index in `modes`. 0 is any mode.
+    var like: [[Double]]?
+    /// Points where no departure may be there twice.
+    var once: [[Double]]?
 }
+
+let rails: Set = ["tram", "subway", "funicular", "train"]
+let modes = ["", "tram", "subway", "funicular", "train", "ferry"]
 
 struct Answers: Encodable {
     /// Minutes until each trip arrives, in the order of the times and then of the trips. Nil when there is none.
@@ -33,7 +40,19 @@ struct Answers: Encodable {
     var served: [Bool] = []
     /// Whether the timetable has each of the departures.
     var expected: [Bool] = []
+    /// Whether something of that mode leaves from near there within half an hour of each of the times, or a train within 5 minutes.
+    var like: [Bool] = []
+    /// How many departures there are at the points of `once`, and how many of them are there twice.
+    var departed = 0, twice = 0
+    /// Some of those that are there twice.
+    var again: [String] = []
 }
+
+/// One operator's tram is another's train, such as the one to Bologna's airport. But none is a bus or a ferry.
+func alike(_ a: String, _ b: String) -> Bool { a == b || rails.contains(a) && rails.contains(b) }
+
+/// 230 for 230_OP1, as versions.py has it.
+func plain(_ line: String) -> String { String(line.uppercased().split { "_ /-".contains($0) }.first ?? "") }
 
 do {
     guard CommandLine.arguments.count == 2 else { throw CocoaError(.fileNoSuchFile) }
@@ -53,6 +72,17 @@ do {
                 for d in timetable.departures(near: Coordinate(lat: s[0], lon: s[1]), within: 200, after: time, limit: 200) { count[d.line.mode, default: 0] += 1 }
             }
             answers.departures.append(count)
+            for s in questions.once ?? [] where s.count == 2 {
+                var seen: Set<String> = []
+                for d in timetable.departures(near: Coordinate(lat: s[0], lon: s[1]), within: 40, after: time, limit: 200) {
+                    answers.departed += 1
+                    let line = d.line.ref.isEmpty ? d.line.name : d.line.ref
+                    if !seen.insert("\(plain(line)) \(d.headsign) \(Int(d.time.timeIntervalSince1970) / 60)").inserted {
+                        answers.twice += 1
+                        if answers.again.count < 50 { answers.again.append("\(line) to \(d.headsign) at \(s[0]), \(s[1])") }
+                    }
+                }
+            }
         }
         answers.served = (questions.served ?? []).map { s in
             let at = Coordinate(lat: s[0], lon: s[1])
@@ -61,6 +91,14 @@ do {
         answers.expected = (questions.expected ?? []).map { e in
             let time = Date(timeIntervalSince1970: e[2] - 61)
             return timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: 60, after: time, limit: 5000).contains { abs($0.time.timeIntervalSince1970 - e[2]) < 60 }
+        }
+    }
+    if let timetable = pack.timetable {
+        answers.like = (questions.like ?? []).map { e in
+            // Another operator's train may leave half an hour later, but hardly at the same time
+            let apart = e[3] == 4 ? 300.0 : 1800
+            return timetable.departures(near: Coordinate(lat: e[0], lon: e[1]), within: e[3] == 4 ? 600 : 150, after: Date(timeIntervalSince1970: e[2] - apart), limit: 1000)
+                .contains { $0.time.timeIntervalSince1970 <= e[2] + apart && (e[3] == 0 || alike($0.line.mode, modes[Int(e[3])])) }
         }
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }

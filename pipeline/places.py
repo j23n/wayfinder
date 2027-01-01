@@ -1,24 +1,30 @@
 """Writes places.sqlite: everything a person can search for in one area.
 
 Nodes, ways and areas all count, so a park or a museum drawn as an outline is found too. The kinds come
-from the app's own kinds.json, so the app and the map never disagree about what a place is.
+from the app's own kinds.json, so the app and the map never disagree about what a place is. native/places.cpp reads the
+OpenStreetMap file and looks at what is around each place.
 """
 import json
 import math
 import os
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import unicodedata
 
-import osmium
-from shapely import STRtree
-from shapely.geometry import LineString, Point, shape
-from shapely.prepared import prep
+from shapely import to_wkb
+
+import native
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = json.load(open(os.path.join(HERE, "../Kit/Sources/WayfinderKit/Resources/kinds.json")))
 RULES = {rule: k for k in reversed(KINDS) for rule in k["match"]}
 RULE_KEYS = sorted({r.split("=")[0] for r in RULES})
+# What native/places.cpp looks at. Most areas are plain houses, so one with only `building` isn't read unless that's a kind
+AREA_KEYS = sorted({"natural", "waterway", "leisure", "landuse", "boundary", "addr:housenumber", *RULE_KEYS} - {"building"})
+RELATION_KEYS = ["natural", "leisure", "amenity", "shop", "tourism", "historic", "boundary", "landuse", "building", "waterway", "sport",
+                 "craft", "office", "healthcare", "railway", "aeroway", "water", "public_transport", "man_made"]
 ORDER = {k["id"]: i for i, k in enumerate(KINDS)}
 
 # What the app shows on a place's page or filters by. Nothing else is kept.
@@ -30,9 +36,8 @@ KEPT = [
     "description", "email", "level", "reservation", "smoking", "changing_table", "drinking_water",
 ]
 SETTLEMENTS = {"city": 0, "town": 1, "village": 2, "suburb": 3, "quarter": 4, "neighbourhood": 5, "hamlet": 5, "locality": 7, "square": 4}
-LOUD = {"motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link"}
 
-NEAR_WATER, IN_PARK, QUIET, HAS_VIEW = 1, 2, 4, 8
+NEAR_WATER, IN_PARK, QUIET, HAS_VIEW = 1, 2, 4, 8  # As in native/places.cpp
 
 
 def plain(s):
@@ -62,117 +67,46 @@ NAMELESS_OK = {"toilets", "water_point", "atm", "bike_parking", "car_parking", "
                "pharmacy", "market", "luggage", "spring", "climbing", "bike_repair"}
 
 
+def read(osm_path, scale, border):
+    """The rows that native/places.cpp finds in an OpenStreetMap file."""
+    settings = [" ".join(f"{v:.17g}" for v in scale)]
+    if border:
+        settings.append("border " + to_wkb(border, hex=True))
+    settings += [f"rule {r}" for r in RULES] + [f"area {k}" for k in AREA_KEYS] + [f"relation {k}" for k in RELATION_KEYS]
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+        f.write("\n".join(settings) + "\n")
+        f.flush()
+        return subprocess.run([native.tool("places"), osm_path, f.name], check=True, stdout=subprocess.PIPE).stdout.decode().split("\x1e")[:-1]
+
+
 def build(osm_path, area, out_path):
     w, s, e, n = area["bbox"]
     lat0 = (s + n) / 2
     kx, ky = 111320 * math.cos(math.radians(lat0)), 110574
 
-    def xy(lon, lat):
-        return ((lon - w) * kx, (lat - s) * ky)
-
-    border = area.get("border")
-    if border:
-        from shapely import contains_xy, prepare
-        prepare(border)
-    inside = lambda lon, lat: w <= lon <= e and s <= lat <= n and (not border or contains_xy(border, lon, lat))
-    places, streets, numbers, water, parks, loud, views, towns, communes = [], {}, [], [], [], [], [], [], []
-    factory = osmium.geom.GeoJSONFactory()
-
-    def geometry(o):
-        g = shape(json.loads(factory.create_multipolygon(o)))
-        return g
-
-    def project(g):
-        from shapely import transform
-        return transform(g, lambda a: [[(x - w) * kx, (y - s) * ky] for x, y in a])
-
-    def add(osm, tags, lon, lat, size=0.0):
-        if tags.get("addr:housenumber") and tags.get("addr:street") and inside(lon, lat):
-            numbers.append((tags["addr:street"], tags["addr:housenumber"], lat, lon, tags.get("addr:city", "")))
-        k = kind_of(tags)
-        if not k or not inside(lon, lat):
-            return
-        name = tags.get("name", "") or tags.get("brand", "")
-        if not name and k["id"] not in NAMELESS_OK:
-            return
-        if k["id"] in ("car_parking", "swimming") and tags.get("access") in ("private", "no", "customers", "residents"):
-            return
-        if k["id"] == "swimming" and not name:
-            return  # garden pools
-        places.append({"osm": osm, "kind": k, "name": name, "tags": tags, "lat": lat, "lon": lon, "size": size})
-
-    fp = osmium.FileProcessor(osm_path).with_locations("sparse_mem_array").with_areas(
-        osmium.filter.KeyFilter("natural", "leisure", "amenity", "shop", "tourism", "historic", "boundary", "landuse",
-                                "building", "waterway", "sport", "craft", "office", "healthcare", "railway", "aeroway", "water", "public_transport", "man_made"))
-    for o in fp:
-        if o.is_node():
-            if not len(o.tags):
+    places, streets, numbers, towns = [], {}, [], []
+    for row in read(osm_path, (w, s, e, n, kx, ky), area.get("border")):
+        what, *x = row.split("\x1f")
+        if what == "P":
+            osm, size, lon, lat, flags, city, *t = x
+            tags = dict(zip(t[::2], t[1::2]))
+            k = kind_of(tags)
+            name = tags.get("name", "") or tags.get("brand", "")
+            if not name and (k["id"] not in NAMELESS_OK or k["id"] == "swimming"):  # Garden pools
                 continue
-            tags = dict(o.tags)
-            lon, lat = o.location.lon, o.location.lat
-            add(f"n{o.id}", tags, lon, lat)
-            if tags.get("tourism") == "viewpoint":
-                views.append(Point(xy(lon, lat)))
-            if tags.get("place") in SETTLEMENTS and tags.get("name") and inside(lon, lat):
-                towns.append({"osm": f"n{o.id}", "tags": tags, "lat": lat, "lon": lon})
-        elif o.is_way():
-            tags = dict(o.tags)
-            if "highway" not in tags and "waterway" not in tags and not (o.is_closed() and False):
+            if k["id"] in ("car_parking", "swimming") and tags.get("access") in ("private", "no", "customers", "residents"):
                 continue
-            pts = [(p.lon, p.lat) for p in o.nodes if p.location.valid()]
-            if len(pts) < 2:
-                continue
-            hw = tags.get("highway")
-            if tags.get("waterway") in ("river", "canal") and tags.get("tunnel") not in ("yes", "culvert"):
-                water.append(LineString([xy(*p) for p in pts]))
-            if hw in LOUD:
-                loud.append(LineString([xy(*p) for p in pts]))
-            if hw and tags.get("name") and hw not in ("proposed", "construction", "platform"):
-                mid = pts[len(pts) // 2]
-                if inside(*mid):
-                    line = LineString([xy(*p) for p in pts])
-                    streets.setdefault(tags["name"], []).append((line.length, mid[0], mid[1], hw))
-        elif o.is_area():
-            tags = dict(o.tags)
-            osm = f"{'w' if o.from_way() else 'r'}{o.orig_id()}"
-            wet = tags.get("natural") in ("water", "beach") or tags.get("waterway") == "riverbank"
-            green = tags.get("leisure") in ("park", "garden", "nature_reserve") or tags.get("landuse") in ("forest", "recreation_ground", "village_green") or tags.get("natural") == "wood"
-            admin = tags.get("boundary") == "administrative" and tags.get("admin_level") == "8"
-            wanted = kind_of(tags) or "addr:housenumber" in tags
-            if not (wet or green or admin or wanted):
-                continue
-            try:
-                g = geometry(o)
-            except Exception:
-                continue
-            if g.is_empty:
-                continue
-            m = project(g)
-            if wet and m.area > 400:
-                water.append(m.simplify(3))
-            if green and m.area > 1500:
-                parks.append(m.simplify(3))
-            if admin:
-                communes.append((tags.get("name", ""), prep(m), m.area))
-            if wanted:
-                c = g.representative_point()
-                if tags.get("natural") == "water" and (not tags.get("name") or m.area < 5000):
-                    continue
-                add(osm, tags, c.x, c.y, m.area)
-
+            places.append({"osm": osm, "kind": k, "name": name, "tags": tags, "lat": float(lat), "lon": float(lon), "size": float(size), "flags": int(flags), "city": city})
+        elif what == "N":
+            street, number, given, lon, lat, _, city = x
+            numbers.append((street, number, round(float(lat), 5), round(float(lon), 5), given or city))
+        elif what == "S":
+            name, length, hw, lon, lat, _, city = x
+            streets.setdefault(name, []).append((float(length), float(lon), float(lat), hw, city))
+        else:
+            osm, lon, lat, _, city, *t = x
+            towns.append({"osm": osm, "tags": dict(zip(t[::2], t[1::2])), "lat": float(lat), "lon": float(lon), "city": city})
     print(f"  read: {len(places)} places, {len(numbers)} addresses, {len(streets)} street names", flush=True)
-    wt, pt, lt, vt = STRtree(water or [Point(-1e7, 0)]), STRtree(parks or [Point(-1e7, 0)]), STRtree(loud or [Point(-1e7, 0)]), STRtree(views or [Point(-1e7, 0)])
-    ct = [(name, p) for name, p, _ in communes]
-    big = [t for t in towns if t["tags"]["place"] in ("city", "town", "village")]
-
-    def city_of(lon, lat):
-        p = Point(xy(lon, lat))
-        for name, poly in ct:
-            if poly.contains(p):
-                return name
-        if not big:
-            return ""
-        return min(big, key=lambda t: (t["lat"] - lat) ** 2 + ((t["lon"] - lon) * 0.72) ** 2)["tags"]["name"]
 
     # The same place is often both a node and an outline. Keep the one that says more.
     seen, unique = {}, []
@@ -207,20 +141,11 @@ def build(osm_path, area, out_path):
     counts = {}
     for p in sorted(unique, key=lambda p: (p["kind"]["id"], p["lat"])):
         t, k = p["tags"], p["kind"]
-        pos = Point(xy(p["lon"], p["lat"]))
-        flags = 0
-        if k["id"] not in ("water", "spring") and len(wt.query(pos.buffer(70), predicate="intersects")):
-            flags |= NEAR_WATER
-        if len(pt.query(pos, predicate="intersects")):
-            flags |= IN_PARK
-        if not len(lt.query(pos.buffer(120), predicate="intersects")):
-            flags |= QUIET
-        if len(vt.query(pos.buffer(150), predicate="intersects")):
-            flags |= HAS_VIEW
+        flags = p["flags"] & ~NEAR_WATER if k["id"] in ("water", "spring") else p["flags"]
         street = " ".join(x for x in ([t.get("addr:street"), t.get("addr:housenumber")] if area["country"] == "Italy" else [t.get("addr:housenumber"), t.get("addr:street")]) if x) if t.get("addr:street") else ""
         weight = 10 - k["rank"] + (3 if t.get("wikipedia") or t.get("wikidata") else 0) + min(2, len(t) / 10) + min(3, math.log10(p["size"] + 1) / 2)
         other = " ".join(dict.fromkeys(v for kk, v in t.items() if kk in ("alt_name", "official_name", "old_name", "short_name", "brand", "operator") or kk.startswith("name:")))
-        insert(p["osm"], p["name"], other[:300], k["id"], p["lat"], p["lon"], street, t.get("addr:city") or city_of(p["lon"], p["lat"]),
+        insert(p["osm"], p["name"], other[:300], k["id"], p["lat"], p["lon"], street, t.get("addr:city") or p["city"],
                t.get("opening_hours", ""), t.get("contact:phone") or t.get("phone") or "", t.get("contact:website") or t.get("website") or "",
                {x: t[x] for x in KEPT if x in t}, flags, weight)
         counts[k["id"]] = counts.get(k["id"], 0) + 1
@@ -228,15 +153,15 @@ def build(osm_path, area, out_path):
     for t in towns:
         rank = SETTLEMENTS[t["tags"]["place"]]
         other = " ".join(v for kk, v in t["tags"].items() if kk.startswith("name:") or kk == "alt_name")
-        city = "" if rank < 3 else city_of(t["lon"], t["lat"])
+        city = "" if rank < 3 else t["city"]
         insert(t["osm"], t["tags"]["name"], other[:300], "place:" + t["tags"]["place"], t["lat"], t["lon"], "", city, weight=16 - 2 * rank)
 
     # One row for each street in each town, at the middle of its longest piece.
     street_ids = {}
     for name, pieces in streets.items():
         by_city = {}
-        for length, lon, lat, hw in pieces:
-            by_city.setdefault(city_of(lon, lat), []).append((length, lon, lat, hw))
+        for length, lon, lat, hw, city in pieces:
+            by_city.setdefault(city, []).append((length, lon, lat, hw))
         for city, ps in by_city.items():
             _, lon, lat, hw = max(ps)
             street_ids[(plain(name), city)] = (insert("", name, "", "street", lat, lon, "", city, weight=1), lat, lon)
@@ -244,10 +169,10 @@ def build(osm_path, area, out_path):
     by_name = {}
     for (nm, city), v in street_ids.items():
         by_name.setdefault(nm, []).append(v)
-    for street, number, lat, lon, city in {(a, b, round(c, 5), round(d, 5), f) for a, b, c, d, f in numbers}:
+    for street, number, lat, lon, city in sorted(set(numbers)):
         options = by_name.get(plain(street))
         if not options:
-            sid = insert("", street, "", "street", lat, lon, "", city or city_of(lon, lat), weight=1)
+            sid = insert("", street, "", "street", lat, lon, "", city, weight=1)
             by_name[plain(street)] = [(sid, lat, lon)]
         else:
             sid = min(options, key=lambda o: (o[1] - lat) ** 2 + (o[2] - lon) ** 2)[0]

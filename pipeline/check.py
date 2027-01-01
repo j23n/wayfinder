@@ -15,12 +15,15 @@ one build to the next: of 19,558 updates of CoMaps' maps, 60 shrank by more than
 What didn't change isn't checked again. So a map with only a new timetable needs no Valhalla.
 """
 import argparse
+import collections
+import concurrent.futures
 import datetime
 import filecmp
 import gzip
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import random
 import shutil
@@ -39,6 +42,11 @@ FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sq
 NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "timetable": "the timetable"}
 SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
+TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
+ONCE = 50  # Stops to look for doubles at
+UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
+UNLIKE_TRAINS = 0.3  # Of the trains in all files together. Five files have Trenitalia's, and some are a few weeks old
+UNLIKE = 0.15  # The same for all files together. Two versions of a timetable differ a little
 
 
 # The published map
@@ -168,6 +176,12 @@ def pairs(places, count=TRIPS):
 
 def drive(tar, trips):
     """The minutes of each trip, on foot, by bike and by car. None where there is no way."""
+    # Valhalla mixes up two maps that one process opens at the same time, so each gets a process of its own
+    with concurrent.futures.ProcessPoolExecutor(1, multiprocessing.get_context("spawn")) as pool:
+        return pool.submit(driven, tar, trips).result()
+
+
+def driven(tar, trips):
     import valhalla
     from valhalla.config import get_config
     config = get_config(tile_extract=tar, tile_dir=os.path.dirname(tar), verbose=False)
@@ -241,8 +255,25 @@ def unserved(all_stops, served, folder):
     return 1 - sum(served) / max(1, len(served)), found
 
 
-def compare_app(new, old, tool, today, expected=()):
-    """Asks the old and the new map the same. `expected` has departures from the operators' files, as transit.py picks them."""
+def unlike(like, found, zone):
+    """The kinds of transport that are missing on some weekday, or have another name, though an operator's file has them.
+    It takes less of all files together to be a problem than of a single one, which may be a small or an old one."""
+    count = collections.defaultdict(lambda: [0, 0, None])
+    for (lat, lon, time, mode, feed), ok in zip(like, found):
+        for whose in ("", feed):
+            c = count[whose, mode, datetime.datetime.fromtimestamp(time, zone).strftime("%A")]
+            c[0] += 1
+            if not ok:
+                c[1] += 1
+                c[2] = c[2] or f"at {lat:.4f}, {lon:.4f} ({feed})"
+    names = ["buses", "trams", "metros", "funiculars", "trains", "ferries"]
+    return [f"public transport: of {n} departures of {names[mode]} on a {day} in {whose or 'all files'}, {lost} have none like them in the map, such as {where}"
+            for (whose, mode, day), (n, lost, where) in count.items() if n >= 10 and lost > (UNLIKE_ONE if whose else UNLIKE_TRAINS if mode == 4 else UNLIKE) * n]
+
+
+def compare_app(new, old, tool, today, expected=(), like=()):
+    """Asks the old and the new map the same. `expected` has departures from the operators' files, as transit.py picks them,
+    and `like` some of every file, also of those that the map leaves out."""
     info = json.load(open(os.path.join(new, "manifest.json")))
     places = towns(old or new)
     stations = rows(os.path.join(old or new, "places.sqlite"), "SELECT lat, lon FROM place WHERE kind = 'station' ORDER BY weight DESC, id LIMIT 25")
@@ -256,6 +287,8 @@ def compare_app(new, old, tool, today, expected=()):
         zone = ZoneInfo(info["timezone"])
         expected = [e for e in expected if datetime.datetime.fromtimestamp(e[2], zone).date().isoformat() <= min(ends)]
         questions.update(served=stops(new), hours=[morning - 2 * 3600, morning + 4 * 3600, morning + 8 * 3600], expected=[e[:3] for e in expected])
+        like = [e for e in like if datetime.datetime.fromtimestamp(e[2], zone).date().isoformat() <= min(ends)]
+        questions.update(like=[e[:4] for e in like], once=[e[:2] for e in like[::max(1, len(like) // ONCE)]])
     try:
         b = ask(tool, new, questions)
     except ValueError as e:
@@ -266,6 +299,10 @@ def compare_app(new, old, tool, today, expected=()):
     days = ["next Tuesday", "next Sunday", "a Tuesday in three weeks"]
     if info["timetables"] and not any(any(d.values()) for d in b["departures"]):
         problems.append("public transport: the main stops have no departures")
+    if b.get("like"):
+        problems += unlike(like, b["like"], ZoneInfo(info["timezone"]))
+    if b.get("twice", 0) > max(5, TWICE * b["departed"]):
+        problems.append(f"public transport: {b['twice']} of {b['departed']} departures at some stops are there twice, such as {b['again'][0]}")
     if b["expected"] and sum(b["expected"]) < 0.95 * len(expected):
         lost = [e for e, ok in zip(expected, b["expected"]) if not ok]
         problems.append(f"public transport: {len(lost)} of {len(expected)} departures from the operators' files are missing, such as {lost[0][3]} from {lost[0][4]} at {datetime.datetime.fromtimestamp(lost[0][2], ZoneInfo(info['timezone'])):%Y-%m-%d %H:%M}")
@@ -315,7 +352,7 @@ def first_roads(new):
     return found
 
 
-def check(new, old, tool=None, today=None, expected=()):
+def check(new, old, tool=None, today=None, expected=(), like=()):
     """What must be looked at before the new map is published, and what is only worth knowing. `old` may be None."""
     today = today or datetime.date.today()
     problems, notes = [], []
@@ -355,7 +392,7 @@ def check(new, old, tool=None, today=None, expected=()):
         except (sqlite3.Error, tarfile.TarError) as e:
             problems.append(f"{NAMES[p]} can't be read: {e}")
     if old_parts or not before or before["bbox"] != info["bbox"]:
-        more = compare_app(new, old, tool or packcheck(), today, expected)
+        more = compare_app(new, old, tool or packcheck(), today, expected, like)
         problems += more[0]
         notes += more[1]
     return problems, notes
