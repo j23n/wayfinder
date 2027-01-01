@@ -169,6 +169,8 @@ struct MapView: UIViewRepresentable {
             for id in ["overlay-transit-badge", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
             style.layer(withIdentifier: "transit-fade")?.isVisible = isFaded
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
+            // Names of parts of a town look like those of the line's stops
+            for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
             // Between the lines, cafés and shops only have room up close
             style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10

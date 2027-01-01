@@ -15,12 +15,13 @@ enum MapImages {
             return badge(kind.symbol, color(kind.group), size: kind.rank <= 3 ? 20 : 17)
         }
         if name.hasPrefix("saved-") { return savedPin(PinColor(rawValue: String(name.dropFirst(6))) ?? .magenta) }
-        if name.hasPrefix("line-") { return sign(name.dropFirst(5).split(separator: "-", maxSplits: 1).map(String.init)) }
+        if name.hasPrefix("line-#") { return sign(name.dropFirst(5).split(separator: "-", maxSplits: 1).map(String.init)) }
         if name.hasPrefix("stop-") { return station(name.dropFirst(5).split(separator: "/").compactMap { Double($0) }) }
         if name.hasPrefix("pin-") { return numberedPin(String(name.dropFirst(4))) }
         switch name {
         case "target": return target()
-        case "stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
+        // The style makes a line's smaller when the whole line is on screen
+        case "stop", "line-stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
         case "stops": return dot(UIColor.white, UIColor(Color(hex: Theme.busesHex)), size: 9)
         case "entrance": return entrance()
         case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)

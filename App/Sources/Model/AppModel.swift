@@ -281,7 +281,7 @@ final class AppModel {
             guard line.ways.indices.contains(way) else { break }
             let stops = line.ways[way].stops
             // Where there is no room for all names, the ends' come first
-            for (i, s) in stops.enumerated() { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.name, isPin: false, order: i == 0 || i == stops.count - 1 ? 1 : 0)) }
+            for (i, s) in stops.enumerated() { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "line-stop", name: s.name, isPin: false, order: i == 0 || i == stops.count - 1 ? 1 : 0)) }
         case .trail(let t): out = marks(of: t)
         case .addTrails(let all, _): out = all.flatMap(marks(of:))
         case .navigation where guide?.trip.isTrail == true:
