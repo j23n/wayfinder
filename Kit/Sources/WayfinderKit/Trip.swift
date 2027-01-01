@@ -155,11 +155,11 @@ public enum Directions {
     }
 
     /// - Parameter heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil) -> String {
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil) -> String {
         let cost = costing(mode, options)
-        var start: [String: Any] = ["lat": a.lat, "lon": a.lon]
+        var start = place(a, trip)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, ["lat": b.lat, "lon": b.lon]], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, trip)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -170,9 +170,16 @@ public enum Directions {
                      "filters": ["action": "include", "attributes": ["edge.use", "edge.road_class", "edge.cycle_lane", "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index", "edge.mean_elevation"]]])
     }
 
+    /// Valhalla may take a road further away when the closest one soon ends, which is right for a place, but not for a crossing
+    /// from one map into the next. That one is on its road.
+    /// - Parameter trip: the ends of a trip through several maps. Any other place is a crossing.
+    private static func place(_ c: Coordinate, _ trip: [Coordinate]?) -> [String: Any] {
+        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : [:]) { a, _ in a }
+    }
+
     /// The question for how long it takes from each of some places to each of others.
-    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions()) -> String {
-        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { ["lat": $0.lat, "lon": $0.lon] } }
+    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil) -> String {
+        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip) } }
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 

@@ -100,7 +100,8 @@ def driven(tar, points):
     actor = valhalla.Actor(config)
     come, go = ([i for i, p in enumerate(points) if p[2] != way] for way in (OUT, IN))
     out = bytearray([255]) * len(points) ** 2
-    at = lambda rows: [{"lat": points[i][3], "lon": points[i][4]} for i in rows]
+    # Each on its own road, also where that soon ends. Else Valhalla starts on a longer one, which may be 10 km away
+    at = lambda rows: [{"lat": points[i][3], "lon": points[i][4], "minimum_reachability": 0} for i in rows]
     # A point that has no road near it in the map makes Valhalla refuse the whole question, and then each goes alone
     def ask(sources, targets):
         if not sources or not targets:

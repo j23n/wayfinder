@@ -147,9 +147,10 @@ public final class Itineraries {
     init(from: Coordinate, to: Coordinate, mode: TravelMode, here: [PackInfo], crossings: [String: [Crossing]], networks: [PackInfo] = [], others: [PackInfo], under: TimeInterval = .infinity, times: @escaping Times) {
         (self.from, self.to, self.mode, self.under, self.times) = (from, to, mode, under, times)
         self.here = Set(here.map(\.id))
+        // A network's own times come before those of the maps, which have small roads too
         let covered = networks.flatMap { n in (n.regions ?? []).map { ($0, n.id) } }
         self.networks = mode == .car ? Dictionary(covered.map { ($0.0.id, $0.1) }) { a, _ in a } : [:]
-        infos = Dictionary((here + others + covered.map(\.0)).map { ($0.id, $0) }) { a, _ in a }
+        infos = Dictionary((here + covered.map(\.0) + others).map { ($0.id, $0) }) { a, _ in a }
         var all = infos.compactMapValues { $0.crossings?.points }
         for (id, more) in crossings where !more.isEmpty { all[id] = more }
         self.crossings = all
