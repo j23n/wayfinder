@@ -27,7 +27,7 @@ class Commons:
     """Stands in for Wikidata and Wikimedia Commons."""
 
     def __init__(self, entries, licenses):
-        self.entries, self.licenses, self.asked, self.loaded = entries, licenses, [], []
+        self.entries, self.licenses, self.asked, self.loaded, self.changed = entries, licenses, [], [], "2020-05-01"
 
     def ask(self, params):
         ids = params["ids"].split("|")
@@ -39,7 +39,7 @@ class Commons:
         if "titles" not in query:
             self.loaded.append(url)
             return picture()
-        pages = [{"title": t, "imageinfo": [{"thumburl": "https://upload.example/" + t[5:], "descriptionurl": "https://commons.example/" + t,
+        pages = [{"title": t, "imageinfo": [{"thumburl": "https://upload.example/" + t[5:], "descriptionurl": "https://commons.example/" + t, "timestamp": self.changed + "T10:00:00Z",
                   "extmetadata": {"Artist": {"value": '<a href="//x">Ada &amp; Bo</a>'}, "LicenseShortName": {"value": self.licenses[t[5:]]}, "LicenseUrl": {"value": "//cc.example/by"}}}]}
                  for t in query["titles"][0].split("|")]
         return json.dumps({"query": {"pages": pages}}).encode()
@@ -147,10 +147,17 @@ class PicturesTests(unittest.TestCase):
         self.assertEqual(get(TODAY + datetime.timedelta(days=100)), (found, wrong))
         self.assertEqual((commons.asked, commons.loaded), (["Q5"], []))
 
+        # After that, the picture itself only comes again when it changed
+        for days, changed, loaded in ((200, "2020-05-01", 0), (400, "2027-08-01", 1)):
+            commons.changed = changed
+            commons.loaded.clear()
+            self.assertEqual(get(TODAY + datetime.timedelta(days=days)), (found, wrong))
+            self.assertEqual(len(commons.loaded), loaded)
+
         def closed(_):
             raise articles.Failed(0, "no connection")
 
-        self.assertEqual(get(TODAY + datetime.timedelta(days=300), closed), (found, wrong))
+        self.assertEqual(get(TODAY + datetime.timedelta(days=700), closed), (found, wrong))
 
     @unittest.skipUnless(find_spec("PIL"), "needs pillow")
     def test_asks_first_about_the_places_that_get_a_picture(self):

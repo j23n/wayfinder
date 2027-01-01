@@ -216,11 +216,11 @@ def author_of(about):
 
 
 def details(files, get=load):
-    """Each file's small version, page, author and license. Without a free license, a file is left out."""
+    """Each file's small version, page, author, license and the day when it last changed. Without a free license, a file is left out."""
     out = {}
     files = sorted(files)
     for i in range(0, len(files), 50):
-        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|extmetadata", "iiurlwidth": THUMB,
+        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|timestamp|extmetadata", "iiurlwidth": THUMB,
                   "iiextmetadatafilter": "Artist|Attribution|LicenseShortName|LicenseUrl", "titles": "|".join("File:" + f for f in files[i:i + 50])}
         names, pages, more = {}, [], {}
         while more is not None:  # An answer can come in several parts
@@ -241,7 +241,7 @@ def details(files, get=load):
                 url = about.get("LicenseUrl") or ""
                 out[names.get(page["title"], page["title"])[5:].replace("_", " ")] = {
                     "url": info["thumburl"], "page": info["descriptionurl"], "author": author or "unknown author",
-                    "license": license, "license_url": "https:" + url if url.startswith("//") else url}
+                    "license": license, "license_url": "https:" + url if url.startswith("//") else url, "day": info.get("timestamp", "9")[:10]}
     return out
 
 
@@ -261,16 +261,21 @@ def small(data):
 
 
 def fetch(db, files, today, load=load):
-    """Gets the pictures of these entries that aren't there or are old."""
+    """Gets the pictures of these entries that aren't there. Of an old one, it gets the author and license again, and the picture
+    only when it changed."""
     since = (today - datetime.timedelta(days=AGAIN)).isoformat()
-    fresh = set(db.execute("SELECT wikidata, file FROM picture WHERE day>?", (since,)))
-    new = {id: file for id, file in files.items() if (id, file) not in fresh}
+    there = {(id, file): (day, has) for id, file, day, has in db.execute("SELECT wikidata, file, day, length(data)>0 FROM picture")}
+    new = {id: file for id, file in files.items() if there.get((id, file), ("",))[0] <= since}
     known = details(set(new.values()), load) if new else {}
     for id, file in new.items():
         info = known.get(file.replace("_", " "))
-        data = load(info["url"]) if info else None
+        day, has = there.get((id, file), ("", False))
+        if info and has and info["day"] < day:
+            data = db.execute("SELECT data FROM picture WHERE wikidata=?", (id,)).fetchone()[0]
+        else:
+            data = small(load(info["url"]) or b"") if info else b""
         # One without a free license is there too, so that it isn't asked for again
-        row = (small(data), info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")
+        row = (data, info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")
         db.execute("INSERT OR REPLACE INTO picture VALUES(?,?,?,?,?,?,?,?)", (id, today.isoformat(), file, *row))
         db.commit()
 
