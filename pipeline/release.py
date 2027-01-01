@@ -43,6 +43,7 @@ import traceback
 import articles
 import build
 import check
+import divide
 import native
 import network
 import pictures
@@ -54,6 +55,7 @@ from build import HERE, ROOT
 OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
+LARGE = 150_000_000  # Bytes to download. A larger map is split
 DISK = 4_000_000_000  # The same for its disk space, for the map and its working files, which go once it's built. Lombardy took 3.7 GB
 SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
@@ -319,6 +321,9 @@ class Run:
         notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
         if not self.keep:
             self.drop("old", name)
+        size = sum(self.read(f"maps/{name}/manifest.json", {"sizes": {}})["sizes"].values()) * divide.ZIPPED
+        if whole and size > LARGE:
+            notes.append(f"it's about {size / 1e6:.0f} MB to download, which is a lot. divide.py can split it")
         for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
