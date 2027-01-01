@@ -44,20 +44,23 @@ actor DirectionsEngine {
     func trips(_ q: Question, in packs: [Pack]) throws -> [Trip] { try answer(q, in: packs).trips }
 
     /// The map that has all the places finds the trips. Without one, they go through several maps.
-    /// - Parameter others: the maps that could be downloaded.
-    func answer(_ q: Question, in packs: [Pack], others: [PackInfo] = []) throws -> Answer {
+    /// - Parameters:
+    ///   - networks: countries' main roads and trains, for the regions in between.
+    ///   - others: the maps that could be downloaded.
+    func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = []) throws -> Answer {
         let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
         if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) { return Answer(trips: try trips(q, through: Maps(packs: [pack]))) }
-        let maps = Maps(packs: packs, others: others)
+        let maps = Maps(packs: packs, networks: networks, others: others)
         let missing = q.mode == .transit ? try maps.missing(at: places) : try missing(q, through: maps)
         guard !missing.isEmpty else { return Answer(trips: try trips(q, through: maps)) }
         // Public transport needs the maps of all the places
-        return Answer(trips: q.mode == .transit ? [] : (try? trips(q, through: Maps(packs: packs))) ?? [], missing: missing)
+        return Answer(trips: q.mode == .transit ? [] : (try? trips(q, through: Maps(packs: packs, networks: networks))) ?? [], missing: missing)
     }
 
     /// The maps that a question may use.
     private struct Maps {
         var packs: [Pack]
+        var networks: [Network] = []
         var others: [PackInfo] = []
 
         func pack(_ id: String) -> Pack? { packs.first { $0.id == id } }
@@ -85,8 +88,8 @@ actor DirectionsEngine {
     private func rides(_ q: Question, through maps: Maps) throws -> [Trip] {
         let home = maps.pack(with: q.from, q.to), packs = home.map { [$0] } ?? Timetables.packs(from: q.from, to: q.to, in: maps.packs)
         guard let first = packs.first, let last = packs.last else { throw DirectionsProblem.outside }
-        let timetables = packs.compactMap(\.timetable), together = Timetables(timetables)
-        guard let timetable = timetables.first else { throw DirectionsProblem.noWay }
+        let together = Timetables(packs, networks: maps.networks)
+        guard let timetable = first.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: first.info.timezone) ?? .current
         // They throw when the directions don't open
         let engines = (try engine(for: first), try engine(for: last))
@@ -189,7 +192,7 @@ actor DirectionsEngine {
     }
 
     private func itineraries(_ q: Question, through maps: Maps) throws -> [Itinerary] {
-        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, others: maps.others) { map, from, to in
+        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let times = try Directions.times(from: self.engine(for: pack).matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options)))
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
@@ -202,19 +205,21 @@ actor DirectionsEngine {
         if let pack = maps.pack(with: q.from, q.to) { return try street(q, in: pack) }
         guard let way = try itineraries(q, through: maps).first else { throw DirectionsProblem.outside }
         let pieces = try way.pieces.enumerated().map { i, piece in
-            guard let pack = maps.pack(piece.map) else { throw DirectionsProblem.outside }
+            guard let roads = maps.pack(piece.map).map(Roads.init) ?? maps.networks.first(where: { $0.id == piece.network }).map(Roads.init) else { throw DirectionsProblem.outside }
             var part = q
             (part.from, part.to) = (piece.from, piece.to)
             if i > 0 { part.heading = nil }
             if i < way.pieces.count - 1 { part.name = "" }
-            return try street(part, in: pack)
+            return try street(part, on: roads)
         }
         guard let trip = Trip(pieces: pieces) else { throw DirectionsProblem.noWay }
         return trip
     }
 
-    private func street(_ q: Question, in pack: Pack) throws -> Trip {
-        let engine = try engine(for: pack)
+    private func street(_ q: Question, in pack: Pack) throws -> Trip { try street(q, on: Roads(pack)) }
+
+    private func street(_ q: Question, on roads: Roads) throws -> Trip {
+        let engine = try engine(for: roads)
         let answer: String
         do {
             answer = try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading))
@@ -226,14 +231,26 @@ actor DirectionsEngine {
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
 
-    private func engine(for pack: Pack) throws -> Valhalla {
-        if let known = engines[pack.id], known.folder == pack.folder { return known.engine }
+    /// The file with the roads of a map or of a country's network.
+    private struct Roads {
+        let id: String
+        let folder: URL
+        let file: URL
+
+        init(_ pack: Pack) { (id, folder, file) = (pack.id, pack.folder, pack.directionsFile) }
+        init(_ network: Network) { (id, folder, file) = ("network-" + network.id, network.folder, network.directionsFile) }
+    }
+
+    private func engine(for pack: Pack) throws -> Valhalla { try engine(for: Roads(pack)) }
+
+    private func engine(for roads: Roads) throws -> Valhalla {
+        if let known = engines[roads.id], known.folder == roads.folder { return known.engine }
         do {
-            let engine = try Valhalla(ValhallaConfig(tileExtractTar: pack.directionsFile), configName: "directions-\(pack.id).json")
-            engines[pack.id] = (pack.folder, engine)
+            let engine = try Valhalla(ValhallaConfig(tileExtractTar: roads.file), configName: "directions-\(roads.id).json")
+            engines[roads.id] = (roads.folder, engine)
             return engine
         } catch {
-            Self.log.error("Directions for \(pack.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")
+            Self.log.error("Directions for \(roads.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")
             throw DirectionsProblem.broken(String(describing: error))
         }
     }

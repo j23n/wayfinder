@@ -17,36 +17,12 @@ import WayfinderKit
 
     /// Offers Bologna's map under another name or date. The files aren't packed, which unpacking lets through.
     private func offer(_ id: String, date: String, box: [Double]? = nil, damaged: String? = nil) throws {
-        let source = TestMaps.folder.appending(path: "bologna"), web = folder.appending(path: "Web")
-        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+        let source = TestMaps.folder.appending(path: "bologna")
         var info = try Pack(folder: source).info
         (info.id, info.name, info.date) = (id, id.capitalized, date)
         if let box { info.bbox = box }
-        var files: [Catalog.File] = []
-        for path in try FileManager.default.contentsOfDirectory(atPath: source.path) {
-            let isFolder = path == "timetable"
-            var data = path == "manifest.json" ? try JSONEncoder().encode(info) : isFolder ? try tar(source.appending(path: path)) : try Data(contentsOf: source.appending(path: path))
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), url = web.appending(path: hash)
-            if path == damaged { data = data.dropLast(1) }
-            try data.write(to: url)
-            files.append(Catalog.File(path: path, url: url, download: data.count, sha256: hash, isFolder: isFolder ? true : nil))
-        }
-        try JSONEncoder().encode(Catalog(maps: [Catalog.Map(info: info, files: files)])).write(to: list)
-    }
-
-    /// A tar file with everything in a folder, as pipeline/publish.py makes it.
-    private func tar(_ folder: URL) throws -> Data {
-        var out = Data()
-        for path in try FileManager.default.subpathsOfDirectory(atPath: folder.path) {
-            guard let data = try? Data(contentsOf: folder.appending(path: path)) else { continue }
-            var head = [UInt8](repeating: 0, count: 512)
-            func put(_ text: String, at place: Int) { head.replaceSubrange(place ..< place + text.utf8.count, with: Array(text.utf8)) }
-            put(path, at: 0)
-            put(String(format: "%011o", data.count), at: 124)
-            put("0", at: 156)
-            out += head + data + [UInt8](repeating: 0, count: (512 - data.count % 512) % 512)
-        }
-        return out + [UInt8](repeating: 0, count: 1024)
+        let map = try TestMaps.entry(info, in: source, web: folder.appending(path: "Web"), damaged: damaged)
+        try JSONEncoder().encode(Catalog(maps: [map])).write(to: list)
     }
 
     private func wait(for m: AppModel, _ id: String) async throws {
@@ -71,7 +47,7 @@ import WayfinderKit
         try await wait(for: m, "elsewhere")
         #expect(m.downloads.states.isEmpty && m.downloads.others.isEmpty)
         let old = try #require(m.library.pack("elsewhere"))
-        #expect(old.timetable != nil && m.downloads.update(of: old) == nil)
+        #expect(old.timetable != nil && m.downloads.update(of: old.info) == nil)
 
         // It is still there the next time, and an update only takes what's new
         m = try model()
@@ -79,7 +55,7 @@ import WayfinderKit
         await m.downloads.load()
         let kept = try #require(m.library.pack("elsewhere"))
         m.look(at: kept)
-        let update = try #require(m.downloads.update(of: kept))
+        let update = try #require(m.downloads.update(of: kept.info))
         #expect(m.downloads.size(of: update) < 2000)
         m.downloads.start(update)
         try await wait(for: m, "elsewhere")
@@ -146,7 +122,7 @@ import WayfinderKit
         let m = try model()
         await m.downloads.load()
         let old = try #require(m.library.pack("bologna"))
-        m.downloads.start(try #require(m.downloads.update(of: old)))
+        m.downloads.start(try #require(m.downloads.update(of: old.info)))
         try await wait(for: m, "bologna")
         #expect(m.downloads.states["bologna"] == .failed(.damaged) && m.library.pack("bologna")?.info.date == old.info.date)
 
@@ -164,7 +140,7 @@ import WayfinderKit
         await m.downloads.load()
         #expect(m.downloads.countries.map(\.name) == ["France", "Italy"] && m.downloads.updates.map(\.id) == ["bologna"])
         m.downloads.start(try #require(m.downloads.updates.first))
-        try m.downloads.delete(try #require(m.library.pack("bologna")))
+        try m.downloads.delete("bologna")
         try await Task.sleep(for: .seconds(1))
         #expect(m.downloads.states.isEmpty && m.library.pack("bologna") == nil && m.downloads.updates.isEmpty)
         // It can be downloaded again, under the same country

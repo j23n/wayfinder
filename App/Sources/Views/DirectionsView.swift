@@ -164,7 +164,7 @@ private struct MissingMaps: View {
             ForEach(maps) { map in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text(map.info.name).font(.headline)
+                        Text(map.info.title).font(.headline)
                         Spacer()
                         if downloads.states[map.id] == nil { Text(Int64(downloads.size(of: map)).formatted(.byteCount(style: .file))).foregroundStyle(Theme.muted).monospacedDigit() }
                     }
