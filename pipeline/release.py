@@ -8,6 +8,7 @@
     pipeline/release.py --maps                   builds every map again, however new it is
     pipeline/release.py --networks Austria       only a country's main roads and trains, also when its maps aren't published
     pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
+    pipeline/release.py --stored-pictures        takes the pictures that are there, and asks nobody for more. A country's first ones take hours
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --keep                   leaves the working files there, to build the same maps again sooner
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
@@ -42,8 +43,10 @@ import traceback
 import articles
 import build
 import check
+import divide
 import native
 import network
+import pictures
 import publish
 import regions
 import transit
@@ -52,6 +55,7 @@ from build import HERE, ROOT
 OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
+LARGE = 150_000_000  # Bytes to download. A larger map is split
 DISK = 4_000_000_000  # The same for its disk space, for the map and its working files, which go once it's built. Lombardy took 3.7 GB
 SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
@@ -65,10 +69,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, keep=False, networks=False):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, stored_pictures=False, keep=False, networks=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
-        self.stored_articles, self.keep, self.networks = stored_articles, keep, networks
+        self.stored_articles, self.stored_pictures, self.keep, self.networks = stored_articles, stored_pictures, keep, networks
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -76,6 +80,7 @@ class Run:
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.lists = None  # What this run published last
+        self.files, self.day = {}, self.today  # The operators' files, and the day that they were cut up for
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("osm", "cut", "feeds", "split", "maps", "main", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
@@ -112,8 +117,8 @@ class Run:
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))
             done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
-        day = datetime.date.fromisoformat(done["day"])
-        files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
+        self.day = day = datetime.date.fromisoformat(done["day"])
+        self.files = files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
         every = [r for r in regions.load() if CODES[r["country"]] in codes]
         countries = [network.area(c, every) for c in sorted({r["country"] for r in every})]
         new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
@@ -143,6 +148,14 @@ class Run:
                 f["version"] = done["files"].get(os.path.basename(f["path"])[:-4])
             out[r["id"]] = found
         return out
+
+    def cut_again(self, r, feeds):
+        """A region's part of the operators' files is deleted once its map is good, because all of them take much room. A map that's
+        built again needs them again."""
+        for f in feeds:
+            name = os.path.basename(f["path"])[:-4]
+            if name in self.files and not os.path.exists(f["path"]):
+                network.split(self.files[name][0], name, [r], [], self.at("split"), self.day)
 
     def log(self, r, text):
         with open(self.at("logs", r["id"] + ".txt"), "a") as f:
@@ -193,16 +206,32 @@ class Run:
         return self.at("main", x.replace("/", "-") + ".osm.pbf")
 
     def read_up(self, country, wanted):
-        """Gets the articles about a country's places. Before the first map, so that they can link to each other."""
+        """Gets the articles about a country's places. Before the first map, so that they can link to each other. And what
+        Wikidata says about the places, for their pictures: it makes several maps that ask at once wait for hours."""
         wanted = [r for r in wanted if os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
-        if not wanted or self.stored_articles:
+        if not wanted:
+            return
+        try:
+            pictures.ranks(today=self.today)  # Once, and not for each map
+        except (OSError, ValueError) as e:
+            self.say(f"{country}: there may be no pictures. {e}", look=True)
+        if self.stored_articles and self.stored_pictures:
             return
         try:
             ids, pages = (set().union(*x) for x in zip(*(articles.named_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted)))
             with articles.Store() as store:
-                articles.refresh(store, ids | set(store.pages(pages, self.today).values()), articles.languages(country), self.today, say=self.say)
+                ids |= set(store.pages(pages, self.today).values())
+                if not self.stored_articles:
+                    articles.refresh(store, ids, articles.languages(country), self.today, say=self.say)
         except Exception as e:
-            self.say(f"{country}: some articles are missing or old. {e}", look=True)
+            return self.say(f"{country}: some articles are missing or old. {e}", look=True)
+        if not self.stored_pictures:
+            self.say(f"{country}: asking Wikidata about {len(ids):,} places")
+            try:
+                with pictures.store() as db:
+                    pictures.look_up(db, ids, self.today)
+            except Exception as e:
+                self.say(f"{country}: some pictures are missing or old. {e}", look=True)
 
     def sources(self, r, spots):
         """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
@@ -253,10 +282,13 @@ class Run:
             again = whole and done and done["whole"]
             if not again:
                 shutil.rmtree(new, ignore_errors=True)
+            self.cut_again(r, feeds)
             self.write(f"maps/{name}.feeds.json", feeds)
             args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
             # The country's are there by now, or there was a reason
             args.append("--stored-articles")
+            if self.stored_pictures:
+                args.append("--stored-pictures")
             if again:
                 args += ["--only", "timetable"]
             elif whole:
@@ -289,6 +321,9 @@ class Run:
         notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
         if not self.keep:
             self.drop("old", name)
+        size = sum(self.read(f"maps/{name}/manifest.json", {"sizes": {}})["sizes"].values()) * divide.ZIPPED
+        if whole and size > LARGE:
+            notes.append(f"it's about {size / 1e6:.0f} MB to download, which is a lot. divide.py can split it")
         for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
@@ -296,6 +331,9 @@ class Run:
         if problems and name not in self.anyway:
             self.counts["held back"].append(r["name"])
             return self.say(f"{r['name']}: held back. The new map is in {new}. If it's meant to be like this, run again with --anyway {name}", look=True)
+        if not self.keep:
+            for f in feeds:  # Gigabytes, for a whole country
+                self.drop("split", name, os.path.basename(f["path"]))
         if self.dry:
             self.counts["good"].append(r["name"])
             return self.say(f"{r['name']}: good, and not published because of --dry-run")
@@ -524,6 +562,7 @@ def main():
     kind.add_argument("--maps", action="store_true", help="build every map again")
     kind.add_argument("--networks", action="store_true", help="only countries' main roads and trains, also of those whose maps aren't published")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
+    p.add_argument("--stored-pictures", action="store_true", help="takes the pictures that are there, and asks nobody for more")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--keep", action="store_true", help="leaves the working files of maps that aren't published, to build them again sooner")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
@@ -545,7 +584,7 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, keep=a.keep, networks=a.networks)
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, stored_pictures=a.stored_pictures, keep=a.keep, networks=a.networks)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False

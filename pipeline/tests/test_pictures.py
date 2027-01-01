@@ -132,6 +132,9 @@ class PicturesTests(unittest.TestCase):
         commons = Commons({"Q1": claims("Old walls.jpg", **HERE), "Q2": claims("Writer.jpg", P569=[{}]), "Q3": claims("Hall.jpg", **HERE), "Q4": claims(**HERE)},
                           {"Old walls.jpg": "CC BY-SA 4.0", "Hall.jpg": "CC BY-NC 4.0"})
         get = lambda today=TODAY, ask=commons.ask: pictures.get(places, self.at("store.sqlite"), today, ask, commons.load, {"Q1": 9, "Q2": 99, "Q3": 8, "Q4": 7, "Q5": 6})
+        # Nobody is asked when only what's there is wanted
+        self.assertEqual(pictures.get(places, self.at("store.sqlite"), TODAY, commons.ask, commons.load, {"Q1": 9}, fetches=False), ({}, set()))
+        self.assertEqual((commons.asked, commons.loaded), ([], []))
         found, wrong = get()
         self.assertEqual((set(found), wrong), ({"Q1"}, {"Q2"}))
         data, *credit = found["Q1"]

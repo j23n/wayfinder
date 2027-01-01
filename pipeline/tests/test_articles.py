@@ -131,6 +131,9 @@ class Articles(unittest.TestCase):
         # Real text with one link to a page elsewhere
         page["sections"].append(section("Museum", {"type": "paragraph", "value": "The museum celebrates a painter of the village, and opened in 1987.", "links": [{"url": "https://example.org/en", "text": "museum"}]}))
         self.assertEqual([p["h"] for p in articles.text_of(page, "pl") if "h" in p], ["Hamlets", "Today", "Museum"])
+        # A list of books, or a text about the town's writers
+        books, writers = listed("Literature", item("A. Author, A book, 1950"), item("B. Author, Another, 1951")), section("Literature", paragraph("A poet was born here."))
+        self.assertEqual([p["h"] for p in articles.text_of(article("Gordes", section("Abstract", paragraph("A village.")), books, writers), "en") if "h" in p], ["Literature"])
 
     def test_starts_after_a_poem(self):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}

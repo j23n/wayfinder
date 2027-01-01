@@ -443,6 +443,19 @@ class Files(Case):
         del near["it_a"]
         self.assertEqual(self.files(near), ["it_b.zip"])
 
+    def test_cuts_a_file_again_for_a_map_that_is_built_again(self):
+        """A good map's part is deleted, to save room."""
+        self.files({name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))})
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+        with contextlib.redirect_stdout(io.StringIO()):
+            before = run.timetables([WEST])["west"]
+            run.drop("split", "west", "it_a.zip")
+            feeds = run.timetables([WEST])["west"]
+            self.assertEqual((feeds, run.print_of(feeds)), (before, run.print_of(before)))
+            self.assertFalse(os.path.exists(feeds[0]["path"]))
+            run.cut_again(WEST, feeds)
+        self.assertTrue(all(os.path.exists(f["path"]) for f in feeds))
+
     def test_tells_where_another_source_is_needed(self):
         """At six stops the bus of a file from Transitous calls, and at two one from a second source."""
         at = [x / 10 for x in range(1, 10)]
@@ -511,7 +524,7 @@ class Release(Case):
         self.crossings, self.behind = True, []
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
-                                    (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
+                                    (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
 
@@ -668,6 +681,16 @@ class Release(Case):
         self.assertTrue(os.path.exists(self.at("work", "logs", "west.valhalla.txt")))
         self.broken = set()
         self.assertEqual((self.run_it(), self.left()), (["west"], {"feeds/bus.zip"}))
+
+    def test_deletes_a_good_maps_timetable_files(self):
+        self.work_files()
+        for r in ("west", "east"):
+            os.makedirs(self.at("work", "split", r))
+            for end in (".zip", ".npy"):
+                open(self.at("work", "split", r, "bus" + end), "w").close()
+        self.bad = {"west"}
+        self.run_it(dry=True)
+        self.assertEqual({f for f in self.left() if f.endswith((".zip", ".npy"))}, {"feeds/bus.zip", "split/west/bus.zip", "split/west/bus.npy", "split/east/bus.npy"})
 
     def test_keeps_the_working_files_when_asked(self):
         self.work_files()
