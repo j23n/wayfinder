@@ -240,6 +240,7 @@ def build_map(osm, area, out, work, cores, lines, known):
     kinds_lua(kinds)
     with open(kinds, "a") as f:
         f.write("DOTS={" + ",".join(f'["{id}"]=true' for id in lines.drawn()) + "}\n")
+        f.write("BOATS={" + ",".join(f'["{id}"]=true' for id in sorted(lines.boats)) + "}\n")
         if known is not None:
             f.write(mains.lua(known))
     mains.write_layers(known or [], work, lines.drawn())
@@ -294,6 +295,16 @@ def tidy(work, keeps):
         os.rmdir(work)
 
 
+def given_feeds(given, area):
+    """The operators' files that --feeds names, as a list in JSON or as a folder. None are when they are to be downloaded."""
+    if not given:
+        return []
+    if os.path.isfile(given):
+        with open(given) as f:
+            return json.load(f)
+    return [dict(f, path=os.path.join(given, feed_file(f))) for f in area.get("timetables", [])]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("area")
@@ -328,7 +339,7 @@ def main():
         places.build(osm, area, path("places"))
     if {"map", "railways"} & set(a.only):
         import railways
-        lines = railways.Map(railways.read(osm))
+        lines = railways.Map(railways.read(osm), railways.boats([f["path"] for f in given_feeds(a.feeds, area) if os.path.exists(f["path"])]))
         if "railways" in a.only:
             railways.build(lines, area, path("railways"))
         if "map" in a.only:
@@ -351,14 +362,9 @@ def main():
     ends = None
     if "timetable" in a.only:
         import timetable
-        feeds = []
-        if a.feeds and os.path.isfile(a.feeds):
-            feeds = json.load(open(a.feeds))
-        for f in area.get("timetables", []):
-            if a.feeds:
-                feeds.append(dict(f, path=os.path.join(a.feeds, feed_file(f))))
-            else:
-                feeds.append(dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))))
+        feeds = given_feeds(a.feeds, area)
+        if not a.feeds:
+            feeds = [dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))) for f in area.get("timetables", [])]
         ends = timetable.build(feeds, area, path("timetable"), work, run) if feeds else []
         if a.feeds and os.path.isfile(a.feeds):
             with open(a.feeds, "w") as f:

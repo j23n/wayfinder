@@ -508,8 +508,9 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
+        number = trip_head.index("trip_short_name") if "trip_short_name" in trip_head else None
         a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
-        shapes, services, lines = {}, {k: collections.Counter() for k in used}, {k: collections.Counter() for k in used}
+        numbers, shapes, services, lines = {}, {}, {k: collections.Counter() for k in used}, {k: collections.Counter() for k in used}
         files = {k: open(os.path.join(f, "trips.txt"), "w", newline="", encoding="utf-8") for k, f in work.items()}
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
@@ -523,6 +524,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             way = way_of.get(r[a])
             if way is not None:
                 runs[way] |= on[r[c]]
+                if number is not None and (found := re.findall(r"\d+", r[number])):
+                    numbers.setdefault(way, set()).add(int(found[-1]))
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
                     writers[k].writerow([*r, "" if way is None else way])
@@ -582,7 +585,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 # How many trips there are on each day. A file can lack a single one
                 info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
             info["week"] = week[0]
-            table, their_lines, dates, rows, place = [], [], [], array("f"), {key: i for i, key in enumerate(its)}
+            table, their_lines, their_numbers, dates, rows, place = [], [], [], [], array("f"), {key: i for i, key in enumerate(its)}
             for way, days in rides[k].items():
                 (who, mode, line, group, _, times), (_, stops) = every[way]
                 for x, y, at in zip(stops, stops[1:], array("h", times)):
@@ -591,7 +594,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 table.append([way, place[who, mode], group, *days])
                 dates.append(runs[way])
                 their_lines.append(line)
-            versions.save(target + ".ways.npz", table, their_lines, dates, rows)
+                their_numbers.append(numbers.get(way, ()))
+            versions.save(target + ".ways.npz", table, their_lines, dates, rows, their_numbers)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
             os.replace(target + ".zip.new", target + ".zip")

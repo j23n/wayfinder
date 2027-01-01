@@ -23,7 +23,7 @@ RESOURCES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 # What the app asks about a place. NewPlace.swift has the same keys.
 ASKS = ["name", "opening_hours", "phone", "website", "outdoor_seating", "internet_access", "wheelchair"]
 # These need more than a point and a few facts to be right, or are so large that they are on the map already.
-LEFT_OUT = {"station", "bus_stop", "airport", "national_park", "water", "island", "cemetery"}
+LEFT_OUT = {"station", "bus_stop", "ferry_stop", "airport", "national_park", "water", "island", "cemetery"}
 # Where the editor's name is about how something is drawn, or isn't what people call it.
 LABELS = {
     "amenity/cafe": "Café", "amenity/cafe/bubble_tea": "Bubble tea café", "amenity/toilets": "Toilets", "amenity/hospital": "Hospital",

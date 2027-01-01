@@ -14,6 +14,8 @@ struct MapView: UIViewRepresentable {
     let camera: CameraMove
     /// What covers the map at its edges.
     let insets: UIEdgeInsets
+    /// What covers it next to a place's card.
+    let cardInsets: UIEdgeInsets
     let follows: Bool
     let isGuiding: Bool
     /// Without places and house numbers, so that a route stands out.
@@ -46,7 +48,7 @@ struct MapView: UIViewRepresentable {
 
     func updateUIView(_ map: MLNMapView, context: Context) {
         let c = context.coordinator
-        c.insets = insets
+        (c.insets, c.cardInsets) = (insets, cardInsets)
         map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
         map.compassView.isHidden = isGuiding
         let shows = !follows && model.location.fix != nil
@@ -60,7 +62,7 @@ struct MapView: UIViewRepresentable {
     final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
         private let model: AppModel
         private weak var map: MLNMapView?
-        var insets = UIEdgeInsets.zero
+        var insets = UIEdgeInsets.zero, cardInsets = UIEdgeInsets.zero
         private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
         private var shownOverlays: Set<Overlay>?
         private var isPlain = false, isFaded = false, showsBusLines = false
@@ -170,17 +172,17 @@ struct MapView: UIViewRepresentable {
             let hasLines = overlays.contains(.transit)
             if !showsBusLines || isFaded { style.layer(withIdentifier: "overlay-transit-bus")?.isVisible = false }
             // The names and signs of the other lines would be above the one that the person chose
-            for id in ["overlay-transit-badge", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
+            for id in ["overlay-transit-badge", "overlay-transit-ferry-name", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
             // So they're pale then, and the map below them stays as clear as without the layer: people look where the line goes
             // Once hidden, the light cover would only come back when the map moves, so it's always there, without color
             let wash = style.layer(withIdentifier: "overlay-transit-wash") as? MLNBackgroundStyleLayer
             wash?.isVisible = true
             wash?.backgroundOpacity = NSExpression(forConstantValue: hasLines && !isFaded ? 0.45 : 0)
-            for (id, usual) in [("rail", 0.8), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
+            for (id, usual) in [("rail", 0.8), ("ferry", 0.9), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
                 let layer = style.layer(withIdentifier: "overlay-transit-" + id) as? MLNLineStyleLayer
                 layer?.lineOpacity = NSExpression(forConstantValue: isFaded ? 0.3 : usual)
                 // The round ends of a line's short pieces lie on each other, which shows as dark dots in a pale one. The links are dots
-                if id != "link", id != "rail" { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
+                if !["link", "rail", "ferry"].contains(id) { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
             }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
@@ -188,6 +190,7 @@ struct MapView: UIViewRepresentable {
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
             // The best known sights and stations, which are there before all others
             for id in ["main", "main-names"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded && !hasLines }
+            style.layer(withIdentifier: "without-transit-ferry")?.isVisible = !hasLines
             // Between the lines, cafés and shops only have room up close
             style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10
             // Next to its street, a name leaves the route in one piece
@@ -227,6 +230,11 @@ struct MapView: UIViewRepresentable {
             switch move.kind {
             case .none: break
             case .go(let c, let zoom): go(c, zoom: zoom ?? max(map.zoomLevel, 15.5), seconds: 0.5, insets: insets)
+            case .uncover(let c):
+                let free = map.bounds.inset(by: cardInsets), by = Self.shift(map.convert(c.location, toPointTo: map), to: free, in: map.bounds)
+                guard by != .zero else { return }
+                let middle = map.convert(CGPoint(x: free.midX - by.dx, y: free.midY - by.dy), toCoordinateFrom: map)
+                go(Coordinate(middle), zoom: map.zoomLevel, heading: map.direction, pitch: map.camera.pitch, seconds: 0.3, insets: cardInsets)
             case .show(let points, let maxZoom):
                 guard let box = Box(points) else { return }
                 // Not under the buttons
@@ -243,6 +251,18 @@ struct MapView: UIViewRepresentable {
                 go(c, zoom: zoom, heading: heading, pitch: pitch, seconds: seconds, timing: .linear, insets: around)
             case .zoom(let by): map.setZoomLevel(map.zoomLevel + by, animated: true)
             }
+        }
+
+        /// How far a point has to move to be seen: not at all in the free part of the map, and to its middle from outside the map.
+        static func shift(_ p: CGPoint, to free: CGRect, in map: CGRect) -> CGVector {
+            guard map.contains(p) else { return CGVector(dx: free.midX - p.x, dy: free.midY - p.y) }
+            // The map's copyright line is there too, right above the card
+            let y = min(p.y, free.maxY - 48)
+            // The map's buttons are on the right, above the card
+            let right = y > free.maxY - 220 ? free.maxX - 72 : free.maxX
+            // On an iPad, the panel is on the left, and would cut off half of a pin at its edge
+            let left = free.minX > map.minX ? free.minX + 12 : map.minX
+            return CGVector(dx: max(left, min(right, p.x)) - p.x, dy: y - p.y)
         }
 
         /// Where the person is on screen while the map follows them.
@@ -289,9 +309,10 @@ struct MapView: UIViewRepresentable {
             func lineIDs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
             // The regional trains are below the others, where nobody sees them
             let local = lineIDs(in: "overlay-transit-line"), lines = local.isEmpty ? lineIDs(in: "overlay-transit-regional") : local
-            let buses = map.visibleFeatures(in: close, styleLayerIdentifiers: ["overlay-transit-bus"]).compactMap { $0.attribute(forKey: "refs") as? String }
+            func signs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "refs") as? String } }
+            let buses = signs(in: "overlay-transit-bus"), boats = signs(in: "overlay-transit-ferry")
             let within = 18 * map.metersPerPoint(atLatitude: c.lat)
-            if lines.isEmpty, buses.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, at: c, within: within, zoom: map.zoomLevel) }
+            if lines.isEmpty, buses.isEmpty, boats.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, boats: boats, at: c, within: within, zoom: map.zoomLevel) }
         }
 
         private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {

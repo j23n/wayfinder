@@ -1,6 +1,7 @@
 -- Turns OpenStreetMap into Wayfinder's map tiles. App/Resources/Style/style.json draws these layers.
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
--- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has.
+-- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has,
+-- and BOATS the ways of the ferries whose lines the layer "railway" has.
 -- MAIN has the main sights, stations and neighborhoods, if the build knows them. The files of mains.py have those.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
@@ -135,7 +136,7 @@ function attribute_function(attributes, layer) return attributes end
 function relation_scan_function()
   if Find("type") ~= "route" then return end
   local r = Find("route")
-  if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "bicycle"
+  if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "ferry" or r == "bicycle"
     or r == "hiking" or r == "foot" or r == "mtb" then Accept() end
 end
 
@@ -167,9 +168,14 @@ function way_function()
   local shape = Find("type")
   local prefix = (shape == "multipolygon" or shape == "boundary") and "r" or "w"
 
-  -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
-  local refs, mode, order, cycle, mtb, hike, hikes = { bus = {}, rail = {} }, nil, 9, nil, nil, nil, {}
+  -- Bus, tram, train, boat, cycle, mountain bike and hiking routes that use this way
+  local refs, mode, order, cycle, mtb, hike, hikes = { bus = {}, rail = {}, boat = {} }, nil, 9, nil, nil, nil, {}
   local hasBus = false
+  local function add(mine, ref)
+    if ref == "" or #mine >= 6 then return end
+    for _, x in ipairs(mine) do if x == ref then return end end
+    mine[#mine + 1] = ref
+  end
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -184,16 +190,13 @@ function way_function()
       hike = math.min(hike or 4, rank)
       local ref = FindInRelation("ref")
       hikes[#hikes + 1] = { rank = rank, name = ref ~= "" and #ref <= 12 and ref or FindInRelation("name") }
+    elseif r == "ferry" then
+      add(refs.boat, FindInRelation("ref"))
     elseif MODES[r] then
       local isBus = r == "bus" or r == "trolleybus"
       local mine = isBus and refs.bus or refs.rail
       if isBus then hasBus = true elseif MODES[r] < order then order = MODES[r]; mode = r end
-      local ref = FindInRelation("ref")
-      if ref ~= "" and #mine < 6 then
-        local known = false
-        for _, x in ipairs(mine) do if x == ref then known = true end end
-        if not known then mine[#mine + 1] = ref end
-      end
+      add(mine, FindInRelation("ref"))
     end
   end
   if mode and (highway ~= "" or railway ~= "") then
@@ -209,6 +212,15 @@ function way_function()
     Attribute("mode", "bus")
     if #refs.bus > 0 then table.sort(refs.bus); Attribute("refs", table.concat(refs.bus, " ")) end
     MinZoom(12)
+  end
+  -- Every ferry, each way once. A relation can have piers too
+  if Find("route") == "ferry" then
+    add(refs.boat, Find("ref"))
+    Layer("transit", false)
+    Attribute("mode", "ferry")
+    if BOATS[Id()] then Attribute("line", "1") end
+    if #refs.boat > 0 then table.sort(refs.boat); Attribute("refs", table.concat(refs.boat, " ")) end
+    MinZoom(9)
   end
   if cycle and highway ~= "" then
     Layer("cycle", false)

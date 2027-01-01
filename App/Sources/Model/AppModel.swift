@@ -90,7 +90,9 @@ final class AppModel {
 
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
-    var size = Size.bar
+    var size = Size.bar { didSet { if case .place = screen { placeSize = size } } }
+    /// How large the panel was with a place, for when the person comes back to it.
+    private var placeSize = Size.small
     /// Where the map starts without any offline map.
     private static let world = CameraMove.Kind.go(Coordinate(lat: 46, lon: 10), zoom: 3)
     /// Whether the panel says how to get the first map.
@@ -99,6 +101,10 @@ final class AppModel {
     private var restingSize: Size { library.packs.isEmpty ? .middle : .bar }
     /// How high the directions are above the fold: everything up to the button that starts them.
     var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
+    /// How high a place's card is: everything up to its buttons. The rest of the page comes when it's pulled up.
+    private(set) var cardHeight: CGFloat = 180
+    /// The place that its card shouldn't cover, until the person moves the map.
+    private var uncovered: Coordinate?
     var showsSettings = false
     /// Settings opens at the page with the maps.
     var opensMaps = false
@@ -244,6 +250,7 @@ final class AppModel {
     /// The person moved the map.
     func mapMoved(to c: Coordinate) {
         follows = false
+        uncovered = nil
         if case .pickOnMap = screen { picked = c }
         if screen == .addPin { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
@@ -401,7 +408,7 @@ final class AppModel {
     var lines: [MapLine] {
         if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
-        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
+        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0, isPlanning: guide == nil)
         // The way back to a trail
         if let p = guide?.progress, p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
         return out
@@ -411,9 +418,9 @@ final class AppModel {
         switch screen {
         case .line(let line, _):
             // A station or a stop of the line
-            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop) } else { open(place) }
+            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop, isOnMap: true) } else { open(place, isOnMap: true) }
         case .home, .place, .layers, .list, .trail, .trails, .lines:
-            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
+            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place, isOnMap: true) }
         default: break
         }
     }
@@ -474,7 +481,7 @@ final class AppModel {
         if case .pickOnMap = screen { return }
         if screen.isAdding { return }
         change(to: pack)
-        open(point(at: c, in: pack))
+        open(point(at: c, in: pack), isOnMap: true)
     }
 
     private func point(at c: Coordinate, in pack: Pack, isNamed: Bool = false) -> Place {
@@ -486,15 +493,23 @@ final class AppModel {
 
     // MARK: Going from screen to screen
 
-    func open(_ place: Place) {
+    /// Opens a place's card.
+    /// - Parameter isOnMap: whether the person tapped it on the map, which then only moves if the card would cover it.
+    func open(_ place: Place, isOnMap: Bool = false) {
         if let pack = library.pack(at: place.coordinate) {
             change(to: pack)
             // The next search is for something in this town or around this address, which can be far from where its map starts
             if place.kind.group == "place" { looked = place.coordinate }
         }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
-        if size != .middle { size = .middle }
-        move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
+        if size != .small { size = .small }
+        if isOnMap { uncovered = place.coordinate } else { move(.go(place.coordinate, zoom: zoom(at: place.coordinate))) }
+    }
+
+    /// The card of the place on screen is there, or has changed. Only now it's clear what it covers.
+    func showed(card height: CGFloat) {
+        cardHeight = height
+        if case .place(let p) = screen, p.coordinate == uncovered { move(.uncover(p.coordinate)) }
     }
 
     /// A trail's page. A stage's comes on top of the long trail's.
@@ -514,16 +529,19 @@ final class AppModel {
 
     var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
 
-    /// The buses at a stop.
+    /// The buses at a stop, or the boats at a ferry stop.
     func buses(at place: Place) async -> [TransitLine] {
-        guard place.kindID == "bus_stop", let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
-        let c = place.coordinate, id = pack.id
-        return await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
+        let modes = ["bus_stop": "bus", "ferry_stop": "ferry"]
+        guard let mode = modes[place.kindID], let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
+        let c = place.coordinate, id = pack.id, name = place.name
+        return await Self.off {
+            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c, named: name) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
+        }
     }
 
-    /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where
-    /// no map knows them, it may have been for a trail.
-    func tapped(lines ids: [String], buses: [String], at c: Coordinate, within meters: Double, zoom: Double) {
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses and boats by the texts with their
+    /// numbers. Where no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], boats: [String], at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
         case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
@@ -532,10 +550,12 @@ final class AppModel {
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
-                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
-                guard rails.isEmpty, !buses.isEmpty else { return rails }
-                let near = (timetable?.lines(near: c, within: 400) ?? []).filter { $0.line.mode == "bus" }, known = Set(near.map(\.line.ref))
-                let refs = buses.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.boat($0, near: c, within: 5000)?.from(map: id) ?? $0 }
+                // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
+                let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
+                guard rails.isEmpty, !texts.isEmpty else { return rails }
+                let near = (timetable?.lines(near: c, within: reach) ?? []).filter { $0.line.mode == mode }, known = Set(near.map(\.line.ref))
+                let refs = texts.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
                 return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
             }
             guard screen == before else { return }
@@ -560,7 +580,11 @@ final class AppModel {
     func open(_ next: Timetable.Next, from c: Coordinate) {
         let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
-            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            let found = await Self.off {
+                guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+                // The timetable has all of a boat's stops
+                return timetable?.boat(rail, near: c, within: 300)?.from(map: id) ?? rail
+            }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
     }
@@ -568,9 +592,17 @@ final class AppModel {
     /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
     func open(sign line: TransitLine, from c: Coordinate) {
         guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
-        let before = screen
+        let railways = railways, before = screen
         Task {
-            if let found = await Self.off({ timetable.line(key)?.from(map: id) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
+            let found = await Self.off {
+                // A boat has the map's color
+                let rail = line.line.mode == "ferry" ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : nil
+                return (rail.flatMap { timetable.boat($0, near: c, within: 300) } ?? timetable.line(key))?.from(map: id)
+            }
+            if var found, screen == before {
+                found.line.color = line.line.color
+                open(found, to: line.ways.first?.to, at: c)
+            }
         }
     }
 
@@ -587,9 +619,9 @@ final class AppModel {
     }
 
     /// Opens the page of a line's stop.
-    func open(_ stop: TransitLine.Stop) {
+    func open(_ stop: TransitLine.Stop, isOnMap: Bool = false) {
         let places = library.pack(at: stop.coordinate)?.places
-        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name))
+        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name), isOnMap: isOnMap)
     }
 
     func openLayers() {
@@ -644,30 +676,33 @@ final class AppModel {
         guard stack.count > 1 else { return }
         if case .navigation = screen { stopGuiding() }
         let was = stack.removeLast()
+        // The map stays as it is when a place closes
+        let wasPlace = if case .place = was { true } else { false }
         switch screen {
         case .home:
             size = query.isEmpty ? restingSize : .middle
             switch was {
             // To the lists, which are below the search field
             case .list, .editList: size = .large; return
+            case .place: return
             // The map stays where the trail was
             case .trail, .trails, .addTrails, .line, .lines: if query.isEmpty { return }
             default: break
             }
             if was != .layers {
-                if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
+                if !query.isEmpty { showResults() } else if let origin { move(.go(origin, zoom: nil)) }
             }
         case .directions, .trip:
             size = .middle
             showTrip()
         case .place(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
-            size = .middle
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            size = placeSize
+            uncovered = p.coordinate
         case .article(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
             size = .large
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            move(.uncover(p.coordinate))
         case .choose: size = .large
         case .addType, .addPlace:
             size = .large
@@ -677,13 +712,13 @@ final class AppModel {
             if let picked { move(.go(picked, zoom: nil)) }
         case .trail, .trails:
             size = .middle
-            show(screen.trails)
+            if !wasPlace { show(screen.trails) }
         case .line(let line, let way):
             size = .middle
-            show(line, way)
+            if !wasPlace { show(line, way) }
         case .list(let id):
             size = .middle
-            show(listWithID: id)
+            if !wasPlace { show(listWithID: id) }
         default: size = .middle
         }
     }
@@ -1670,7 +1705,7 @@ final class AppModel {
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
-                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than public transport." : "No public transport goes on from here within a week.") }
                 return
             }
             let next = Guide(trip, units: settings.units)
