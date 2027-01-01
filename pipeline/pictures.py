@@ -50,6 +50,8 @@ OFFICES = {"building", "landmark"}  # What often is a company's office
 SHORT = 12  # Properties of an entry in Wikidata
 FREE = re.compile(r"cc0|cc[ -]by(?:[ -]sa)?[ -]\d|public domain|pd\b|no restrictions|attribution$", re.I)
 
+DOUBTFUL = {"Stadio \"Gino Cannarsa\" dall'alto.jpg"}  # Looks like a satellite map, whatever its page says about the license
+
 
 # What is popular
 
@@ -170,6 +172,18 @@ def plain(text):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]*>", " ", text))).strip()
 
 
+def author_of(about):
+    """Who made a file, as its page in Commons says it. Empty when nobody is named."""
+    author = plain(about.get("Attribution")) or plain(about.get("Artist"))
+    author = re.sub(r"^No machine-readable author provided\. (.*?)(?:~\w+)? assumed.*", r"\1", author)
+    if re.match(r"(?:unknown|anonymous)\b", author, re.I):
+        return ""
+    if len(author) > 60:  # "This photo was taken by … Feel free to use it, but", with a link to who it was
+        links = [plain(x) for x in re.findall(r"<a\b[^>]*>(.*?)</a>", about.get("Artist") or "", re.S)]
+        author = next((x for x in links if 2 < len(x) <= 60 and not re.search(r"https?:|@|^(?:talk|contribs?|licen[sc]e|e-?mail)$", x, re.I)), author)
+    return author if len(author) <= 100 else author[:99].rstrip() + "…"
+
+
 def details(files, get=load):
     """Each file's small version, page, author and license. Without a free license, a file is left out."""
     out = {}
@@ -189,13 +203,13 @@ def details(files, get=load):
             info = (page.get("imageinfo") or [{}])[0]
             about = {k: v.get("value") for k, v in info.get("extmetadata", {}).items()}
             license = plain(about.get("LicenseShortName"))
-            # An SVG or a GIF is a map, a drawing or a logo
-            if info.get("thumburl") and FREE.match(license) and not page["title"].lower().endswith((".svg", ".gif")):
-                author = plain(about.get("Attribution")) or plain(about.get("Artist")) or "unknown author"
-                author = re.sub(r"^No machine-readable author provided\. (.*?)(?:~\w+)? assumed.*", r"\1", author)
+            author, name = author_of(about), page["title"][5:].replace("_", " ")
+            # These licenses ask for the author's name. An SVG or a GIF is a map, a drawing or a logo
+            if info.get("thumburl") and FREE.match(license) and (author or not re.match(r"cc[ -]by|attribution", license, re.I)) \
+                    and not name.lower().endswith((".svg", ".gif")) and name not in DOUBTFUL:
                 url = about.get("LicenseUrl") or ""
                 out[names.get(page["title"], page["title"])[5:].replace("_", " ")] = {
-                    "url": info["thumburl"], "page": info["descriptionurl"], "author": author if len(author) <= 100 else author[:99].rstrip() + "…",
+                    "url": info["thumburl"], "page": info["descriptionurl"], "author": author or "unknown author",
                     "license": license, "license_url": "https:" + url if url.startswith("//") else url}
     return out
 

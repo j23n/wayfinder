@@ -70,7 +70,7 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 `pictures.py` adds pictures of the map's best known places, 800 pixels at most, in WebP. They need no account.
 
 - The most read 10% of the sights get one, and the most read 10% of the towns, but at least 50 sights and 20 towns in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
-- The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings.
+- The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings. So is one whose license asks for the author's name when nobody is named.
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
 - `.build/pictures.sqlite` keeps the pictures and what Wikidata says for 180 days, and `.build/qrank.csv.gz` the ranks for 30.
 
