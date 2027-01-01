@@ -26,7 +26,7 @@ struct TrailView: View {
                 buttons
                 stats
                 if let heights = trail.heights, heights.count > 1 { HeightProfile(heights: heights, meters: trail.length, color: color, marks: shown.map(\.at)) }
-                if !hasMap { MapOffer(at: trail.place.coordinate, text: "You have no offline map of this area. The trail is here, but the map has no details.").padding(.top, 14) }
+                if !hasMap { MapOffer(at: trail.place.coordinate).padding(.top, 14) }
                 stages
                 parts("What it’s like", trail.ways, order: Self.ways)
                 if trail.ways?.isEmpty != false || trail.kind.isBike { parts("Surface", trail.surface, order: [("paved", "Paved"), ("unpaved", "Unpaved")], hasRest: true) }

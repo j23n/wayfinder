@@ -191,7 +191,7 @@ private struct ChoosingPin: View {
     }
 }
 
-/// Says that the map has no more to show here, and offers the map of this area.
+/// Offers the map of the area on screen, where there are no details without it.
 private struct NoMapBar: View {
     @Environment(AppModel.self) private var model
     let at: Coordinate
@@ -200,15 +200,15 @@ private struct NoMapBar: View {
         let downloads = model.downloads
         Group {
             if downloads.map(at: at) != nil {
-                MapOffer(at: at, button: BoxButton(fill: Theme.green, ink: .white)).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                MapOffer(at: at, button: BoxButton(fill: Theme.green, ink: .white)).padding(16)
             } else if downloads.maps != nil {
-                line("There’s no map of this area yet", "All maps") { model.openMaps() }
-            } else if downloads.isLoading {
-                line("Looking for a map")
-            } else if downloads.couldNotLoad {
-                line("The list of maps couldn’t be loaded", "Try again") { Task { await downloads.load() } }
+                line("No map of this area yet") {}
+            } else if downloads.couldNotLoad, !downloads.isLoading {
+                line("The list of maps couldn’t be loaded") {
+                    Button("Try again") { Task { await downloads.load() } }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
+                }
             } else {
-                line("No detailed map here", "Look for a map") { Task { await downloads.load() } }
+                line("Looking for a map") { ProgressView().padding(.trailing, 8) }
             }
         }
         .frame(maxWidth: 480)
@@ -216,15 +216,13 @@ private struct NoMapBar: View {
         .background { RoundedRectangle(cornerRadius: 16).fill(.white).shadow(color: .black.opacity(0.18), radius: 4, y: 1) }
     }
 
-    /// Without a button, it waits.
-    private func line(_ text: String, _ button: String = "", _ action: @escaping () -> Void = {}) -> some View {
+    private func line(_ text: String, @ViewBuilder _ end: () -> some View) -> some View {
         HStack {
-            Text(text).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
+            Text(text).fontWeight(.medium).foregroundStyle(Theme.ink)
             Spacer()
-            if button.isEmpty { ProgressView().padding(.trailing, 8) } else {
-                Button(button, action: action).font(.subheadline.weight(.semibold)).buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(Theme.green)
-            }
+            end().fontWeight(.semibold)
         }
+        .font(.subheadline)
         .frame(minHeight: 36)
         .padding(.leading, 16)
         .padding(.trailing, 8)

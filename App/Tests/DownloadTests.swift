@@ -105,25 +105,46 @@ import WayfinderKit
         // From far away, there is still a lot to see
         m.mapStopped(at: area, zoom: 6)
         #expect(m.areaWithoutMap == nil)
+        #expect(!m.downloads.isLoading && m.downloads.maps == nil)
+        // Close enough, the offer comes by itself
         m.mapStopped(at: area, zoom: 9)
-        #expect(m.areaWithoutMap == area && m.downloads.maps == nil)
-        await m.downloads.load()
+        #expect(m.areaWithoutMap == area)
+        while m.downloads.maps == nil { try await Task.sleep(for: .milliseconds(20)) }
         m.downloads.start(try #require(m.downloads.map(at: area)))
         try await wait(for: m, "florence")
         // The map stays there, and search is about what's on screen
         #expect(m.areaWithoutMap == nil && m.area?.id == "florence" && m.origin == area)
     }
 
-    @Test func findsTheFirstMapForThePerson() async throws {
+    /// The app asks for the list at most once a day by itself. The page with the maps always gets the newest.
+    @Test func keepsTheListForADay() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        await (try model()).downloads.loadIfNeeded()
+        try offer("prato", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        var m = try model()
+        await m.downloads.loadIfNeeded()
+        #expect(m.downloads.maps?.map(\.id) == ["florence"])
+        await m.downloads.load()
+        #expect(m.downloads.maps?.map(\.id) == ["prato"])
+        try offer("pistoia", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-90000)], ofItemAtPath: folder.appending(path: "Support/Downloads/maps.json").path)
+        m = try model()
+        await m.downloads.loadIfNeeded()
+        #expect(m.downloads.maps?.map(\.id) == ["pistoia"])
+    }
+
+    @Test func offersTheFirstMapForThePerson() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
         let location = LocationService(isLive: false), m = try model(hasMaps: false, location: location), before = m.camera.id
-        await m.findMapHere()
-        #expect(m.waitsForLocation && m.downloads.maps?.count == 1 && m.camera.id == before)
+        m.goToMyLocation()
+        #expect(m.camera.id == before)
         location.received(CLLocation(latitude: 43.7698, longitude: 11.2556))
         let c = try #require(location.coordinate)
-        #expect(!m.waitsForLocation && m.camera.kind == .go(c, zoom: 8))
+        #expect(m.camera.kind == .go(c, zoom: 8))
         m.mapStopped(at: c, zoom: 7.9999)
+        while m.downloads.maps == nil { try await Task.sleep(for: .milliseconds(20)) }
         #expect(m.areaWithoutMap == c && m.downloads.map(at: c)?.id == "florence")
     }
 
@@ -151,7 +172,7 @@ import WayfinderKit
         while m.ways[.walk] != .failed(.outside) { try await Task.sleep(for: .milliseconds(50)) }
         #expect(m.unmapped.map(\.name) == ["Firenze", "Fiesole"] && m.downloads.maps == nil)
         // Both are on the same map, so it's offered once, for each way to go
-        await m.lookForMaps()
+        await m.downloads.load()
         while m.ways[.walk] == .looking || m.ways[.transit] == .looking { try await Task.sleep(for: .milliseconds(50)) }
         let map = try #require(m.downloads.map(at: town.coordinate))
         #expect(m.ways[.walk] == .needs([map], without: []) && m.ways[.transit] == .needs([map], without: []))
@@ -204,7 +225,8 @@ import WayfinderKit
         m.downloads.stop("elsewhere")
         try await Task.sleep(for: .seconds(1))
         #expect(m.downloads.states.isEmpty && m.library.pack("elsewhere") == nil)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Support/Downloads").path).isEmpty)
+        // Only the list of maps stays
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "Support/Downloads").path) == ["maps.json"])
     }
 
     @Test func aDownloadGoesOnAfterARestartWithoutTheList() async throws {

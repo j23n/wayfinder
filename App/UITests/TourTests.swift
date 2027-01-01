@@ -67,12 +67,12 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
     }
 
-    /// The app finds the first map for where the person is. It needs a list with a map of Florence, such as the published one:
+    /// The app offers the first map for where the person is. It needs a list with a map of Florence, such as the published one:
     /// TEST_RUNNER_WAYFINDER_MAPS=https://github.com/j23n/wayfinder/releases/download/maps/maps.json
     @MainActor func testFirstMapForMyLocation() throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] == nil)
         start(hasMaps: false, at: "43.7698,11.2556")
-        tap("Find the map for my location")
+        tap("My location")
         XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
         picture("00-first-map-here", after: 3)
     }
@@ -213,7 +213,6 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Directions"].exists)
         picture("09-town-without-map", after: 3)
-        tap("Look for a map")
         picture("10-map-to-download", after: 4)
     }
 

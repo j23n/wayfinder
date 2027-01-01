@@ -115,6 +115,8 @@ final class AppModel {
         area = library.pack(settings.area) ?? library.packs.first
         size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
+        // Now it's known which maps the way needs
+        downloads.listed = { [weak self] in if self?.screen == .directions { self?.findWays() } }
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
         camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
@@ -260,13 +262,7 @@ final class AppModel {
     }
 
     /// Whether the map goes to the person as soon as it's known where they are.
-    private(set) var waitsForLocation = false
-
-    /// Shows where the person is, and gets the list of maps to offer the one for there. The choice is made on this device.
-    func findMapHere() async {
-        goToMyLocation()
-        if downloads.maps == nil, !location.isDenied { await downloads.load() }
-    }
+    private var waitsForLocation = false
 
     // MARK: The map
 
@@ -279,8 +275,12 @@ final class AppModel {
         return center
     }
 
-    /// The map came to rest.
-    func mapStopped(at c: Coordinate, zoom: Double) { if guide == nil { looksAt = (c, zoom) } }
+    /// The map came to rest. Where it needs a map that isn't there, the app offers it.
+    func mapStopped(at c: Coordinate, zoom: Double) {
+        guard guide == nil else { return }
+        looksAt = (c, zoom)
+        if areaWithoutMap != nil { Task { await downloads.loadIfNeeded() } }
+    }
 
     func openMaps() {
         opensMaps = true
@@ -1346,12 +1346,6 @@ final class AppModel {
             let trains = problem == .noWay && question.mode == .transit ? downloads.trains(between: places) : []
             return trains.isEmpty ? .failed(problem) : .needs(trains, without: [])
         } catch { return .failed(.broken("\(error)")) }
-    }
-
-    /// Gets the list of maps, and looks again for the ones that the way needs.
-    func lookForMaps() async {
-        await downloads.load()
-        if screen == .directions, !downloads.couldNotLoad { findWays() }
     }
 
     /// Shows the way that does without the maps that the best one needs.
