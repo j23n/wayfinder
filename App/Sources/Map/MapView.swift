@@ -72,6 +72,9 @@ struct MapView: UIViewRepresentable {
 
         func attach(_ map: MLNMapView) {
             self.map = map
+            #if PROFILE
+            Profile.map = map
+            #endif
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             for case let other as UITapGestureRecognizer in map.gestureRecognizers ?? [] where other.numberOfTapsRequired > 1 { tap.require(toFail: other) }
             let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed))
@@ -79,6 +82,10 @@ struct MapView: UIViewRepresentable {
             map.addGestureRecognizer(tap)
             map.addGestureRecognizer(press)
         }
+
+        #if PROFILE
+        var profiledModel: AppModel { model }
+        #endif
 
         // MARK: Content
 

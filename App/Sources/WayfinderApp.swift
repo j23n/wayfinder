@@ -11,7 +11,9 @@ struct WayfinderApp: App {
 
     init() {
         PackProtocol.register()
-        #if DEBUG
+        #if PROFILE
+        let model = Profile.scenario == nil ? AppModel() : Profile.model()
+        #elseif DEBUG
         let model = ProcessInfo.processInfo.arguments.contains("-tour") ? AppModel.forTour() : AppModel()
         #else
         let model = AppModel()
@@ -19,7 +21,7 @@ struct WayfinderApp: App {
         _model = State(initialValue: model)
         watch = WatchLink(model)
         // Here and not in a view, because the watch also starts the app when it isn't on screen
-        if !ProcessInfo.processInfo.arguments.contains("-tour") { watch.start() }
+        if !ProcessInfo.processInfo.arguments.contains("-tour"), !ProcessInfo.processInfo.arguments.contains("-profile") { watch.start() }
         PushListener.sync = { await model.sync.syncAfterPush() }
     }
 
@@ -29,7 +31,7 @@ struct WayfinderApp: App {
                 .environment(model)
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
-                .task { await model.sync.start() }
+                .task { if !ProcessInfo.processInfo.arguments.contains("-profile") { await model.sync.start() } }
                 .onOpenURL { url in if url.isFileURL { Task { await model.open(file: url) } } else if let link = MapLink(url) { model.open(link) } }
                 .onChange(of: phase, initial: true) {
                     model.sync.setActive(phase == .active)

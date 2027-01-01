@@ -30,7 +30,13 @@ final class PackProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else { return }
+        #if PROFILE
+        let start = Date()
+        #endif
         let body = Self.content(of: url.pathComponents.filter { $0 != "/" })
+        #if PROFILE
+        Meter.served(Date().timeIntervalSince(start), bytes: body?.count ?? 0)
+        #endif
         let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "no-store"])
         if let response { client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed) }
         client?.urlProtocol(self, didLoad: body ?? Data())
