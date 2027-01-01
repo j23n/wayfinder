@@ -555,11 +555,13 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 20))
         picture("site-search", after: 4)
         tap("Clear search")
-        look(for: "Bar San Calisto", "Bar,")
-        let writer = app.staticTexts["ravidwivedi"].firstMatch
-        XCTAssertTrue(writer.waitForExistence(timeout: 60))
+        // A place with a review whose page names no person
+        look(for: "Pastasciutta")
+        pullUp()
+        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The noodles are very good'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 60))
         picture("site-place", after: 2)
-        for _ in 0 ..< 5 where !writer.isHittable { app.swipeUp(velocity: .slow) }
+        for _ in 0 ..< 5 where !review.isHittable { app.swipeUp(velocity: .slow) }
         picture("site-reviews")
         leaveSearch()
         look(for: "Roma Termini", "Station")
@@ -567,6 +569,7 @@ final class TourTests: XCTestCase {
         picture("site-station", after: 4)
         leaveSearch()
         look(for: "Pantheon")
+        pullUp()
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 20))
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
@@ -599,6 +602,28 @@ final class TourTests: XCTestCase {
             picture("site-ride-\(i)", after: 3)
         }
         tap("End")
+    }
+
+    /// On foot, by bike and by car through Rome, as a preview. As testWebsite.
+    @MainActor func testWebsiteTurns() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        start(hasMaps: true, in: folder)
+        look(at: "Rome")
+        look(for: "Pantheon")
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText("Colosseo")
+        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Colosseo'")).firstMatch
+        XCTAssertTrue(from.waitForExistence(timeout: 20))
+        from.tap()
+        for mode in ["Walk", "Bike", "Car"] {
+            app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", mode)).firstMatch.tap()
+            XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
+            tap("Preview")
+            // At several places, to choose one with a turn ahead, and lanes for the car
+            for i in 0 ..< 8 { picture("site-\(mode.lowercased())-\(i)", after: 5) }
+            tap("End")
+        }
     }
 
     /// The trail for the website. As testWebsite.
