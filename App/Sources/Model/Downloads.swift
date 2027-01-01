@@ -118,6 +118,15 @@ final class Downloads {
     /// The countries' networks that aren't on this device.
     var otherNetworks: [Catalog.Map] { offeredNetworks.filter { library.copy($0.id) == nil } }
 
+    /// The networks with the trains between places, when no train from one of their maps goes to another.
+    func trains(between places: [Coordinate]) -> [Catalog.Map] {
+        let more = otherNetworks, infos = library.packs.map(\.info) + others.map(\.info), regions = infos + (library.networks.map(\.info) + more.map(\.info)).flatMap { $0.regions ?? [] }
+        let countries = zip(places, places.dropFirst()).flatMap { a, b in
+            infos.contains { $0.contains(a) && $0.contains(b) } ? [] : Timetables.countries(from: a, to: b, in: regions)
+        }
+        return more.filter { countries.contains($0.info.country) }
+    }
+
     /// A network takes the place of the maps between the ends of a drive when it's smaller than they are.
     /// - Parameter places: the ends and the stops, which need their own maps.
     func needed(_ missing: [Catalog.Map], from places: [Coordinate], mode: TravelMode) -> [Catalog.Map] {
@@ -133,7 +142,9 @@ final class Downloads {
     }
 
     /// The maps on this device and those to download, by their country.
-    var countries: [MapCountry] { MapCountry.all(here: library.packs.map(\.info), others: others) }
+    var countries: [MapCountry] {
+        MapCountry.all(here: library.packs.map(\.info), others: others, more: library.networks.map(\.info.country) + offeredNetworks.map(\.info.country))
+    }
 
     /// The map to download that covers a point.
     func map(at c: Coordinate) -> Catalog.Map? { others.first { $0.info.contains(c) } }

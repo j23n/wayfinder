@@ -30,7 +30,7 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var timetablesFrom: String?
     /// Where main roads go on in the next maps. Older maps don't say.
     public var crossings: Crossings?
-    /// The maps in a country. Only a `Network` has them.
+    /// A country's regions. Only a `Network` has them, and in the list of maps only those without a map of their own.
     public var regions: [PackInfo]?
 
     enum CodingKeys: String, CodingKey {

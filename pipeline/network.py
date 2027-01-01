@@ -12,6 +12,7 @@ import shutil
 import build
 import check
 import crossings
+import regions
 import transit
 
 BEND = 0.0003  # Degrees that a train's way may be off, about 30 m
@@ -28,9 +29,9 @@ def area(country, every):
             "start": here[0]["start"], "timezone": here[0]["timezone"]}
 
 
-def split(path, name, regions, countries, out, today):
+def split(path, name, areas, countries, out, today):
     """Cuts up one of the operators' files for the regions, and its trains for the countries."""
-    transit.split(path, name, regions, out, today)
+    transit.split(path, name, areas, out, today)
     if countries:
         transit.split(path, name, countries, out, today, only="train", bend=BEND)
 
@@ -61,8 +62,8 @@ def main_roads(osm, out):
 
 
 def make(country, osm, feeds, maps, out, old, work, cores, today):
-    """Builds it from files with main roads, the trains that transit.py chose and the manifests of the country's maps.
-    Without `osm`, the roads stay those of `old`, the published one."""
+    """Builds it from files with main roads, the trains that transit.py chose and the manifests of the country's maps. A region
+    without a map is only what `build.about` says. Without `osm`, the roads stay those of `old`, the published one."""
     import timetable
     os.makedirs(work, exist_ok=True)
     shutil.rmtree(out, ignore_errors=True)
@@ -75,15 +76,19 @@ def make(country, osm, feeds, maps, out, old, work, cores, today):
         roads = os.path.join(work, "roads.osm.pbf")
         build.run("osmium", "merge", *cuts, "-o", roads, "--overwrite", "--no-progress")
         build.build_directions(roads, country, path("directions"), work, cores, hills=False)
+        every = regions.load()
+        points = lambda m: crossings.find(roads, next(r for r in every if r["id"] == m["id"]), every)
     else:
         shutil.copy(os.path.join(old, check.FILES["directions"]), path("directions"))
+        before = {m["id"]: m for m in json.load(open(os.path.join(old, "manifest.json")))["regions"]}
+        points = lambda m: before[m["id"]]["crossings"]["points"]
     ends = timetable.build(feeds, country, path("timetable"), work, build.run) if feeds else []
     # The app only needs to know where the maps are and where their main roads go on. How long it takes is worked out again,
     # because a map has small roads too, and a way that needs one isn't here
-    maps = [{**m, "crossings": crossings.summary(m["crossings"]["points"], path("directions"))} if m.get("crossings") else m for m in maps]
-    info = {"format": build.FORMAT, **{k: country[k] for k in ("id", "name", "country", "bbox", "start", "timezone")}, "date": max(m["date"] for m in maps),
+    maps = [{**m, "crossings": crossings.summary(m["crossings"]["points"] if m.get("crossings") else points(m), path("directions"))} for m in maps]
+    info = {"format": build.FORMAT, **{k: country[k] for k in ("id", "name", "country", "bbox", "start", "timezone")}, "date": max(m.get("date", today.isoformat()) for m in maps),
             "sizes": {part: build.size(path(part)) for part in ("directions", "timetable") if os.path.exists(path(part))},
-            "timetables": ends, "timetables_from": today.isoformat(), "regions": [{**m, "sizes": {}, "timetables": []} for m in maps]}
+            "timetables": ends, "timetables_from": today.isoformat(), "regions": [{"date": today.isoformat(), **m, "sizes": {}, "timetables": []} for m in maps]}
     with open(os.path.join(out, "manifest.json"), "w") as f:
         json.dump(info, f, ensure_ascii=False, separators=(",", ":"))
 

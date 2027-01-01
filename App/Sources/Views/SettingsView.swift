@@ -73,7 +73,8 @@ private struct MapsView: View {
         @Bindable var settings = model.settings
         let downloads = model.downloads
         let countries = downloads.countries, updates = downloads.updates
-        let here = countries.filter { !$0.here.isEmpty }, more = countries.filter(\.here.isEmpty)
+        let isHere = { (country: MapCountry) in !country.here.isEmpty || model.library.networks.contains { $0.info.country == country.name } }
+        let here = countries.filter(isHere), more = countries.filter { !isHere($0) }
         let waiting = updates.filter { downloads.states[$0.id] == nil }
         List {
             Section("On this device") {
@@ -127,6 +128,7 @@ private struct CountryRow: View {
 
     private var count: String {
         let here = country.here.count, all = here + country.others.count
+        if all == 0 { return "Main roads and trains" }
         let maps = here == 0 || here == all ? Self.maps(all) : "\(here) of \(Self.maps(all))"
         return here == 0 ? maps : "\(maps), \(size(country.bytes))"
     }
@@ -178,7 +180,7 @@ private struct CountryView: View {
             }
             Section {
                 ForEach(country.regions) { region in if region.hasParts { RegionRow(region: region) } else { ForEach(region.maps) { OfferRow(map: $0, name: $0.info.name) } } }
-                if downloads.maps == nil { MissingList() } else if country.others.isEmpty { Text("You have all the maps of this country.").foregroundStyle(Theme.muted) }
+                if downloads.maps == nil { MissingList() } else if country.others.isEmpty { Text(country.here.isEmpty ? "There are no maps of this country yet." : "You have all the maps of this country.").foregroundStyle(Theme.muted) }
             } header: { Text(country.here.isEmpty ? "Maps" : "More maps") } footer: { Text(DownloadRow.note) }
         }
         .foregroundStyle(Theme.ink)
