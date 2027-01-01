@@ -124,16 +124,23 @@ final class WatchModel {
     // MARK: Ways
 
     private(set) var ways: [TravelMode: Found<Way>] = [:]
+    /// Where those ways lead, and when the watch asked for them.
+    private var lookedFor: (spot: Wrist.Spot, at: Date)?
 
     /// The iPhone finds one after another, and each shows as soon as it's there. The bike is last, because a long ride through
     /// several maps takes the longest to find.
     func findWays(to spot: Wrist.Spot) async {
-        for mode in Self.modes { ways[mode] = .looking }
+        // The person may only come back from the departures
+        if lookedFor.map({ $0.spot != spot || $0.at.timeIntervalSinceNow < -120 }) ?? true { ways = [:] }
+        let open = [TravelMode.walk, .transit, .car, .bike].filter { if case .here = ways[$0] { false } else { true } }
+        guard !open.isEmpty else { return }
+        if ways.isEmpty { lookedFor = (spot, Date()) }
+        for mode in open { ways[mode] = .looking }
         guard let here = await position.find() else {
-            if !Task.isCancelled { for mode in Self.modes { ways[mode] = .noPosition } }
+            if !Task.isCancelled { for mode in open { ways[mode] = .noPosition } }
             return
         }
-        for mode in [TravelMode.walk, .transit, .car, .bike] {
+        for mode in open {
             let found = await way(to: spot, from: here, mode: mode, heading: nil)
             guard !Task.isCancelled else { return }
             ways[mode] = found
@@ -147,9 +154,12 @@ final class WatchModel {
 
     /// Looks again for public transport, for when the trips on screen have left.
     func findDepartures(to spot: Wrist.Spot) async {
+        if lookedFor?.spot != spot { (ways, lookedFor) = ([:], (spot, Date())) }
         ways[.transit] = .looking
-        guard let here = await position.find() else { ways[.transit] = .noPosition; return }
-        ways[.transit] = await way(to: spot, from: here, mode: .transit, heading: nil)
+        let here = await position.find()
+        let found: Found<Way> = if let here { await way(to: spot, from: here, mode: .transit, heading: nil) } else { .noPosition }
+        // The person may have chosen another place meanwhile
+        if lookedFor?.spot == spot { ways[.transit] = found }
     }
 
     private func way(to spot: Wrist.Spot, from here: Coordinate, mode: TravelMode, heading: Double?) async -> Found<Way> {
@@ -176,6 +186,7 @@ final class WatchModel {
     private(set) var isAskingAgain = false
     private var askedAgainAt: Date?
     private var saidOff = false
+    private var offSince: Date?
     private var ticking: Task<Void, Never>?
     /// When the system shows the prompt to get off, if the app can't.
     private var planned: Date?
@@ -227,6 +238,7 @@ final class WatchModel {
         back = nil
         askedAgainAt = nil
         saidOff = false
+        offSince = nil
     }
 
     private func moved(_ fix: CLLocation) {
@@ -239,7 +251,17 @@ final class WatchModel {
         plan()
         guard guide.progress.isOff else { forgetOff(); return }
         back = guide.wayBack(from: here)
+        if guide.trip.mode == .transit { sayOff() }
         if guide.needsNewRoute { newRoute(from: here, heading: fix.course >= 0 ? fix.course : nil) }
+    }
+
+    /// By public transport, no new trip comes on its own. Between high houses a position can be wrong for a moment, so this waits.
+    private func sayOff() {
+        let since = offSince ?? Date()
+        offSince = since
+        guard !saidOff, since.timeIntervalSinceNow < -20 else { return }
+        saidOff = true
+        tap(.failure, .offTransit)
     }
 
     /// Goes on by the timetable where no position comes, as in a tunnel.

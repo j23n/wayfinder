@@ -23,6 +23,15 @@ public struct Ride: Hashable, Codable, Sendable {
 
     public var start: Date { stops.first?.time ?? .distantPast }
     public var end: Date { stops.last?.time ?? .distantPast }
+    /// The same line's ride at another time, a while after this one.
+    func moved(by seconds: TimeInterval) -> Ride {
+        guard seconds != 0 else { return self }
+        var ride = self
+        for i in stops.indices { ride.stops[i].time += seconds }
+        ride.later = later.filter { $0 > ride.start }
+        return ride
+    }
+
     /// How many stops after the one to get on at it is until the one to get off at.
     public var count: Int { max(0, stops.count - 1) }
 

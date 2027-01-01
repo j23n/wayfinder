@@ -155,6 +155,19 @@ import Testing
         guard case .walk = g.moment(at: at(59)) else { Issue.record("no last walk"); return }
     }
 
+    /// A missed train moves the times of everything after it, up to where the next one waits long enough.
+    @Test func expectsLaterTimesAfterAMissedTrain() {
+        var g = Guide(trip())
+        _ = g.update(east(145), time: at(24))
+        #expect(g.coming(at: at(24)).dropFirst().map(\.start) == [30, 40, 45, 52].map(at))
+        _ = g.update(east(590), time: at(33))
+        let late = g.coming(at: at(33))
+        // Four minutes later to Termini, and then the next line A, three minutes later
+        #expect(late.map(\.start) == [34, 44, 48, 55].map(at) && late.last?.end == at(63))
+        #expect(late.first?.ride?.stops.map(\.time) == [34, 36, 40, 44].map(at) && late.first?.ride?.later == [at(38)])
+        #expect(Wrist.Prompt(.getOff(b), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Termini, 9:44. Then change to the A.")
+    }
+
     /// What the watch taps for, and what it says then.
     @Test func tapsToGetOnAndOff() throws {
         var g = Guide(trip()), cues: [String] = [], prompts: [Wrist.Prompt] = []

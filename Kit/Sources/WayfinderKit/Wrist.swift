@@ -123,10 +123,10 @@ public enum Wrist {
                 title = "Take the " + ride.line.sign
                 text = [ride.headsign.isEmpty ? "" : "towards " + ride.headsign, "at " + Units.clock(ride.departures(from: now).first ?? ride.start, in: zone)].filter { !$0.isEmpty }.joined(separator: ", ")
             case .getOff(let ride):
-                let parts = guide.parts, next = parts.firstIndex { $0.ride == ride }.flatMap { parts.indices.contains($0 + 1) ? parts[$0 + 1] : nil }
+                let coming = guide.coming(at: now).drop { $0.ride == nil }
                 title = "Get off at the next stop"
-                text = (ride.stops.last?.name ?? "") + ", " + Units.clock(ride.end, in: zone)
-                if case .change(let other)? = next?.kind { text += ". Then change to the \(other.line.sign)." }
+                text = (ride.stops.last?.name ?? "") + ", " + Units.clock(coming.first?.end ?? ride.end, in: zone)
+                if case .change(let other)? = coming.dropFirst().first?.kind { text += ". Then change to the \(other.line.sign)." }
             case .arrived: (title, text) = ("You have arrived", name)
             }
         }
@@ -135,6 +135,7 @@ public enum Wrist {
         public init(newRoute guide: Guide) { (title, text) = ("New route", guide.current?.text ?? "") }
 
         public static let offRoute = Prompt(title: "Off the route", text: "Turn back, or open Wayfinder for a new route.")
+        public static let offTransit = Prompt(title: "Off the route", text: "Go back, or open Wayfinder to choose another trip.")
 
         private init(title: String, text: String) { (self.title, self.text) = (title, text) }
     }

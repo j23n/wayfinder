@@ -30,7 +30,9 @@ The app keeps its position with the wrist down because of the background mode fo
 
 No position comes in a tunnel. Then the watch goes on by the timetable, and by how late the person was at the last position, like the iPhone. The system may also stop the app while no position comes. So the watch always has the prompt to get off planned as a notification, 15 seconds after its time, and takes it back once the app has tapped. When a train gets later in the tunnel, the prompt comes too early.
 
-Off the route by public transport, the watch doesn't look for a new trip on its own, because the person has to choose it.
+After a missed train, the watch shows the times to expect with the next one (`Guide.coming`).
+
+Off the route by public transport, the watch taps after 20 seconds, but doesn't look for a new trip on its own, because the person has to choose it.
 
 ## Trying it
 

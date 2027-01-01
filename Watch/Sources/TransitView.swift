@@ -22,27 +22,29 @@ struct TransitView: View {
     }
 
     @ViewBuilder private func show(_ moment: TransitMoment, at now: Date) -> some View {
+        // With the times to expect, which aren't the planned ones after a missed train
+        let coming = going.guide.coming(at: now), rides = coming.compactMap(\.ride)
         switch moment {
         case .walk(let to, let turn, let meters, let then):
             head(turn?.sign.symbol ?? "figure.walk", model.units.distance(meters))
             title(turn?.text ?? "Walk to " + to)
             Spacer(minLength: 0)
-            if let then { next(then, at: now) } else { end(at: now) }
+            if let then { next(rides.first ?? then) } else { end(at: now) }
         case .change(let ride, let seconds):
             head("figure.walk", Units.duration(seconds))
             title("Change to the " + ride.line.sign)
             Spacer(minLength: 0)
-            next(ride, at: now)
+            next(rides.first ?? ride)
         case .wait(let ride):
-            let coming = ride.departures(from: now)
+            let leaves = ride.departures(from: now)
             HStack(spacing: 8) {
                 LineBadge(line: ride.line, isLarge: true)
-                big(leaves(ride, at: now))
+                big(time(until: ride, at: now))
             }
             if !ride.headsign.isEmpty { title("towards " + ride.headsign) }
             note("From " + (ride.stops.first?.name ?? ""))
             Spacer(minLength: 0)
-            if coming.count > 1 { note("Then " + coming.dropFirst().prefix(2).map(clock).joined(separator: ", ")) }
+            if leaves.count > 1 { note("Then " + leaves.dropFirst().prefix(2).map(clock).joined(separator: ", ")) }
             note("Ride \(stops(ride.count)), \(Units.duration(Units.seconds(from: ride.start, to: ride.end)))")
         case .ride(let ride, let left, let next):
             HStack(spacing: 8) {
@@ -51,15 +53,16 @@ struct TransitView: View {
             }
             title("Get off at " + (ride.stops.last?.name ?? ""))
             Spacer(minLength: 0)
-            stop(next.name, next.time)
-            if let last = ride.stops.last { stop(last.name, last.time, isBold: true) }
+            let expected = rides.first ?? ride
+            stop(next.name, ride.stops.firstIndex(of: next).map { expected.stops[$0].time } ?? next.time)
+            if let last = expected.stops.last { stop(last.name, last.time, isBold: true) }
         case .getOff(let ride, let then):
             Image(systemName: "figure.walk.departure").font(.system(size: 30, weight: .bold)).accessibilityHidden(true)
             Text("Get off at the next stop").font(.headline).fixedSize(horizontal: false, vertical: true)
             Text(ride.stops.last?.name ?? "").font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             switch then?.kind {
-            case .change(let other): line("Then", other.line, clock(other.start))
+            case .change(let other): line("Then", other.line, clock((rides.dropFirst().first ?? other).start))
             case .walk: Text("Then walk " + Units.duration(then?.seconds ?? 0)).font(.footnote)
             case .ride, .stop, nil: EmptyView()
             }
@@ -93,12 +96,12 @@ struct TransitView: View {
     }
 
     /// The ride after a walk, and when it leaves.
-    private func next(_ ride: Ride, at now: Date) -> some View {
+    private func next(_ ride: Ride) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 LineBadge(line: ride.line)
                 Spacer(minLength: 0)
-                Text("Leaves " + clock(ride.departures(from: now).first ?? ride.start)).font(.callout.weight(.semibold)).monospacedDigit()
+                Text("Leaves " + clock(ride.start)).font(.callout.weight(.semibold)).monospacedDigit()
             }
             if !ride.headsign.isEmpty { note("towards " + ride.headsign) }
         }
@@ -135,7 +138,7 @@ struct TransitView: View {
 
     private func stops(_ count: Int) -> String { count == 1 ? "1 stop" : "\(count) stops" }
 
-    private func leaves(_ ride: Ride, at now: Date) -> String {
+    private func time(until ride: Ride, at now: Date) -> String {
         // One that is late may still come, and nobody knows when
         guard let next = ride.departures(from: now).first else { return "Due " + clock(ride.start) }
         let seconds = next.timeIntervalSince(now)
@@ -148,13 +151,13 @@ struct TransitSteps: View {
     let going: WatchModel.Going
 
     var body: some View {
-        let guide = going.guide, parts = guide.parts, now = guide.part()
+        let guide = going.guide, parts = guide.coming(), now = parts.first
         if let now, let ride = now.ride {
             ForEach(Array(zip(ride.stops, ride.meters).enumerated()).filter { $0.element.1 > guide.progress.at - now.at + 20 }, id: \.offset) { stop in
                 row(clock(stop.element.0.time), "") { Text(stop.element.0.name).font(.body.weight(stop.offset == ride.count ? .semibold : .regular)).lineLimit(2) }
             }
         }
-        ForEach(parts.filter { $0.id > now?.id ?? -1 }) { part in
+        ForEach(parts.dropFirst()) { part in
             switch part.kind {
             case .walk(let to, _): row(clock(part.start), Units.duration(part.seconds)) { Text("Walk to " + to).font(.body.weight(.semibold)).lineLimit(2) }
             case .change(let ride): row(clock(part.start), Units.duration(part.seconds)) { Text("Change to the " + ride.line.sign).font(.body.weight(.semibold)).lineLimit(2) }
@@ -168,7 +171,7 @@ struct TransitSteps: View {
             case .stop(_, let name): row(clock(part.start), "") { Text(name).font(.body.weight(.semibold)).lineLimit(2) }
             }
         }
-        if let arrive = guide.trip.arrive { row(clock(arrive), "") { Text("Arrive at " + going.spot.name).font(.body.weight(.semibold)).lineLimit(2) } }
+        if let arrive = parts.last?.end ?? guide.trip.arrive { row(clock(arrive), "") { Text("Arrive at " + going.spot.name).font(.body.weight(.semibold)).lineLimit(2) } }
     }
 
     private func clock(_ time: Date) -> String { Units.clock(time, in: going.zone) }

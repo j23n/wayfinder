@@ -180,6 +180,24 @@ public struct Guide: Sendable {
         return parts.last { $0.step == step }
     }
 
+    /// The part that the person is on and the ones after it, with the times to expect: later ones after a missed train, or when
+    /// this one is late.
+    public func coming(at time: Date = Date()) -> [TripPart] {
+        guard !progress.hasArrived, let now = part(at: time), let first = parts.firstIndex(of: now) else { return [] }
+        var clock = time, out: [TripPart] = []
+        for var part in parts[first...] {
+            let seconds = part.seconds
+            if let ride = part.ride {
+                let moved = part == now ? ride.moved(by: late) : ride.moved(by: (ride.departures(from: clock).first ?? max(clock, ride.start)).timeIntervalSince(ride.start))
+                part.kind = .ride(moved)
+                (part.start, part.end) = (moved.start, moved.end)
+            } else if part == now { part.end = time.addingTimeInterval(walkLeft) } else { (part.start, part.end) = (clock, clock.addingTimeInterval(seconds)) }
+            clock = part.end
+            out.append(part)
+        }
+        return out
+    }
+
     /// What the person does at a time. Nil on other trips, off the way, at a chosen stop and at the end.
     public func moment(at time: Date = Date()) -> TransitMoment? {
         guard trip.mode == .transit, !progress.hasArrived, !progress.isOff, progress.stop == nil, let current, let n = parts.lastIndex(where: { $0.step == progress.step }) else { return nil }
