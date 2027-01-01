@@ -134,6 +134,8 @@ public enum DirectionsProblem: Error, Equatable, Sendable {
     case noWay
     /// Buses and trains go there, but later than someone on foot.
     case walkingIsFaster
+    /// Much too far to walk or to go by bike.
+    case tooFar
     case broken(String)
 }
 

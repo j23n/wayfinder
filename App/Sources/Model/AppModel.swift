@@ -1116,7 +1116,8 @@ final class AppModel {
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
-        for mode in only.map({ [$0] }) ?? TravelMode.allCases {
+        // The engine answers one after another, so the one that the person looks at comes first
+        for mode in only.map({ [$0] }) ?? [settings.mode] + TravelMode.allCases.filter({ $0 != settings.mode }) {
             finding[mode]?.cancel()
             guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
                 ways[mode] = .noLocation
@@ -1152,7 +1153,8 @@ final class AppModel {
                 let map = others.first { $0.id == id } ?? networks.first { $0.info.regions?.contains { $0.id == id } == true }
                 if let map, !all.contains(map) { all.append(map) }
             }
-            if missing.isEmpty { return .found(answer.trips) }
+            // The list of maps isn't there yet, or doesn't have the ones on the way
+            if missing.isEmpty { return answer.trips.isEmpty ? .failed(.outside) : .found(answer.trips) }
             return .needs(downloads.needed(missing, from: places, mode: question.mode), without: answer.trips)
         } catch let problem as DirectionsProblem {
             let trains = problem == .noWay && question.mode == .transit ? downloads.trains(between: places) : []

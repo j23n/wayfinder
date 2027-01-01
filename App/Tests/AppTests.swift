@@ -423,7 +423,7 @@ import WayfinderKit
         m.spotQuery = "our bar"
         try await wait { !m.isSearchingSpot && m.spotHits.first?.id == far.id }
         m.set(.to, to: .place(far))
-        try await wait { m.ways[.walk] == .failed(.outside) }
+        try await wait { m.ways[.car] == .failed(.outside) }
         // The last places of all maps are there to choose from
         m.choose(.from)
         #expect(!m.knownPlaces.contains { $0.id == far.id })
@@ -451,7 +451,7 @@ import WayfinderKit
         #expect(m.here == nil && m.located == bologna)
         m.directions(to: place(m, "There", 500, 100))
         #expect(m.place(of: .here)?.coordinate == bologna)
-        try await wait { m.ways[.walk] == .failed(.outside) }
+        try await wait { m.ways[.car] == .failed(.outside) }
         m.set(.to, to: .place(.point(bologna.moved(900, bearing: 100), name: "Near")))
         try await wait { m.trip != nil }
         #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
