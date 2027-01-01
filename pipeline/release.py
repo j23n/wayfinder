@@ -36,6 +36,7 @@ import traceback
 
 import build
 import check
+import native
 import publish
 import regions
 import transit
@@ -65,6 +66,7 @@ class Run:
         self.place = publish.Folder(to) if to else None
         self.source = self.place.url(publish.LIST) if to else check.LIST
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
+        self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("osm", "cut", "feeds", "split", "maps", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
@@ -175,6 +177,21 @@ class Run:
         for x in names:
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
 
+    def sources(self, r, spots):
+        """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
+        folder, notes = self.at("split", r["id"]), []
+        if spots and os.path.isdir(folder):
+            found = transit.worst(transit.lacking(folder, spots))
+            if found:
+                day, part = found
+                self.poor[r["name"]] = f"{r['name']} ({part:.0%})"
+                notes.append(f"on a {transit.WEEKDAYS[day].title()}, {part:.0%} of the stops have no timetable. It needs another source")
+            if any(transit.SECOND in f for f in os.listdir(folder)):
+                found = transit.worst(transit.lacking(folder, spots, second=False))
+                self.alone[r["name"]] = not found
+                notes.append("Transitous alone would do" if not found else f"with Transitous alone, {found[1]:.0%} of the stops would have no timetable on a {transit.WEEKDAYS[found[0]].title()}")
+        return notes
+
     @contextlib.contextmanager
     def space(self, r):
         """Waits until the disk has room for a region's map besides those that are being built. With none of them, it goes ahead."""
@@ -237,7 +254,7 @@ class Run:
         if lost > DROPPED * every:
             problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
         notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
-        for n in notes:
+        for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
             self.say(f"{r['name']}: {p}", look=True)
@@ -276,7 +293,8 @@ class Run:
             db.execute("CREATE TABLE tiles(zoom_level, tile_column, tile_row, tile_data)")
             db.commit()
             db.close()
-        open(os.path.join(folder, "routing.tar"), "a").close()
+        for name in ("routing.tar", "trails.sqlite"):
+            open(os.path.join(folder, name), "a").close()
 
     def unstub(self, new, old):
         """Leaves only what changed, and the manifest of the whole map."""
@@ -285,7 +303,7 @@ class Run:
         info["sizes"] = {**{k: v for k, v in before["sizes"].items() if k != "timetable"}, **{k: v for k, v in info["sizes"].items() if k == "timetable"}}
         with open(path, "w") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)
-        for name in ("map.mbtiles", "places.sqlite", "routing.tar"):
+        for name in ("map.mbtiles", "places.sqlite", "routing.tar", "trails.sqlite"):
             os.remove(os.path.join(new, name))
 
     # All of them
@@ -298,7 +316,7 @@ class Run:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or best[r["id"]].get("border") != build.lines(r["border"])
+        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or best[r["id"]].get("border") != build.lines(r["border"])
         whole = [] if only_timetables else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
@@ -333,6 +351,10 @@ class Run:
         return os.path.exists(ready) and json.load(open(ready))["whole"]
 
     def end(self):
+        if self.poor:
+            self.say(f"These need another source of timetables, because too many stops have none: {', '.join(x for _, x in sorted(self.poor.items()))}")
+        if self.alone:
+            self.say(f"Without the second source, {len(self.alone) - sum(self.alone.values())} of {len(self.alone)} regions would need one")
         self.say("; ".join(f"{len(names)} {what}" + (f" ({', '.join(sorted(names))})" if what != "published" else "") for what, names in self.counts.items() if names) or "nothing to do")
 
 
@@ -349,12 +371,12 @@ def free(folder):
 def missing():
     """What this computer lacks."""
     from importlib.util import find_spec
-    tools = {"osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
+    tools = {"cmake": "cmake", "osmium": "osmium", "tilemaker": os.environ.get("TILEMAKER", "tilemaker"), "gdalwarp": "gdalwarp", "ogr2ogr": "ogr2ogr", "valhalla_build_tiles": "valhalla_build_tiles",
              "gtfsclean": os.environ.get("GTFSCLEAN", "gtfsclean"), "nigiri-import": os.environ.get("NIGIRI_IMPORT", "nigiri-import")}
     if not os.environ.get("PACKCHECK"):
         tools["swift"] = "swift"
     return [name for name, tool in tools.items() if not shutil.which(tool)] + \
-        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "mapbox_vector_tile", "valhalla") if not find_spec(m)]
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla") if not find_spec(m)]
 
 
 def main():
@@ -378,6 +400,11 @@ def main():
         sys.exit("It needs a core.")
     if missing():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
+    if not a.timetables:
+        try:
+            native.tool("places")  # Now, and not after an hour
+        except RuntimeError as e:
+            sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
     run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory())
     held = publish.lock(run.at("lock"))  # Until the program ends

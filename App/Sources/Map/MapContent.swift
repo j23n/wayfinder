@@ -31,6 +31,8 @@ struct MapLine: Hashable {
             return MapLine(points: trip.path.slice(from: from, to: b), color: color, isDotted: dotted)
         }
         let end = trip.path.length
+        // A trail is a line that people know from signs and maps
+        if trip.isTrail { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
         switch trip.mode {
         case .walk: return [line(0, end, Theme.accentHex, dotted: true)].compactMap { $0 }
         case .car: return [line(0, end, Theme.accentHex)].compactMap { $0 }
