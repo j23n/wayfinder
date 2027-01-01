@@ -86,6 +86,9 @@ final class TourTests: XCTestCase {
         let name = app.textFields["Name"].firstMatch
         name.tap()
         name.typeText(" for writing")
+        // The sheet goes up with the keyboard, and a tap meanwhile would miss
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
         tap("New list")
         app.textFields["Name of the list"].firstMatch.typeText("Coffee")
         tap("Teal")
