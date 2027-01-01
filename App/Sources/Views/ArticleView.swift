@@ -320,6 +320,8 @@ struct ArticleView: View {
     private(set) var texts: [Int: String] = [:]
     /// Only for a download. The system's view for it needs one of ours.
     private(set) var download: TranslationSession.Configuration?
+    /// How often the system was asked for a download.
+    private(set) var asked = 0
     private var wanted: (texts: [String], language: String)?
     private var task: Task<Void, Never>?
 
@@ -347,10 +349,8 @@ struct ArticleView: View {
             case .supported:
                 guard !Task.isCancelled else { return }
                 state = .waiting
-                var new = TranslationSession.Configuration(source: Locale.Language(identifier: language), target: Locale.Language(identifier: Language.own))
-                // The same languages again need a new version, or nothing happens
-                if var old = download, old.source == new.source, old.target == new.target { old.invalidate(); new = old }
-                download = new
+                download = TranslationSession.Configuration(source: Locale.Language(identifier: language), target: Locale.Language(identifier: Language.own))
+                asked += 1
             default: state = .failed("This device can’t translate from \(Language.name(language)) to \(Language.name(Language.own)).")
             }
         }
@@ -413,11 +413,24 @@ private struct TranslationNote: View {
 private extension View {
     /// Lets the system ask for the languages that a translation lacks.
     func translates(with translator: Translator) -> some View {
-        translationTask(translator.download) { session in
-            var failure: (any Error)?
-            do { try await session.prepareTranslation() } catch { failure = error }
-            // Cancelled when the person asked again. The new request has its own answer
-            if !Task.isCancelled { translator.downloaded(failure) }
-        }
+        // The system's window opens only once for a view, so each request gets a new one
+        background { if let download = translator.download { LanguageRequest(download: download, translator: translator).id(translator.asked) } }
+    }
+}
+
+private struct LanguageRequest: View {
+    let download: TranslationSession.Configuration
+    let translator: Translator
+    @State private var started: TranslationSession.Configuration?
+
+    var body: some View {
+        Color.clear
+            .task { started = download }
+            .translationTask(started) { session in
+                var failure: (any Error)?
+                do { try await session.prepareTranslation() } catch { failure = error }
+                // Cancelled when the person asked again. The new request has its own answer
+                if !Task.isCancelled { translator.downloaded(failure) }
+            }
     }
 }
