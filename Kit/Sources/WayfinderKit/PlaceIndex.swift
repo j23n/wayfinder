@@ -188,12 +188,8 @@ public final class PlaceIndex: Sendable {
     /// The settlements with this name.
     func towns(_ phrase: String) -> [Place] {
         let rows = try? db.rows("SELECT \(Self.columns) FROM place_fts f JOIN place p ON p.id=f.rowid WHERE place_fts MATCH ? AND p.kind LIKE 'place:%' ORDER BY p.weight DESC LIMIT 30",
-                                [.text(Self.match(phrase.split(separator: " ").map(String.init), prefix: false))], Self.place)
-        return (rows ?? []).filter { Words.split($0.name).joined(separator: " ") == phrase }
-    }
-
-    private static func match(_ words: [String], prefix: Bool) -> String {
-        words.enumerated().map { i, w in "\"\(w.replacingOccurrences(of: "\"", with: ""))\"" + (prefix && i == words.count - 1 ? "*" : "") }.joined(separator: " ")
+                                [.text(Words.match(phrase.split(separator: " ").map(String.init), prefix: false))], Self.place)
+        return (rows ?? []).filter { Words.isTown($0.name, called: phrase) }
     }
 
     // MARK: Searching
@@ -239,7 +235,7 @@ public final class PlaceIndex: Sendable {
     ///   only a few are called Via Roma.
     func named(_ words: [String], inName: Bool, count: Int, score: (_ weight: Double, _ at: Coordinate) -> Double) -> [(row: Int, name: String, coordinate: Coordinate, score: Double)] {
         guard !words.isEmpty else { return [] }
-        let asked = (inName ? "{name other} : " : "") + "(" + Self.match(words, prefix: true) + ")"
+        let asked = (inName ? "{name other} : " : "") + "(" + Words.match(words, prefix: true) + ")"
         var best: [(row: Int, at: Coordinate, score: Double)] = [], least = -Double.infinity
         func cut() {
             best.sort { $0.score > $1.score }
@@ -257,12 +253,19 @@ public final class PlaceIndex: Sendable {
         return best.map { ($0.row, names[$0.row] ?? "", $0.at, $0.score) }
     }
 
+    /// The streets that have all the words in their name.
+    func streets(_ words: [String]) -> [Place] {
+        guard !words.isEmpty else { return [] }
+        return (try? db.rows("SELECT \(Self.columns) FROM place_fts f JOIN place p ON p.id=f.rowid WHERE place_fts MATCH ? AND p.kind='street'",
+                             [.text("{name other} : (" + Words.match(words, prefix: false) + ")")], Self.place)) ?? []
+    }
+
     /// The house number on the streets that have all the words in their name.
     func addresses(_ number: String, on street: [String]) -> [Place] {
         guard !street.isEmpty else { return [] }
         func ask(_ columns: String) -> [Place] {
             (try? db.rows("SELECT p.name,p.city,n.number,n.lat,n.lon FROM place_fts f JOIN place p ON p.id=f.rowid JOIN number n ON n.street=p.id WHERE place_fts MATCH ? AND p.kind='street' AND (n.number=? OR n.number LIKE ?) LIMIT 1000",
-                          [.text(columns + "(" + Self.match(street, prefix: true) + ")"), .text(number), .text(number + "/%")]) { r in
+                          [.text(columns + "(" + Words.match(street, prefix: true) + ")"), .text(number), .text(number + "/%")]) { r in
                 let c = Coordinate(lat: r.double(3), lon: r.double(4))
                 return Place(id: Place.point(c).id, name: r.text(0) + " " + r.text(2), kind: "address", coordinate: c, city: r.text(1))
             }) ?? []

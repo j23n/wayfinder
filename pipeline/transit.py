@@ -54,6 +54,7 @@ MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
 LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
+REPLACES = re.compile(r"(SEV|EV)\b|SEV ?\d|(S|RB|RE|IRE|MEX|FEX|IC|ICE) ?\d")  # How lines of buses are called that run for a train
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY = datetime.timedelta(days=1)
 
@@ -230,6 +231,11 @@ def called(name):
     return re.sub(r"^(NULL|None)$|_#\d+$", "", name or "")
 
 
+def with_kind(line, route_type, feed):
+    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE."""
+    return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
+
+
 def split(path, name, regions, out, today, only=None, bend=BEND):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
     out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
@@ -269,16 +275,19 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     # Which trips call where
     who = {r.get("agency_id", ""): r.get("agency_name", "") for r in t.dicts("agency.txt")}
     kinds = {r["route_id"]: NAMES[MODES.get(basic(int(r.get("route_type") or 3)), 0)] + (f" of {who.get(r.get('agency_id', ''), '?')}" if len(who) > 1 else "") for r in t.dicts("routes.txt")}
+    lines = collections.defaultdict(set)
+    for r in t.dicts("routes.txt"):
+        lines[kinds[r["route_id"]]].add(called(r.get("route_short_name")) or called(r.get("route_long_name")))
     trip_head, rows = t.rows("trips.txt")
     b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
     counts = collections.defaultdict(collections.Counter)
     for r in rows:
         counts[kinds.get(r[b])][r[c]] += 1
-    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, today)
+    on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, lines, today)
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
     routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
-              if not 1100 <= int(r.get("route_type") or 3) < 1200 and only in (None, NAMES[modes[r["route_id"]]])}  # Not planes
+              if public(int(r.get("route_type") or 3)) and only in (None, NAMES[modes[r["route_id"]]])}
     if not routes:
         return []
     trip_head, rows = t.rows("trips.txt")
@@ -331,13 +340,18 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         go, pick, order = (time_head.index(x) if x in time_head else None for x in ("departure_time", "pickup_type", "stop_sequence"))
         tests, samples, seen, dice, last = {k: array("d") for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
         soon, likes = (1 << 14) - 2, collections.defaultdict(list)
-        ways, way_of, now = {}, {}, [None, [], []]  # A way is a network and its stops, and for a train also its times
+        # A way is a network, its line, its stops and their times. Ways with the same network and stops are in one group,
+        # trains only when they have the same times too
+        ways, way_of, groups, patterns, now = {}, {}, {}, {}, [None, [], []]
 
         def end_trip():
             trip, stops, minutes = now
             if trip and trip not in repeats:
                 route = trips[trip][0]
-                way_of[trip] = ways.setdefault((routes[route][0], modes[route], tuple(stops), tuple(minutes) if NAMES[modes[route]] == "train" else None), len(ways))
+                who, mode, times = routes[route][0], modes[route], array("h", minutes).tobytes()
+                stops = patterns.setdefault(tuple(stops), (len(patterns), stops))
+                group = groups.setdefault((who, mode, stops[0], times if NAMES[mode] == "train" else None), len(groups))
+                way_of[trip] = ways.setdefault((who, mode, routes[route][1], group, stops[0], times), (len(ways), stops[1]))[0]
 
         for r in t.rows("stop_times.txt")[1]:
             bits = calls.get(r[a])
@@ -388,13 +402,15 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow([*trip_head, "way"])
-        rides = {k: collections.defaultdict(lambda: [0] * 7) for k in used}
+        rides, runs = {k: collections.defaultdict(lambda: [0] * 7) for k in used}, collections.defaultdict(int)  # And a way's dates
         networks = {k: collections.defaultdict(lambda: (set(), collections.Counter())) for k in used}  # Their lines and services
         for r in t.rows("trips.txt")[1]:
             if r[a] not in calls:
                 continue
             r[c] = trips[r[a]][1]
             way = way_of.get(r[a])
+            if way is not None:
+                runs[way] |= on[r[c]]
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
                     writers[k].writerow([*r, "" if way is None else way])
@@ -413,6 +429,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         write_shapes(t, shapes, work, bend)
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
+        every = list(ways.items())
         for k in used:
             if repeated or apart or double:
                 with open(os.path.join(work[k], "calendar_dates.txt"), "w", encoding="utf-8", newline="") as y:
@@ -421,7 +438,9 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
             with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
                 head, rows = t.rows("routes.txt")
-                csv.writer(y, lineterminator="\n").writerows([head, *([called(x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
+                kind = head.index("route_type")
+                write = lambda h, x, r: with_kind(called(x), r[kind], name) if h == "route_short_name" else called(x) if h.endswith("_name") else x
+                csv.writer(y, lineterminator="\n").writerows([head, *([write(h, x, r) for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
@@ -437,7 +456,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
                     "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
-            its, rows = list(networks[k]), []
+            its = list(networks[k])
             info["day"] = today.isoformat()
             info["like"] = [[lat, lon, noon(today + day * DAY, zone) - 43200 + seconds(at), mode] for (of, mode, day), some in likes.items() if of == k for lat, lon, at in some]
             info["networks"] = [{"name": agencies.get(who, {}).get("agency_name", name), "mode": NAMES[mode], "lines": sorted(networks[k][who, mode][0]),
@@ -446,11 +465,16 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 # How many trips there are on each day. A file can lack a single one
                 info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
             info["week"] = week[0]
-            for (who, mode, stops, minutes), way in ways.items():
-                if way in rides[k]:
-                    rows += [(way, *spots[x], *spots[y], at) for x, y, at in zip(stops, stops[1:], minutes or [-1] * len(stops)) if home.get(x) == k]
-            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, *_), way in ways.items()]
-            versions.save(target + ".ways.npz", table, rows)
+            table, their_lines, dates, rows, place = [], [], [], array("f"), {key: i for i, key in enumerate(its)}
+            for way, days in rides[k].items():
+                (who, mode, line, group, _, times), (_, stops) = every[way]
+                for x, y, at in zip(stops, stops[1:], array("h", times)):
+                    if home.get(x) == k:
+                        rows.extend((len(table), *spots[x], *spots[y], at))
+                table.append([way, place[who, mode], group, *days])
+                dates.append(runs[way])
+                their_lines.append(line)
+            versions.save(target + ".ways.npz", table, their_lines, dates, rows)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
             os.replace(target + ".zip.new", target + ".zip")
@@ -550,24 +574,35 @@ def prolong(on, services, today):
     return out, last, today + REPEAT * DAY
 
 
+def public(route_type):
+    """Whether a type of the longer list belongs on a map: not planes, and not people who offer a seat in their own car."""
+    return not (1100 <= route_type < 1200 or 1550 <= route_type < 1600)
+
+
 def basic(route_type):
     """A type of the longer list as one of the short one."""
     return {1: 2, 4: 1, 9: 0, 10: 4, 12: 4, 14: 7}.get(route_type // 100, 3) if route_type >= 100 else route_type
 
 
-def prolong_kinds(on, counts, today):
+def prolong_kinds(on, counts, lines, today):
     """Like `prolong`, but also for the metro or the buses of one operator that end while the rest of their file goes on.
 
-    `counts` has the trips of each service by kind, such as "metro of Atac". The last result has the kinds that end, with
-    their last day. Their services are named "metro of Atac:…", because others can be on the same ones.
+    `counts` has the trips of each service by kind, such as "metro of Atac", and `lines` the names of its lines. The last
+    result has the kinds that end, with their last day. Their services are named "metro of Atac:…", because others can be
+    on the same ones.
     """
     first, rest, apart = today - PAST * DAY, collections.Counter(), {}
     whole = last_day(sum(counts.values(), collections.Counter()), on, first)
+    lasts = {k: last_day(services, on, first) for k, services in counts.items()}
+    plain = lambda k: re.sub(r"\W", "", k).lower()
     for k, services in counts.items():
-        last = last_day(services, on, first)
+        last = lasts[k]
         # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
         over = not any(per_day(services, on)[(last - first).days + 8:])
-        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY:
+        late = k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY
+        # "Jacobs Reisedienst" ends, and "Jacobs-Reisedienst" has its lines from then on
+        renamed = late and any(x and plain(x) == plain(k) and day > last for x, day in lasts.items())
+        if late and not renamed and not for_a_while(k, last, on, counts, lines, first):
             apart[k] = last
         else:
             rest += services
@@ -578,6 +613,22 @@ def prolong_kinds(on, counts, today):
         out.update({f"{k}:{s}": bits for s, bits in days.items()})
         ends.update(dict.fromkeys((f"{k}:{s}" for s in counts[k]), apart[k]))
     return out, ends, repeated, apart
+
+
+def for_a_while(kind, last, on, counts, lines, first):
+    """Whether these buses only replace trains or trams for a while. Then their end is no late timetable. Germany's file
+    names them after the railway, and their lines after the trains'."""
+    if re.search(r"\bSEV\b|ersatz", kind, re.I):  # Schienenersatzverkehr
+        return True
+    if not kind.startswith("bus"):
+        return False
+    rails = [x + kind[len("bus"):] for x in ("train", "tram")]
+    trains, names = rails[0], [x for x in lines.get(kind, ()) if x]
+    of_rails = {x for rail in rails for x in lines.get(rail, ())}
+    if sum(x in of_rails or bool(REPLACES.match(x)) for x in names) > len(names) / 2:
+        return True
+    # A city whose operator has a few trains too keeps its buses
+    return trains in counts and last_day(counts[trains], on, first) > last and max(per_day(counts[trains], on)) > max(per_day(counts[kind], on))
 
 
 def noon(day, zone):
@@ -685,7 +736,7 @@ def choose(folder, say=print):
             at = measured(test, lat)
             there.append((cKDTree(at), cKDTree(np.column_stack([at, test[:, 6] * APART]))))
         out.append((info, len(test)))
-    ways, has = versions.choose([{"feed": i["feed"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
+    ways, has = versions.choose([{"feed": i["feed"], "day": i["day"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
     # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
     seen = set()
     for info, _ in out:

@@ -25,6 +25,6 @@ import Testing
 @Test func distancesReadWell() {
     let km = Units(), mi = Units(miles: true)
     #expect(km.distance(84) == "80 m" && km.distance(1234) == "1.2 km" && km.distance(12345) == "12 km" && km.distance(999) == "1.0 km")
-    #expect(mi.distance(100) == "350 ft" && mi.distance(1609) == "1.0 mi")
+    #expect(mi.distance(6) == "20 ft" && mi.distance(100) == "350 ft" && mi.distance(1609) == "1.0 mi")
     #expect(Units.duration(3900) == "1 h 05" && Units.duration(20) == "1 min")
 }

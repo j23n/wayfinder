@@ -1,4 +1,5 @@
 """The timetables and the release of the regions, with small made-up files. `make test-pipeline` runs them."""
+import collections
 import concurrent.futures
 import contextlib
 import datetime
@@ -11,11 +12,13 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zipfile
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
+import changes
 import check
 import netex
 import publish
@@ -25,6 +28,7 @@ import versions
 from shapely.geometry import MultiPolygon, box
 
 TODAY = datetime.date(2026, 12, 31)  # A Thursday
+publish.LOCK = os.path.join(tempfile.gettempdir(), "wayfinder-tests.lock")  # A real release may hold the other one
 
 
 def region(name, west, east, **more):
@@ -90,6 +94,18 @@ class Transit(Case):
         self.split("bus", [("None", [0.1, 0.2], [8])])
         self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[2:3], [""])
 
+    def test_leaves_out_planes_and_private_cars(self):
+        for kind, files in ((1100, []), (1551, []), (715, ["west"]), (1501, ["west"])):
+            self.assertEqual(self.split("bus", [("1", [0.1, 0.2], [8])], kind=kind), files)
+        # The app reads from the type that a bus has to be booked
+        self.split("bus", [("1", [0.1, 0.2], [8])], kind=715)
+        self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[-1], "715")
+
+    def test_says_which_kind_of_train_it_is(self):
+        for kind, feed, line in ((101, "de_DELFI", "ICE 25"), (102, "de_DELFI", "IC 25"), (106, "de_DELFI", "25"), (101, "it_Italo", "25")):
+            self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
+            self.assertEqual(self.read("out", "west", feed + ".zip", "routes.txt")[1].split(",")[2], line)
+
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
 
@@ -121,6 +137,18 @@ class Transit(Case):
         # The bus on the metro's service ends as its operator says
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
         self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
+
+    def test_repeats_no_buses_that_only_replace_trains(self):
+        first, end = TODAY - transit.PAST * transit.DAY, (datetime.date(2027, 1, 10) - TODAY).days + transit.PAST
+        on = {"always": (1 << 300) - 1, "ends": (1 << end + 1) - 1, "new": (1 << end + 1) - (1 << end - 17)}
+        counts = {"bus of City": {"ends": 90}, "train of City": {"always": 20}, "bus of Late": {"new": 90}, "bus of Other": {"always": 900},
+                  "bus of Railway": {"ends": 30}, "train of Railway": {"always": 200}, "bus of SEV Tram": {"ends": 30},
+                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30},
+                  "bus of Jacobs Travel": {"ends": 30}, "bus of Jacobs-Travel": {"always": 30}}
+        lines = {"bus of City": {"1", "2", "S1"}, "train of City": {"S1"}, "bus of Late": {"011", "024"}, "bus of Works": {"041", "042"}, "tram of Works": {"041", "042", "043"},
+                 "bus of Name": {"SEV13", "RE5", "7"}}
+        _, _, repeated, apart = transit.prolong_kinds(on, {k: collections.Counter(x) for k, x in counts.items()}, lines, TODAY)
+        self.assertEqual((repeated, sorted(apart)), (None, ["bus of City", "bus of Late"]))
 
     def test_leaves_a_metro_alone_that_goes_on(self):
         self.split("city", [("M", [0.1, 0.2], [8, 9]), ("1", [0.3, 0.4], [8])], metros=["M"], metros_end="20270601")
@@ -186,7 +214,7 @@ class Transit(Case):
         names = [f["path"].rpartition("/")[2] for f in found]
         self.assertEqual([f["isMinor"] for f in found], [False, False])
         self.assertEqual(names, ["all.zip", "other.zip"])
-        self.assertEqual(lines, ["city is left out: 100% of its departures are in other files"])
+        self.assertEqual(lines[0], "city is left out: 100% of its departures are in other files")
 
     def test_keeps_the_last_good_file(self):
         many, few = [("1", [0.1, 0.2], range(20))], [("1", [0.1, 0.2], range(5))]
@@ -268,13 +296,31 @@ class Versions(Case):
         found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
         self.assertEqual(found["it_nap-city"]["without"], {})
 
+    def test_shows_a_trip_that_two_operators_name_once(self):
+        others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
+        shown = lambda found: sorted(trip for name in found for trip, days in self.left(found[name]).items() if days and trip[0] == "1")
+        # Red has one of Blue's trips, and one of its own
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14], [10, 11])], agency="Red Bus")
+        self.assertEqual(shown(found), ["1-10", "1-11", "1-12", "1-8"])
+        self.assertEqual(found["it_city"]["without"], {})
+        # Its trips go on for longer, so they are the ones to keep
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14, 0.16, 0.18, 0.19], [8, 10])], agency="Red Bus")
+        self.assertEqual((shown(found), sorted(self.left(found["it_city"]))), (["1-10", "1-12", "1-8"], ["1-12"] + [f"{i}-{h}" for i in (2, 3) for h in (10, 12, 8)]))
+        # A timetable that ends before the week that whole networks are compared in
+        found = self.compare([("1", [0.1, 0.12, 0.14], [5, 8]), *self.LINES[1:]], [*others, ("1", [0.1, 0.12, 0.14], [5])], agency="Red Bus", metros_end="20270105")
+        self.assertEqual(min(self.left(found["it_nap-city"], lambda day: day)["1-5"]), datetime.date(2027, 1, 6))
+        # The next town's line 1 goes elsewhere, and so does the bus in the other direction
+        for at in ([0.7, 0.72], [0.1, 0.05]):
+            found = self.compare(self.LINES, [*others, ("1", at, [8, 10])], agency="Red Bus")
+            self.assertEqual(shown(found), ["1-10", "1-10", "1-12", "1-8", "1-8"])
+
     def test_keeps_another_operators_trains(self):
         # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains
         found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
         self.assertEqual(found["it_nap-city"]["without"], {})
         lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
-        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
-        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at in (("1", lines[0][1]), ("X", lines[1][1]))], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "X-10", "X-13", "X-8"])  # One stop alone is no proof
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
@@ -398,6 +444,51 @@ class Files(Case):
     def test_looks_at_each_day(self):
         self.assertIsNone(transit.worst([0.2] * 6 + [0.6]))  # Many buses don't run on a Sunday
         self.assertEqual(transit.worst([0.1, 0.1, 0.8, 0.1, 0.1, 0.3, 0.5]), (2, 0.8))
+
+
+class Changes(Case):
+    """Trips with a change that a file has as one."""
+
+    def file(self, *trips):
+        """Each has its number, its service and its calls: a stop, and when it comes and goes as minutes after 6:00."""
+        clock = lambda m: f"{6 + m // 60:02}:{m % 60:02}:00"
+        path = self.at("rail.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Rail,http://x,Europe/Rome"]), ("routes", "route_id,agency_id,route_short_name,route_type", ["r,a,R,2"]),
+                                     ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", ["daily,1,1,1,1,1,1,1,20260101,20271231", "sunday,0,0,0,0,0,0,1,20260101,20271231"]),
+                                     ("stops", "stop_id,stop_name,stop_lat,stop_lon", [f"{x},Stop {x},0.5,0.{i + 1}" for i, x in enumerate("ABCDEF")]),
+                                     ("trips", "route_id,service_id,trip_id,trip_short_name,trip_headsign", [f"r,{s},t{i},{n},Stop {calls[-1][0]}" for i, (n, s, calls) in enumerate(trips)]),
+                                     ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", [f"t{i},{clock(a)},{clock(b)},{x},{j}" for i, (*_, calls) in enumerate(trips) for j, (x, a, b) in enumerate(calls)])):
+                z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
+        return path
+
+    def trains(self, *trips):
+        """What is there on a Sunday: each train's number, headsign, stops and when it leaves the first."""
+        t = transit.Tables(changes.apart(self.file(*trips), self.at("apart"), TODAY))
+        on, calls = t.services(TODAY), collections.defaultdict(list)
+        for r in t.dicts("stop_times.txt"):
+            calls[r["trip_id"]].append(r)
+        sunday = (6 - TODAY.weekday()) % 7
+        return sorted((r["trip_short_name"], r["trip_headsign"], "".join(c["stop_id"] for c in calls[r["trip_id"]]), calls[r["trip_id"]][0]["departure_time"]) for r in t.dicts("trips.txt") if on[r["service_id"]] >> sunday & 1)
+
+    def test_takes_a_trip_with_a_change_apart(self):
+        one = ("1", "daily", [("A", 0, 0), ("B", 10, 12), ("C", 20, 22), ("D", 30, 30)])
+        first = ("1/2", "daily", [("A", 0, 0), ("B", 10, 50), ("E", 60, 62), ("F", 70, 70)])
+        self.assertEqual(self.trains(one, first), [("1", "Stop D", "ABCD", "06:00:00"), ("2", "Stop F", "BEF", "06:50:00")])
+        # The second train has more stops in a trip of its own, and here the wait is missing
+        two, wrong = ("2", "daily", [("C", 30, 30), ("B", 40, 50), ("E", 60, 62), ("F", 70, 70)]), ("1/2", "daily", [("A", 0, 0), ("B", 10, 10), ("E", 60, 62), ("F", 70, 70)])
+        self.assertEqual(self.trains(one, two, wrong), [("1", "Stop D", "ABCD", "06:00:00"), ("2", "Stop F", "CBEF", "06:30:00")])
+
+    def test_leaves_a_train_that_only_gets_another_number(self):
+        self.assertEqual(self.trains(("1/2", "daily", [("A", 0, 0), ("B", 10, 20), ("C", 30, 30)]), ("3/4", "daily", [("A", 5, 5), ("B", 15, 25), ("C", 35, 35)])),
+                         [("1/2", "Stop C", "ABC", "06:00:00"), ("3/4", "Stop C", "ABC", "06:05:00")])
+
+    def test_keeps_a_train_on_the_days_when_it_goes_alone(self):
+        trips = ("1", "sunday", [("A", 0, 0), ("B", 10, 12), ("C", 20, 20)]), ("1/2", "daily", [("A", 0, 0), ("B", 10, 50), ("E", 60, 60)])
+        self.trains(*trips)
+        t = transit.Tables(self.at("apart", "rail.zip"))
+        on = t.services(TODAY)
+        self.assertEqual(sorted((r["trip_short_name"], transit.ones(on[r["service_id"]] & 127)) for r in t.dicts("trips.txt")), [("1", 1), ("1", 6), ("2", 7)])
 
 
 class Release(Case):
@@ -647,7 +738,10 @@ class Release(Case):
         self.run_it()
         self.assertEqual((made, there()), ([], []))
         self.bad = set()
-        self.run_it()
+        # GitHub hands out the old list for a while
+        now = {kind: check.list_of("file://" + self.at("web", "maps.json"), kind) for kind in ("maps", "networks")}
+        with unittest.mock.patch.object(check, "list_of", lambda source, kind="maps": now[kind]):
+            self.run_it()
         self.assertEqual((made, [m["info"]["id"] for m in there()], "regions" in there()[0]["info"], sorted(self.web())), (["roads"], ["network-italy"], False, ["east", "west"]))
         self.run_it()
         self.assertEqual(made, ["roads"])

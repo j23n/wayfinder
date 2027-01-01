@@ -104,6 +104,42 @@ public enum Words {
         fold(s).split { !($0.isLetter || $0.isNumber) }.map(String.init)
     }
 
+    /// Whether a town is called this, in words that `split` made and a space between them. Where people speak two languages,
+    /// a name is often both: "Bolzano - Bozen", "Aosta / Aoste".
+    static func isTown(_ name: String, called asked: String) -> Bool {
+        let isIt = { (s: String) in split(s).joined(separator: " ") == asked }
+        return isIt(name) || name.replacingOccurrences(of: " - ", with: "/").split(separator: "/").contains { isIt(String($0)) }
+    }
+
+    /// The question to a map's index for places that have all the words.
+    ///
+    /// - Parameter prefix: whether the last word may not be finished.
+    static func match(_ words: [String], prefix: Bool) -> String {
+        words.enumerated().map { i, word in
+            let isOpen = prefix && i == words.count - 1
+            let all = spellings(word.replacingOccurrences(of: "\"", with: ""), isOpen: isOpen).map { "\"\($0)\"" + (isOpen ? "*" : "") }
+            return all.count == 1 ? all[0] : "(" + all.joined(separator: " OR ") + ")"
+        }.joined(separator: " AND ")
+    }
+
+    /// An index has "straße" as it's written, and `fold` makes it "strasse". An unfinished "stras" can become either.
+    private static func spellings(_ word: String, isOpen: Bool) -> [String] {
+        var all = [word], i = 0
+        if isOpen, word.count > 1, word.hasSuffix("s") { all.append(word.dropLast() + "ß") }
+        // No real word has more of them than that
+        while i < all.count, all.count < 8 {
+            let one = all[i]
+            var at = one.startIndex
+            while let ss = one.range(of: "ss", range: at ..< one.endIndex) {
+                let sharp = one.replacingCharacters(in: ss, with: "ß")
+                if !all.contains(sharp) { all.append(sharp) }
+                at = one.index(after: ss.lowerBound)
+            }
+            i += 1
+        }
+        return all
+    }
+
     /// Words that carry no meaning of their own here.
     static let empty: Set<String> = [
         "a", "an", "the", "to", "in", "at", "on", "of", "by", "for", "with", "and", "or", "my", "me", "i", "im", "we", "us", "some", "any", "is", "it", "that", "can", "could", "want", "need",

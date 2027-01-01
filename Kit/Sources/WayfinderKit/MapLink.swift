@@ -13,6 +13,15 @@ public enum MapLink: Hashable, Sendable {
     /// Without a start, the way starts where the person is.
     case directions(from: Point?, stops: [Point], to: Point)
 
+    /// The addresses and names in it.
+    public var texts: [String] {
+        let points: [Point] = switch self {
+        case .place(let p): [p]
+        case .directions(let from, let stops, let to): [from].compactMap(\.self) + stops + [to]
+        }
+        return points.compactMap { if case .text(let text) = $0 { text } else { nil } }
+    }
+
     public static let scheme = "geo-navigation"
 
     /// Nil for a link that isn't one of these or doesn't say where to.

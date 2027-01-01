@@ -867,8 +867,10 @@ final class AppModel {
     /// The places on the way that no downloaded map has.
     var unmapped: [Place] { ends.compactMap(place).filter { !hasMap(at: $0.coordinate) } }
 
-    /// Whether the timetables of the maps along the way end before a time.
-    func isPastTimetables(_ time: Date) -> Bool { ends.compactMap(place).contains { library.pack(at: $0.coordinate)?.timetable?.isPast(time) == true } }
+    /// The last day of the timetables at some places, the first one to end, when it's before a time.
+    func endedTimetable(at places: [Place], before time: Date) -> String? {
+        places.compactMap { library.pack(at: $0.coordinate)?.timetable }.filter { $0.isPast(time) }.compactMap(\.last).min()
+    }
 
     /// What the person would change with the end at an index.
     func spot(at i: Int) -> Spot { i == 0 ? .from : i == ends.count - 1 ? .to : .stop(i) }
@@ -898,8 +900,11 @@ final class AppModel {
 
     // MARK: Links from other apps
 
+    @ObservationIgnored private var readingLink: Task<Void, Never>?
+
     /// Opens what another app asks the default navigation app for.
     func open(_ link: MapLink) {
+        readingLink?.cancel()
         showsSettings = false
         editsSaved = nil
         guard guide == nil else {
@@ -910,27 +915,38 @@ final class AppModel {
             return
         }
         goHome()
+        guard !link.texts.isEmpty, let origin else { show(link); return }
+        let maps = MapSearch(library.packs.map(\.places))
+        readingLink = Task {
+            let found = await Self.off { link.texts.reduce(into: [String: Place]()) { $0[$1] = maps.place(at: $1, from: origin) } }
+            // The person may have gone on
+            if !Task.isCancelled, stack == [.home], query.isEmpty, guide == nil { show(link, knowing: found) }
+        }
+    }
+
+    /// - Parameter known: the places at the link's addresses, where that's clear.
+    private func show(_ link: MapLink, knowing known: [String: Place] = [:]) {
+        func place(_ point: MapLink.Point) -> Place? {
+            switch point {
+            case .at(let c, let name): self.place(at: c, name: name)
+            case .text(let text): known[text]
+            }
+        }
         let end: MapLink.Point = switch link { case .place(let p), .directions(_, _, let p): p }
-        // An address may fit several places, so the person chooses
-        guard case .at(let c, let name) = end else {
+        guard let goal = place(end) else {
+            // It may be one of several places, so the person chooses
             if case .text(let text) = end { search(for: text) }
             return
         }
-        let place = place(at: c, name: name)
-        open(place)
+        open(goal)
         guard case .directions(let from, let stops, _) = link else { return }
         // Without a start, directions can't say which maps the trip needs, but the place's page offers the one of the place
-        let start = from.flatMap(self.end)
-        guard hasMap(at: c) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
-        directions(to: place)
-        let between = stops.compactMap(self.end).prefix(Self.mostStops)
-        change(to: [start ?? .here] + Array(between) + [.place(place)])
+        let start = from.flatMap(place).map(End.place)
+        guard hasMap(at: goal.coordinate) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
+        directions(to: goal)
+        let between = stops.compactMap(place).map(End.place).prefix(Self.mostStops)
+        change(to: [start ?? .here] + Array(between) + [.place(goal)])
         if (from != nil && start == nil) || between.count < stops.count { say("The link’s start or a stop is missing here. Add it yourself.") }
-    }
-
-    /// Nil for an address or a name.
-    private func end(_ point: MapLink.Point) -> End? {
-        if case .at(let c, let name) = point { .place(place(at: c, name: name)) } else { nil }
     }
 
     /// A position from a link, with the street it's on.
@@ -1102,7 +1118,8 @@ final class AppModel {
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
-        for mode in only.map({ [$0] }) ?? TravelMode.allCases {
+        // The engine answers one after another, so the one that the person looks at comes first
+        for mode in only.map({ [$0] }) ?? [settings.mode] + TravelMode.allCases.filter({ $0 != settings.mode }) {
             finding[mode]?.cancel()
             guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
                 ways[mode] = .noLocation
@@ -1138,7 +1155,8 @@ final class AppModel {
                 let map = others.first { $0.id == id } ?? networks.first { $0.info.regions?.contains { $0.id == id } == true }
                 if let map, !all.contains(map) { all.append(map) }
             }
-            if missing.isEmpty { return .found(answer.trips) }
+            // The list of maps isn't there yet, or doesn't have the ones on the way
+            if missing.isEmpty { return answer.trips.isEmpty ? .failed(.outside) : .found(answer.trips) }
             return .needs(downloads.needed(missing, from: places, mode: question.mode), without: answer.trips)
         } catch let problem as DirectionsProblem {
             let trains = problem == .noWay && question.mode == .transit ? downloads.trains(between: places) : []

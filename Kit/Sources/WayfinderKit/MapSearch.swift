@@ -9,7 +9,7 @@ import Foundation
 /// Distance counts in both. Any café will do, so for a kind only the ones within reach count. A name asks for one place,
 /// which can be far away: it comes first when nothing near fits as well.
 public struct MapSearch: Sendable {
-    private let maps: [PlaceIndex]
+    let maps: [PlaceIndex]
 
     public init(_ maps: [PlaceIndex]) { self.maps = maps }
 
@@ -44,7 +44,15 @@ public struct MapSearch: Sendable {
     public func search(_ text: String, from origin: Coordinate, now: Date = Date(), zone: TimeZone = .current, limit: Int = 40,
                        guess: (String) -> [String] = { _ in [] }) -> [Hit] {
         guard !maps.isEmpty else { return [] }
+        let address = Address(text).flatMap { $0.isPostal || $0.hasNumber ? $0 : nil }, atAddress = address.flatMap { find($0, from: origin) }
+        if Task.isCancelled { return [] }
         var reading = read(text, from: origin)
+        if let address, address.isPostal {
+            if let atAddress { return [atAddress.hit] }
+            // The town may not be finished. The words are never a kind of place.
+            reading.words = Words.split(text)
+            return Array(names(reading, from: origin).filter(\.good).map(\.hit).prefix(limit))
+        }
         let center = reading.town?.coordinate ?? origin
         var named = names(reading, from: center)
         if Task.isCancelled { return [] }
@@ -58,7 +66,7 @@ public struct MapSearch: Sendable {
         var found: [Hit] = []
         if isKind { found = kinds(reading, from: center, limit: limit, isOpen: isOpen) }
         let whole = Words.split(text).joined(separator: " ")
-        let isTown = { (h: Hit) in h.place.kind.group == "place" && Words.split(h.place.name).joined(separator: " ") == whole }
+        let isTown = { (h: Hit) in h.place.kind.group == "place" && Words.isTown(h.place.name, called: whole) }
         if isKind, let closest = (found + named.map(\.hit)).map(\.distance).min() {
             named = named.filter { $0.hit.distance <= Self.reach(closest) || isTown($0.hit) }
         }
@@ -71,11 +79,13 @@ public struct MapSearch: Sendable {
         if reading.town != nil, isKind {
             var asked = reading
             (asked.town, asked.words) = (nil, Words.split(text))
-            first = names(asked, from: origin).filter { $0.good && $0.hit.distance <= Self.near } + first
+            // But "Aosta station" isn't Milan's "Stazione Centrale - Piazza Duca d'Aosta"
+            let isStation = reading.kinds.contains("station")
+            first = names(asked, from: origin).filter { $0.good && $0.hit.distance <= Self.near && (!isStation || (" " + Words.split($0.hit.place.name).joined(separator: " ")).contains(" " + whole)) } + first
         }
         let last = isKind && reading.rest.isEmpty ? Array(named.filter(\.good).prefix(10)) : []
         var seen: Set<String> = []
-        let before = first.map(\.hit).filter { isOpen($0.place) }, after = last.map(\.hit).filter { isOpen($0.place) }
+        let before = ((atAddress.map { $0.isSure ? [$0.hit] : [] } ?? []) + first.map(\.hit)).filter { isOpen($0.place) }, after = last.map(\.hit).filter { isOpen($0.place) }
         return Array((before + found + after).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 

@@ -67,6 +67,7 @@ struct DirectionsView: View {
         switch problem {
         case .outside where model.unmapped.isEmpty: "Your maps don’t have a way there."
         case .outside: "There’s no map to download for \(names(model.unmapped.map(model.title))) yet."
+        case .tooFar: model.settings.mode == .walk ? "That’s too far to walk." : "That’s too far to go by bike."
         case .walkingIsFaster: "Walking is faster than any bus or train here."
         case .noWay where model.settings.mode == .transit: "No bus or train goes there within a week."
         case .noWay: "There’s no way there that this map knows."
@@ -143,7 +144,7 @@ struct DirectionsView: View {
         if case .found(let walks)? = model.ways[.walk], let walk = walks.first, walk.seconds <= trip.seconds {
             Text("Walking is faster.").font(.footnote).foregroundStyle(Theme.muted)
         }
-        if trips.contains(where: { t in t.leave.map(model.isPastTimetables) ?? false }) { OldTimetable() }
+        if let leave = trips.compactMap(\.leave).max(), let last = model.endedTimetable(at: model.ends.compactMap(model.place), before: leave) { OldTimetable(last: last) }
     }
 }
 

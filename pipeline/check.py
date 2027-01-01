@@ -136,7 +136,10 @@ def compare_places(new, old):
 def compare_articles(new, old):
     query = "SELECT lang, count(*) FROM article GROUP BY lang"
     a, b = dict(rows(old, query)), dict(rows(new, query))
-    return [f"{b.get(lang, 0):,} articles in {lang}, and {n:,} before" for lang, n in sorted(a.items()) if n >= 10 and b.get(lang, 0) < 0.9 * n]
+    found = [f"{b.get(lang, 0):,} articles in {lang}, and {n:,} before" for lang, n in sorted(a.items()) if n >= 10 and b.get(lang, 0) < 0.9 * n]
+    # Older maps have no pictures
+    a, b = (rows(f, "SELECT count(*) FROM picture")[0][0] if rows(f, "SELECT 1 FROM sqlite_master WHERE name='picture'") else 0 for f in (old, new))
+    return found + ([f"{b:,} pictures, and {a:,} before"] if a >= 10 and b < 0.8 * a else [])
 
 
 def read_articles(new):

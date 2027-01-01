@@ -29,6 +29,8 @@ public final class Towns: Sendable {
     ///   - origin: where distances are measured from, if that's known.
     ///   - maps: the areas with an offline map. The map has its own towns there.
     public func add(to found: [Hit], asked text: String, reading: Reading, from origin: Coordinate?, outside maps: [PackInfo]) -> [Hit] {
+        // An address that no map has: its town offers the map
+        if let address = Address(text), address.isPostal { return found.isEmpty ? [town(of: address, from: origin)].compactMap(\.self) : found }
         // "Restaurant in Florence" and "restaurant Florence" find Florence when no map has it
         let isInside = !(reading.kinds.isEmpty && reading.traits.isEmpty) && !reading.rest.isEmpty && Words.split(text) != reading.rest
         let words = isInside ? reading.rest : Words.split(text)
@@ -48,7 +50,7 @@ public final class Towns: Sendable {
         guard !found.isEmpty else { return towns.prefix(10).map(\.hit) }
 
         let isKnown = found.contains { Words.split($0.place.name).joined(separator: " ") == asked }
-        let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.split($0.place.name).joined(separator: " ") == asked } ?? false
+        let isSettlement = found.first.map { $0.place.kindID.hasPrefix("place:") && Words.isTown($0.place.name, called: asked) } ?? false
         var hits = found
         if reading.kinds.isEmpty, !isSettlement, let best = towns.first, best.population >= 100_000 || best.isExact && !isKnown {
             // While a name is still being typed, the places nearby come first: "San Pietro" is a church here, and the start of Saint Petersburg's Italian name
@@ -61,10 +63,10 @@ public final class Towns: Sendable {
     /// The towns with a name that has all the words, best first. The last word may not be finished.
     func search(_ words: [String], from origin: Coordinate?) -> [Found] {
         guard let last = words.last, words.count > 1 || last.count > 1 || last.unicodeScalars.allSatisfy({ $0.value > 0x2E80 }) else { return [] }
-        let all = words.map { "\"\($0)\"" }.joined(separator: " "), asked = words.joined(separator: " ")
+        let asked = words.joined(separator: " ")
         // Whole words on their own first: a small town would drown among the larger ones that only start like it.
         var seen: Set<Int> = [], out: [(Found, Double)] = []
-        for question in [all, all + "*"] {
+        for question in [Words.match(words, prefix: false), Words.match(words, prefix: true)] {
             for (id, town) in ask(question, asked, from: origin) where seen.insert(id).inserted {
                 let score = log2(Double(max(town.population, 500))) + (town.isExact ? 8 : 0) - log2(1 + town.hit.distance / 100_000)
                 out.append((town, score))
@@ -82,8 +84,8 @@ public final class Towns: Sendable {
             let c = Coordinate(lat: Double(r.int(6)) / 10000, lon: Double(r.int(7)) / 10000), name = r.text(2), osm = r.text(1)
             let fold = { (s: String) in Words.split(s).joined(separator: " ") }
             let others = r.text(3).split(separator: "\n").map(String.init), isNamed = (" " + fold(name)).contains(" " + asked)
-            // Which of its other names answers the question
-            let other = isNamed ? nil : others.first { fold($0) == asked } ?? others.first { fold($0).hasPrefix(asked) }
+            // Which of its other names answers the question. "Milan" is all of Milano's English name, and the start of its own
+            let other = fold(name) == asked ? nil : others.first { fold($0) == asked } ?? (isNamed ? nil : others.first { fold($0).hasPrefix(asked) })
             let country = Self.countries.localizedString(forRegionCode: r.text(9)) ?? "", region = r.text(8) == name ? "" : r.text(8)
             let place = Place(id: osm.isEmpty ? Place.point(c).id : osm, name: name, kind: "place:" + r.text(4), coordinate: c,
                               city: [region, country].filter { !$0.isEmpty }.joined(separator: ", "), weight: log2(Double(r.int(5) + 1)))

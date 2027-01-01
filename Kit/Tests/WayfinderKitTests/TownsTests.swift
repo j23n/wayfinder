@@ -18,11 +18,27 @@ import Testing
         return towns.add(to: bologna.places.search(text, from: origin), asked: text, reading: bologna.places.read(text), from: origin, outside: [bologna.info])
     }
 
-    @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Munich", "München", "Bavaria, Germany"),
+    @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Gießen", "Gießen", "Hesse, Germany"), ("giessen", "Gießen", "Hesse, Germany"), ("Munich", "München", "Bavaria, Germany"),
                       ("new york", "New York", "United States"), ("東京", "Tokyo", "Japan"), ("Tokio", "Tokyo", "Japan")])
     func findsTownsFarAway(_ text: String, _ name: String, _ area: String) throws {
         let first = try #require(ask(text).first).place
         #expect(first.name == name && first.kind.group == "place" && first.city.hasSuffix(area))
+    }
+
+    @Test func aTownsOtherNameCanBeTheStartOfItsOwn() throws {
+        // A garage in Aosta
+        let origin = Coordinate(lat: 45.737, lon: 7.32)
+        let garage = Hit(place: Place(id: "n1", name: "Carrozzeria Milano", kind: "car_repair", coordinate: origin), distance: 0, why: "")
+        let first = try #require(towns.add(to: [garage], asked: "Milan", reading: PlaceIndex.read("Milan"), from: origin, outside: []).first)
+        #expect(first.place.name == "Milano" && first.why == "Also called Milan")
+    }
+
+    @Test func knowsATownWithTwoNames() {
+        #expect(Words.isTown("Bolzano - Bozen", called: "bozen") && Words.isTown("Aosta / Aoste", called: "aosta") && Words.isTown("Biel/Bienne", called: "biel bienne"))
+        #expect(!Words.isTown("Bolzano Vicentino", called: "bolzano") && !Words.isTown("Aix-en-Provence", called: "provence"))
+        for (text, name) in [("aosta", "Aosta / Aoste"), ("bozen", "Bolzano - Bozen")] {
+            #expect(towns.search([text], from: bologna.info.start.coordinate).first.map { $0.isExact && $0.hit.place.name == name } == true)
+        }
     }
 
     @Test func showsALargeTownWhileItsNameIsTyped() {

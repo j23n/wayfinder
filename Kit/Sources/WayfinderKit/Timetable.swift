@@ -16,6 +16,8 @@ public struct Journey: Hashable, Sendable {
         public var mode: String
         /// Six hex digits, or empty.
         public var color: String
+        /// Runs only when someone booked it, such as a call-a-bus.
+        public var isOnRequest = false
     }
 
     public enum Leg: Hashable, Sendable {
@@ -244,8 +246,10 @@ public final class Timetable: @unchecked Sendable {
     /// week after it that has anything.
     public func nextDepartures(near c: Coordinate, within meters: Double = 60, after now: Date, limit: Int = 12) -> [Departure] {
         for time in searches(from: now) where !Task.isCancelled {
-            let found = departures(near: c, within: meters, after: time, hours: 24, limit: limit)
-            if !found.isEmpty { return found }
+            // A train of two parts that were joined on the way is in some timetables as two, such as Munich's S1
+            var seen: Set<[String]> = []
+            let found = departures(near: c, within: meters, after: time, hours: 24, limit: 2 * limit).filter { seen.insert([$0.line.ref, $0.line.name, $0.headsign, String($0.time.timeIntervalSince1970)]).inserted }
+            if !found.isEmpty { return Array(found.prefix(limit)) }
         }
         return []
     }
@@ -277,11 +281,12 @@ public final class Timetable: @unchecked Sendable {
         default: "bus"
         }
         // White and black are what operators write when they mean none
-        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "")
+        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "", isOnRequest: kind == 12)
     }
 
-    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi".
-    static func tidy(_ name: String) -> String {
+    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi". In Saxony they write "Bad Elster|Wagenhalle".
+    static func tidy(_ written: String) -> String {
+        let name = written.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
         let letters = name.filter(\.isLetter)
         guard !letters.isEmpty, Double(letters.filter(\.isUppercase).count) > 0.8 * Double(letters.count) else { return name }
         return name.split(separator: " ").map { w in w.count < 2 || w.contains(where: \.isNumber) ? String(w) : w.prefix(1) + w.dropFirst().lowercased() }.joined(separator: " ")

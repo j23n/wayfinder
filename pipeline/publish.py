@@ -36,7 +36,7 @@ FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
-NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page."
+NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
 
 def gh(*args):
@@ -163,9 +163,12 @@ def pack(source, target):
     return sha.hexdigest()
 
 
-def lock(path=os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), waits=False):
+LOCK = os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock")
+
+
+def lock(path=None, waits=False):
     """Two runs at once would lose one's entry in the list. Another clone of the repository counts too."""
-    f = open(path, "w")
+    f = open(path or LOCK, "w")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | (0 if waits else fcntl.LOCK_NB))
     except BlockingIOError:
@@ -186,7 +189,8 @@ def checked(areas, found, source):
 
 
 def publish(folders, place, say=print):
-    """Puts maps and countries' networks up, and then the list. A folder may lack files of the published map that didn't change."""
+    """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
+    that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
     with tempfile.TemporaryDirectory() as work:
         packed = os.path.join(work, "file.gz")
@@ -222,6 +226,7 @@ def publish(folders, place, say=print):
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
     place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
+    return lists
 
 
 def main():

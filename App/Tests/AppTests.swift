@@ -355,7 +355,7 @@ import WayfinderKit
         stand(m, at: Coordinate(lat: 44.49381, lon: 11.34293))
         let airport = Place.point(Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport")
         m.directions(to: airport)
-        try await wait { m.trip != nil }
+        try await wait { m.trip != nil && m.ways[.walk] != .looking }
         let first = try #require(m.trip?.leave)
         #expect(m.leaving == nil && first > Date().addingTimeInterval(-60))
         // In two days, at the same time
@@ -423,7 +423,7 @@ import WayfinderKit
         m.spotQuery = "our bar"
         try await wait { !m.isSearchingSpot && m.spotHits.first?.id == far.id }
         m.set(.to, to: .place(far))
-        try await wait { m.ways[.walk] == .failed(.outside) }
+        try await wait { m.ways[.car] == .failed(.outside) }
         // The last places of all maps are there to choose from
         m.choose(.from)
         #expect(!m.knownPlaces.contains { $0.id == far.id })
@@ -451,10 +451,19 @@ import WayfinderKit
         #expect(m.here == nil && m.located == bologna)
         m.directions(to: place(m, "There", 500, 100))
         #expect(m.place(of: .here)?.coordinate == bologna)
-        try await wait { m.ways[.walk] == .failed(.outside) }
+        try await wait { m.ways[.car] == .failed(.outside) }
         m.set(.to, to: .place(.point(bologna.moved(900, bearing: 100), name: "Near")))
         try await wait { m.trip != nil }
         #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
+    }
+
+    /// The map on screen may be another one than those of the trip.
+    @Test func namesTheTimetableThatEnded() throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")), last = try #require(bologna.timetable?.last)
+        m.look(at: try #require(m.library.pack("gordes")))
+        let there = Place.point(bologna.info.start.coordinate, name: "There")
+        #expect(m.endedTimetable(at: [there], before: .distantFuture) == last)
+        #expect(m.endedTimetable(at: [there], before: .distantPast) == nil && m.endedTimetable(at: [], before: .distantFuture) == nil)
     }
 
     @Test func remembersSearchesThatFoundSomething() async throws {
@@ -549,6 +558,7 @@ import WayfinderKit
 
         // Only the start's name: the way starts here, and the app says what's missing
         try open("directions?source=Somewhere&destination=" + at(bologna))
+        try await wait { m.screen == .directions }
         #expect(m.ends.first == .here && m.ends.count == 2 && m.notice != nil)
 
         // No map there. The directions offer the ones to download, and without a start the place's page does
@@ -558,9 +568,15 @@ import WayfinderKit
         try open("directions?destination=" + at(florence))
         #expect(m.screen.place?.coordinate == florence)
 
-        try open("place?address=Via%20Zamboni%2033,%20Bologna")
-        try await wait { !m.isSearching && !m.hits.isEmpty }
-        #expect(m.screen == .home && m.hits.first?.place.title == "Via Zamboni 33")
+        // An address that the map knows opens at once, and one that it doesn't is a search
+        try open("place?address=Via%20Zamboni%2033,%2040126%20Bologna%20BO,%20Italy")
+        try await wait { m.screen.place?.title == "Via Zamboni 33" }
+        try open("directions?source=Piazza%20Giuseppe%20Verdi%201,%20Bologna&destination=Via%20Zamboni%2033%0A40126%20Bologna%0AItalia")
+        try await wait { m.screen == .directions }
+        #expect(m.ends.map { m.place(of: $0)?.title } == ["Piazza Giuseppe Verdi 1", "Via Zamboni 33"])
+        try open("place?address=Via%20Roma%205,%2050123%20Firenze,%20Italy")
+        try await wait { m.query.isEmpty == false && !m.isSearching && !m.hits.isEmpty }
+        #expect(m.screen == .home && m.hits.map(\.place.name) == ["Firenze"])
     }
 
     /// Nothing ends where one downloaded map goes on in the next.

@@ -77,6 +77,7 @@ class Run:
         self.source = self.place.url(publish.LIST) if to else check.LIST
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
+        self.lists = None  # What this run published last
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("cut", "feeds", "split", "maps", "main", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
@@ -193,9 +194,9 @@ class Run:
         if not wanted or self.stored_articles:
             return
         try:
-            ids = set().union(*(articles.ids_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted))
+            ids, pages = (set().union(*x) for x in zip(*(articles.named_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted)))
             with articles.Store() as store:
-                articles.refresh(store, ids, articles.languages(country), self.today, say=self.say)
+                articles.refresh(store, ids | set(store.pages(pages, self.today).values()), articles.languages(country), self.today, say=self.say)
         except Exception as e:
             self.say(f"{country}: some articles are missing or old. {e}", look=True)
 
@@ -298,7 +299,7 @@ class Run:
             self.unstub(new, old)
         with self.publishing, publish.lock(waits=True):
             place = self.place or publish.GitHub()
-            publish.publish([new], place, self.say)
+            self.lists = publish.publish([new], place, self.say)
         with self.lock:
             self.state[name] = {"timetable": goal["timetable"], "feeds": sorted(os.path.basename(f["path"])[:-4] for f in feeds)}
             self.write("state.json", self.state)
@@ -343,10 +344,12 @@ class Run:
         country = network.area(here[0]["country"], here)
         name, title = country["id"], f"{country['name']}'s network"
         new, ready = self.at("maps", name), self.at("maps", name + ".json")
-        maps = {m["info"]["id"]: m["info"] for m in check.list_of(self.source) if m["info"]["format"] == build.FORMAT}
+        # GitHub still hands out the old list for a while after a new one is there
+        now = lambda kind: self.lists[kind] if self.lists else check.list_of(self.source, kind)
+        maps = {m["info"]["id"]: m["info"] for m in now("maps") if m["info"]["format"] == build.FORMAT}
         maps.update({r["id"]: self.read(f"maps/{r['id']}/manifest.json", None) for r in here if self.dry and self.is_built(r)})
         missing = [r["name"] for r in here if "crossings" not in maps.get(r["id"], {})]
-        listed = any(m["info"]["id"] == name for m in check.list_of(self.source, "networks"))
+        listed = any(m["info"]["id"] == name for m in now("networks"))
         if missing and not (self.networks or listed):
             return self.say(f"{title}: waits for the maps of {', '.join(missing[:5])}{f' and {len(missing) - 5} more' if len(missing) > 5 else ''}")
         maps, trains = [maps.get(r["id"]) or build.about(r) for r in here], feeds.get(name, [])
@@ -379,7 +382,7 @@ class Run:
             self.counts["good"].append(title)
             return self.say(f"{title}: good, and not published because of --dry-run")
         with self.publishing, publish.lock(waits=True):
-            publish.publish([new], self.place or publish.GitHub(), self.say)
+            self.lists = publish.publish([new], self.place or publish.GitHub(), self.say)
         self.state[name] = goal
         self.write("state.json", self.state)
         self.counts["published"].append(title)
@@ -492,7 +495,7 @@ def missing():
     if not os.environ.get("PACKCHECK"):
         tools["swift"] = "swift"
     return [name for name, tool in tools.items() if not shutil.which(tool)] + \
-        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla") if not find_spec(m)]
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla", "PIL") if not find_spec(m)]
 
 
 def main():
@@ -523,7 +526,8 @@ def main():
         try:
             # Now, and not after an hour
             native.tool("places")
-            data.at("articles.sqlite")
+            for name in ("articles.sqlite", "pictures.sqlite", "qrank.csv.gz"):
+                data.at(name)
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds

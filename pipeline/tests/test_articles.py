@@ -48,10 +48,12 @@ SITELINKS = {"Q1": {"enwiki": "Baths of Agrippa", "itwiki": "Terme di Agrippa"},
 
 def ask(params):
     """Stands in for Wikidata."""
-    if "titles" in params:
-        found = [id for id, links in SITELINKS.items() if links.get(params["sites"]) == params["titles"]]
-        return {found[0]: {}} if found else {"-1": {"missing": ""}}
     return {id: {"sitelinks": {site: {"title": t} for site, t in SITELINKS[id].items() if site in params["sitefilter"].split("|")}} for id in params["ids"].split("|")}
+
+
+def find(lang, titles):
+    """Stands in for Wikipedia."""
+    return {t: id for t in titles for id, links in SITELINKS.items() if links.get(lang + "wiki") == t}
 
 
 class Account:
@@ -86,8 +88,10 @@ class Articles(unittest.TestCase):
         db.commit()
         db.close()
 
+    pictures, wrong = {}, set()
+
     def build(self, account, today=TODAY):
-        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask)
+        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda _: (self.pictures, self.wrong), find=find)
         db = sqlite3.connect(self.at("articles.sqlite"))
         self.addCleanup(db.close)
         return count, db
@@ -148,6 +152,13 @@ class Articles(unittest.TestCase):
         # Links only go to articles that some map has
         self.assertEqual([p["l"] for p in json.loads(gzip.decompress(body)) if "l" in p], [[[36, 8, "Q2"]], [[24, 8, "Q2"]]])
 
+    def test_adds_pictures_and_leaves_out_wrong_entries(self):
+        self.pictures = {"Q2": (b"webp", "Ada", "CC0", "", "https://commons.example/a"), "Q3": (b"webp", "Ada", "CC0", "", "")}
+        self.wrong = {"Q1"}
+        _, db = self.build(Account(BATHS, PANTHEON))
+        self.assertEqual({x for x, in db.execute("SELECT wikidata FROM article")}, {"Q2"})
+        self.assertEqual(db.execute("SELECT wikidata, data, author FROM picture").fetchall(), [("Q2", b"webp", "Ada")])  # Q3 has no article
+
     def test_asks_again_after_a_month(self):
         self.build(Account(BATHS, PANTHEON))
         for days, asked in ((20, 0), (31, 3)):
@@ -176,7 +187,7 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
         later = Account(BATHS, PANTHEON)
-        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False)
+        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda _: ({}, set()), find=find)
         self.assertEqual(later.asked, [])
 
     def test_leaves_out_an_entry_that_is_gone(self):
@@ -186,6 +197,51 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(articles.wikidata({"ids": "Q7|Q8|Q9"}, answer), {"Q7": {}, "Q9": {}})
         self.assertEqual(articles.wikidata({"ids": "Q8"}, answer), {})
+
+    def test_looks_up_pages(self):
+        def answer(request, timeout):
+            self.assertTrue(request.full_url.startswith("https://it.wikipedia.org/"))
+            return io.BytesIO(json.dumps({"query": {
+                "normalized": [{"from": "pantheon", "to": "Pantheon"}],
+                "redirects": [{"from": "Pantheon", "to": "Pantheon (Roma)"}, {"from": "Cupola", "to": "Pantheon (Roma)", "tofragment": "Cupola"}],
+                "pages": [{"title": "Pantheon (Roma)", "pageprops": {"wikibase_item": "Q99309"}}, {"title": "Roma (disambigua)", "pageprops": {"wikibase_item": "Q1", "disambiguation": ""}}, {"title": "Nowhere", "missing": True}]}}).encode())
+
+        self.assertEqual(articles.wikipedia("it", ["pantheon", "Cupola", "Roma (disambigua)", "Nowhere"], answer), {"pantheon": "Q99309"})
+
+    def test_keeps_the_pages_that_it_found_before_it_was_refused(self):
+        asked = []
+
+        def once(lang, titles):
+            asked.append((lang, len(titles)))
+            if len(asked) > 1:
+                raise articles.Failed(429, "too many requests")
+            return {t: "Q1" for t in titles}
+
+        names = {f"it:Town {i:02}" for i in range(70)} | {"it:Town#History", "Italian:Town", "https://it.wikipedia.org/wiki/Town"}
+        with articles.Store(self.at("store.sqlite")) as store:
+            self.assertEqual(len(store.pages(names, TODAY, once)), 50)
+            asked.clear()
+            self.assertEqual(len(store.pages(names, TODAY, once)), 70)
+        self.assertEqual(asked, [("it", 20)])
+
+    def test_asks_for_a_page_without_an_entry_once_a_month(self):
+        asked = []
+        with articles.Store(self.at("store.sqlite")) as store:
+            for days in (0, 20, 31):
+                store.pages({"it:Nowhere"}, TODAY + datetime.timedelta(days=days), lambda *_: asked.append(days) or {})
+        self.assertEqual(asked, [0, 31])
+
+    def test_waits_as_long_as_the_server_says(self):
+        answers = [urllib.error.HTTPError("", 429, "", {"Retry-After": "0"}, None), io.BytesIO(b'{"entities": {"Q7": {}}}')]
+
+        def answer(*_, **__):
+            if isinstance(x := answers.pop(0), Exception):
+                raise x
+            return x
+
+        start = time.time()
+        self.assertEqual(articles.wikidata({"ids": "Q7"}, answer), {"Q7": {}})
+        self.assertLess(time.time() - start, 1.9)  # Not the two seconds of its own
 
     def test_reads_the_keychain(self):
         self.addCleanup(setattr, articles.subprocess, "run", articles.subprocess.run)

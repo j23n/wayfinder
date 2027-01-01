@@ -5,7 +5,7 @@
 `pipeline/build.py <area>` makes one area's map from OpenStreetMap and the area's timetables. The areas are in `areas.json`, for the tests and Rome, and in `regions.geojson`.
 
 ```sh
-pip install osmium shapely pyshp pyvalhalla
+pip install osmium shapely pyshp pyvalhalla pillow
 brew install cmake libosmium geos              # on Linux: apt install cmake libosmium2-dev libgeos-dev libexpat1-dev
 pipeline/build.py gordes                       # downloads the OpenStreetMap extract first
 pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
@@ -24,6 +24,8 @@ What the maps are made from stays in `~/wayfinder-data`, outside of the clones, 
 | `osm/` | OpenStreetMap's files, one for each country or area, such as `europe-italy.osm.pbf` | After 30 days. The old one stays until the new one is whole |
 | `heights/` | The heights, a file for each degree | Never |
 | `articles.sqlite` | Wikipedia's articles as they came | After 30 days, each on its own |
+| `pictures.sqlite` | The pictures of places, and what Wikidata says about them | After 180 days, each on its own |
+| `qrank.csv.gz` | How often people read about a place | After 30 days |
 | `world/`, `divisions/` | What `world.py` and `towns.py` read | Never |
 
 An older clone may still have some of it in `.build`. Then the pipeline stops and says what to move. Another file from OpenStreetMap, such as one from a faster server, can take the place of one in `osm/`, with the same name.
@@ -38,7 +40,7 @@ An older clone may still have some of it in `.build`. Then the pipeline stops an
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
-| `articles.sqlite` | The Wikipedia articles about its places | `articles.py` |
+| `articles.sqlite` | The Wikipedia articles about its places, and pictures of the best known ones | `articles.py`, `pictures.py` |
 
 The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
 
@@ -68,6 +70,7 @@ security add-generic-password -s wikimedia-enterprise -a <name> -w
 ```
 
 - `articles.sqlite` in [the raw downloads](#the-raw-downloads) keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
+- A place that only names its page is looked up on Wikipedia first, 50 pages at a time.
 - Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
 - A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead. `make release` needs the sign-in for it, unless `pipeline/release.py --stored-articles` takes what was fetched ahead.
 - The text leaves out tables, pictures, notes, and sections that only list sources.
@@ -76,6 +79,17 @@ security add-generic-password -s wikimedia-enterprise -a <name> -w
 In `articles.sqlite`, the table `article` has a row for each entry in Wikidata and language: `title`, `url`, `date`, `lead`, which is the start for the place's page, and `body`, JSON in gzip. The body is a list of parts: `h` is a heading, `s` one below it, `p` a paragraph and `i` an item of a list. `l` has the links to other articles in the maps, each with its start and length in Unicode code points and the entry in Wikidata. The table `page` has the entries of places that only name a page.
 
 The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The app names the article, its date and its license, says that it's shortened, and links to it.
+
+### The pictures
+
+`pictures.py` adds pictures of the map's best known places, 800 pixels at most, in WebP. They need no account.
+
+- The most read 10% of the sights get one, and the most read 10% of the towns, but at least 50 sights and 20 towns in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
+- The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings. So is one whose license asks for the author's name when nobody is named.
+- Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
+- `pictures.sqlite` in [the raw downloads](#the-raw-downloads) keeps the pictures and what Wikidata says for 180 days, and `qrank.csv.gz` the ranks for 30.
+
+In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
 
 ## The tools in C++
 
@@ -114,7 +128,7 @@ It works in `.build/release`, and needs about 40 GB there. At its end it deletes
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 184 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
 
 ### A country's network
 
@@ -132,14 +146,17 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 
 - A file that lost more than 40% of its trips in the next four weeks, or can't be read, is left out. The last good one stays.
 - A file that ends within 60 days, or did in the last 14, repeats its last usual weeks until then. Many operators send the next one late, above all at the end of a year. The report names them.
-- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. The app says that times are from earlier weeks.
+- When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. Buses that only replace trains or trams for a while end as their file says. The app says that times are from earlier weeks.
 - Trips are kept whole, so a journey can go beyond the map.
 - A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
 - After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.
+- Italo's file has trips with a change as one train, such as 8953/8905, next to both trains. `changes.py` takes them apart, so that each train is on a stop's board once and the app says where to change.
 - An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on each day of a week, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
 - Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Trains of two operators are only the same when they leave at the same minutes. Lines, weekdays and single dates that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
-- Planes are left out, and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
+- Two operators can share a line, and each file names another one, as with R15 from Osnabrück to Ibbenbüren. A line of the same name that goes the same way as often is shown once.
+- Two operators can share a line, and each file names another one, as with R15 from Osnabrück to Ibbenbüren. So two trips of a line with the same name are shown once when they leave at half of the shorter one's stops in the same minutes. Real doubles have nearly all of them, and others none.
+- Planes are left out, also people who offer a seat in their own car (types 1550 to 1599), and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
 
 Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
 
@@ -199,7 +216,8 @@ The app frames the area of each map and grays out the world around it. For that,
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without the `regions` that have a map. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
 - A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
-- The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.
+- The app takes each file in parts of 16 MB, and after a break only asks for the missing ones.
+- The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. It has to give out parts of files (`Range`). Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB, and has no limit on their sum.
 
 ## Checks before publishing
@@ -215,7 +233,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | Squares of roads | Any that is gone, or that lost half its size |
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
-| Articles | 10% fewer in a language, or more than 3% of them with the same sign of a broken text, such as code, empty brackets or an odd first line. `SIGNS` in `articles.py` has them all. Fewer are only named in the report, so nobody has to read the articles after an update |
+| Articles | 10% fewer in a language, 20% fewer pictures, or more than 3% of them with the same sign of a broken text, such as code, empty brackets or an odd first line. `SIGNS` in `articles.py` has them all. Fewer are only named in the report, so nobody has to read the articles after an update |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
 | Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |

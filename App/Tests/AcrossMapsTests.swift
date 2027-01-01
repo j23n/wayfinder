@@ -85,6 +85,15 @@ import WayfinderKit
         #expect(try await engine.answer(question(.car), in: [west], others: [old]).missing == ["east"])
     }
 
+    /// Looking for a walk through a whole country takes long, and holds up the ways that someone would take.
+    @Test(arguments: [TravelMode.walk, .bike]) func saysWhenItsTooFar(_ mode: TravelMode) async throws {
+        var q = question(mode)
+        q.to = Coordinate(lat: 52.525, lon: 13.369)
+        await #expect(throws: DirectionsProblem.tooFar) { try await DirectionsEngine().answer(q, in: [whole()]) }
+        q.mode = .car
+        await #expect(throws: DirectionsProblem.outside) { try await DirectionsEngine().answer(q, in: [whole()]) }
+    }
+
     /// Only a long way around joins the two maps. A third one, which isn't here, has a short one.
     @Test func goesWithoutAFasterMap() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -158,7 +167,7 @@ import WayfinderKit
         #expect(m.ways[.car] == .needs([network], without: []))
         #expect(m.ways[.walk] == .needs([map], without: []))
         m.downloads.start(network)
-        try await wait { m.trip != nil }
+        try await wait { m.trip != nil && m.ways[.walk] != .looking }
         let trip = try #require(m.trip)
         #expect(abs(trip.meters - way.meters) < way.meters * 0.05 + 60 && trip.stops.isEmpty)
         // It isn't a map: nothing on screen changes, and the map in the middle can still be downloaded
