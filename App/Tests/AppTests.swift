@@ -348,6 +348,36 @@ import WayfinderKit
         #expect(try #require(trip.arrive) > leaving.addingTimeInterval(600))
     }
 
+    @Test func leavesWhenThePersonWantsTo() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.settings.mode = .transit
+        stand(m, at: Coordinate(lat: 44.49381, lon: 11.34293))
+        let airport = Place.point(Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport")
+        m.directions(to: airport)
+        try await wait { m.trip != nil }
+        let first = try #require(m.trip?.leave)
+        #expect(m.leaving == nil && first > Date().addingTimeInterval(-60))
+        // In two days, at the same time
+        let later = Date().addingTimeInterval(2 * 86400)
+        m.leave(at: later)
+        #expect(m.trip == nil && m.ways[.walk] != .looking)
+        try await wait { m.trip != nil }
+        guard case .found(let trips)? = m.ways[.transit] else { Issue.record("no way"); return }
+        #expect(trips.allSatisfy { ($0.leave ?? .distantPast) >= later.addingTimeInterval(-60) })
+        // Another end keeps the time, and new directions start from now
+        m.swapEnds()
+        try await wait { m.trip != nil }
+        #expect(try #require(m.trip?.leave) >= later.addingTimeInterval(-60))
+        m.leave(at: nil)
+        try await wait { m.trip != nil }
+        #expect(try #require(m.trip?.leave) < later)
+        m.leave(at: later)
+        m.back()
+        m.directions(to: airport)
+        #expect(m.leaving == nil)
+    }
+
     @Test func leadsFromOnePlaceToAnother() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))

@@ -213,3 +213,8 @@ struct LineBadge: View {
             .background(Color(hex: Theme.lineHex(line)), in: .rect(cornerRadius: 6))
     }
 }
+
+extension String {
+    /// "tomorrow 9:05" as the start of a line: "Tomorrow 9:05"
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}

@@ -2,7 +2,7 @@
 
 Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https://www.openstreetmap.org).
 
-- **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance.
+- **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance. By public transport, you can leave now or at a later time, and always see what leaves next, also when that's tomorrow.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.

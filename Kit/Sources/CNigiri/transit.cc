@@ -8,6 +8,7 @@
 
 #include "geo/latlng.h"
 
+#include "nigiri/routing/get_fastest_direct.h"
 #include "nigiri/routing/raptor/raptor_state.h"
 #include "nigiri/routing/raptor_search.h"
 #include "nigiri/rt/frun.h"
@@ -112,9 +113,8 @@ wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t 
       q.destination_.add({loc(w.stop), n::duration_t{w.minutes}, 0U});
     }
     q.max_interval_ = n::interval<n::unixtime_t>{minute(from), minute(latest)};
-    if (on_foot > 0) {
-      q.fastest_direct_ = n::duration_t{on_foot};
-    }
+    // Without a limit, nigiri takes the shortest walk by a stop that is close to both places
+    q.fastest_direct_ = on_foot > 0 ? n::duration_t{on_foot} : r::kUnreachableDirect;
     q.min_connection_count_ = static_cast<unsigned>(wanted);
     q.extend_interval_later_ = true;
 

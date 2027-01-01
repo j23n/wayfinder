@@ -293,6 +293,58 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(t.journeys(from: a, to: b, leaving: now) { _, others, _ in others.map { _ in nil } }.isEmpty)
     }
 
+    /// From the evening of a Saturday in Gordes, where no bus goes on Sundays.
+    @Test func findsTheNextJourneyDaysLater() throws {
+        let t = try #require(try Packs.gordes.get().timetable), saturday = date("2027-01-09 20:00")
+        let gordes = Coordinate(lat: 43.91133, lon: 5.20031), cavaillon = Coordinate(lat: 43.8340, lon: 5.0410)
+        #expect(t.journeys(from: gordes, to: cavaillon, leaving: saturday).isEmpty)
+        let next = t.nextJourneys(from: gordes, to: cavaillon, leaving: saturday)
+        check(next, after: "2027-01-11 00:00")
+        let first = try #require(next.first)
+        #expect(first.leave < date("2027-01-12 00:00"))
+        // The same as someone finds who asks on Monday
+        #expect(first == t.journeys(from: gordes, to: cavaillon, leaving: date("2027-01-11 00:00")).first)
+        // In the day, both find the same
+        let morning = date("2027-01-11 06:00")
+        #expect(t.nextJourneys(from: gordes, to: cavaillon, leaving: morning) == t.journeys(from: gordes, to: cavaillon, leaving: morning))
+    }
+
+    @Test func findsARideThatWalkingBeats() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
+        // Down Via dell'Indipendenza
+        let a = Coordinate(lat: 44.4951, lon: 11.3430), b = Coordinate(lat: 44.4990, lon: 11.3437)
+        #expect(t.journeys(from: a, to: b, leaving: now).isEmpty)
+        let next = t.nextJourneys(from: a, to: b, leaving: now)
+        #expect(!next.isEmpty)
+        check(next, after: "2027-01-13 09:00")
+    }
+
+    @Test func leavesOutWhatNobodyWouldTake() {
+        func journey(_ leave: Double, _ arrive: Double) -> Journey { Journey(leave: Date(timeIntervalSince1970: leave), arrive: Date(timeIntervalSince1970: arrive), legs: []) }
+        #expect(journey(10, 20).beats(journey(0, 20)) && journey(0, 10).beats(journey(0, 20)))
+        #expect(!journey(0, 20).beats(journey(0, 20)) && !journey(0, 10).beats(journey(5, 20)))
+    }
+
+    @Test func listsTheNextDeparturesDaysLater() throws {
+        let t = try #require(try Packs.gordes.get().timetable), gordes = Coordinate(lat: 43.91133, lon: 5.20031), saturday = date("2027-01-09 20:00")
+        #expect(t.departures(near: gordes, within: 500, after: saturday).isEmpty)
+        let next = t.nextDepartures(near: gordes, within: 500, after: saturday)
+        #expect(try #require(next.first).time > date("2027-01-11 00:00"))
+        // At night, the first ones of the morning
+        let bologna = try #require(try Packs.bologna.get().timetable), stop = Coordinate(lat: 44.5056, lon: 11.3430), night = date("2027-01-13 02:00")
+        let early = bologna.nextDepartures(near: stop, within: 150, after: night)
+        #expect(early.count == 12 && early.allSatisfy { $0.time >= night } && zip(early, early.dropFirst()).allSatisfy { $0.time <= $1.time })
+    }
+
+    @Test func saysTheDayOfATime() {
+        let now = date("2027-01-13 23:50")  // A Wednesday
+        let times = ["2027-01-13 23:55", "2027-01-14 00:05", "2027-01-15 09:00", "2027-01-19 09:00", "2027-01-20 09:00"].map { Units.time(date($0), in: rome, now: now) }
+        #expect(times == ["23:55", "tomorrow 0:05", "Friday 9:00", "Tuesday 9:00", "Jan 20, 9:00"])
+        #expect(Units.times(date("2027-01-15 09:05"), date("2027-01-15 09:40"), in: rome, now: now) == "Friday 9:05 – 9:40")
+        #expect(Units.times(now, date("2027-01-14 00:20"), in: rome, now: now) == "23:50 – tomorrow 0:20")
+        #expect(Units.times(date("2027-01-16 17:54"), date("2027-01-17 13:35"), in: rome, now: now) == "Saturday 17:54 – Sunday 13:35")
+    }
+
     @Test func readsHowLongWalksTake() throws {
         let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
         #expect(request.contains(#""sources":[{"lat":3,"lon":4}]"#) && request.contains(#""targets":[{"lat":1,"lon":2}]"#))

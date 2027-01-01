@@ -31,7 +31,7 @@ actor DirectionsEngine {
         var leaving = Date()
     }
 
-    /// One way for walking, bikes and cars; a few departures for public transport.
+    /// One way for walking, bikes and cars; the next few departures for public transport, also when they are days away.
     func trips(_ q: Question, in pack: Pack) throws -> [Trip] {
         guard ([q.from, q.to] + q.stops.map(\.coordinate)).allSatisfy(pack.info.contains) else { throw DirectionsProblem.outside }
         guard q.stops.isEmpty else { return try throughStops(q, in: pack) }
@@ -39,20 +39,26 @@ actor DirectionsEngine {
         guard let timetable = pack.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: pack.info.timezone) ?? .current
         let engine = try engine(for: pack)
-        let journeys = timetable.journeys(from: q.from, to: q.to, leaving: q.leaving) { place, others, back in
-            guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options)),
-                  let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
-            return times
-        }
-        var known: [[Coordinate]: Trip] = [:], found: [Trip] = []
-        for j in journeys where found.count < 5 {
-            var walks: [Int: Trip] = [:]
-            for (i, leg) in j.legs.enumerated() {
-                guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
-                walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
-                known[[a, b]] = walks[i]
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving
+        // When none works out with its walks along the streets, the ones after them may
+        for _ in 0 ..< 4 where found.isEmpty {
+            try Task.checkCancellation()
+            let journeys = timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving) { place, others, back in
+                guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options)),
+                      let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
+                return times
             }
-            if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+            guard let last = journeys.map(\.leave).max() else { break }
+            for j in journeys where found.count < 5 {
+                var walks: [Int: Trip] = [:]
+                for (i, leg) in j.legs.enumerated() {
+                    guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25 else { continue }
+                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
+                    known[[a, b]] = walks[i]
+                }
+                if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+            }
+            leaving = last.addingTimeInterval(60)
         }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
