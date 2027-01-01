@@ -17,6 +17,7 @@
    a new timetable. For that, its map isn't built again.
 3. check.py compares each result with the published map. One with a problem is held back, and the others go on.
 4. publish.py puts each good one up right away, and the app can download it.
+5. Once all maps of a country are there, network.py makes its main roads and trains for long trips.
 
 It can stop at any time: the next run carries on where it was. It works in .build/release, and report.txt there says
 what happened. It needs about 40 GB there, because a map is deleted once it's published. At its end, only what the
@@ -41,6 +42,7 @@ import articles
 import build
 import check
 import native
+import network
 import publish
 import regions
 import transit
@@ -73,7 +75,7 @@ class Run:
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
-        for folder in ("osm", "cut", "feeds", "split", "maps", "old", "logs"):
+        for folder in ("osm", "cut", "feeds", "split", "maps", "main", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
         self.state = self.read("state.json", {})
 
@@ -103,7 +105,7 @@ class Run:
         codes = {CODES[r["country"]] for r in chosen}
         done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
-        borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
+        borders = hashlib.sha256(open(regions.FILE, "rb").read() + b"and trains").hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))
@@ -111,18 +113,19 @@ class Run:
         day = datetime.date.fromisoformat(done["day"])
         files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
         every = [r for r in regions.load() if CODES[r["country"]] in codes]
+        countries = [network.area(c, every) for c in sorted({r["country"] for r in every})]
         new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
         self.say(f"{len(files)} files of operators, {len(new)} to cut up")
         gone = {name for name in done["files"] if name not in files and name.split("_")[0].split("-")[0] in codes}
         done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
         for name in [*new, *gone]:
-            for r in every:
+            for r in every + countries:
                 for end in (".json", ".npy", ".ways.npz", ".zip"):
                     if os.path.exists(self.at("split", r["id"], name + end)):
                         os.remove(self.at("split", r["id"], name + end))
         with concurrent.futures.ProcessPoolExecutor(min(self.jobs + 1, self.cores)) as pool:
             # The largest first, so that none is left for the end
-            waits = {pool.submit(transit.split, path, name, every, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
+            waits = {pool.submit(network.split, path, name, every, countries, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
             for wait in concurrent.futures.as_completed(waits):
                 name = waits[wait]
                 try:
@@ -131,8 +134,8 @@ class Run:
                     self.say(f"{name}: it can't be cut up. {type(e).__name__}: {e}", look=True)
                 done["files"][name] = new[name][1]
                 self.write("split/split.json", done)  # Gone with the folder
-        out = {}
-        for r in chosen:
+        out, here = {}, {r["country"] for r in chosen}
+        for r in chosen + [c for c in countries if c["name"] in here]:
             found = transit.choose(self.at("split", r["id"]), lambda text, r=r: self.log(r, text))
             for f in found:
                 f["version"] = done["files"].get(os.path.basename(f["path"])[:-4])
@@ -180,7 +183,12 @@ class Run:
             else:
                 os.replace(pieces[0], out)
         for x in names:
+            network.main_roads(self.extract(x), self.main(x))
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
+
+    def main(self, x):
+        """Where the main roads of a country's file are kept for its network."""
+        return self.at("main", x.replace("/", "-") + ".osm.pbf")
 
     def read_up(self, country, wanted):
         """Gets the articles about a country's places. Before the first map, so that they can link to each other."""
@@ -331,6 +339,60 @@ class Run:
         for name in ("map.mbtiles", "places.sqlite", "routing.tar", "trails.sqlite"):
             os.remove(os.path.join(new, name))
 
+    # A country's network
+
+    def network(self, here, feeds, only_timetables=False):
+        """Builds, checks and publishes a country's main roads and trains, once all its maps are there."""
+        country = network.area(here[0]["country"], here)
+        name, title = country["id"], f"{country['name']}'s network"
+        new, ready = self.at("maps", name), self.at("maps", name + ".json")
+        maps = {m["info"]["id"]: m["info"] for m in check.list_of(self.source) if m["info"]["format"] == build.FORMAT}
+        maps.update({r["id"]: self.read(f"maps/{r['id']}/manifest.json", None) for r in here if self.dry and self.is_built(r)})
+        missing = [r["name"] for r in here if "crossings" not in maps.get(r["id"], {})]
+        if missing:
+            return self.say(f"{title}: waits for the maps of {', '.join(missing[:5])}{f' and {len(missing) - 5} more' if len(missing) > 5 else ''}")
+        maps, trains = [maps[r["id"]] for r in here], feeds.get(name, [])
+        listed = any(m["info"]["id"] == name for m in check.list_of(self.source, "networks"))
+        extracts = sorted({x for r in here for x in r["extracts"]})
+        fresh = lambda x: os.path.exists(self.main(x)) and time.time() - os.path.getmtime(self.main(x)) < OLD * 86400
+        goal = {"timetable": self.print_of(trains), "maps": hashlib.sha256(json.dumps([[m["id"], m["bbox"], m.get("crossings")] for m in maps]).encode()).hexdigest()}
+        whole = all(map(fresh, extracts)) or not listed
+        old = lambda: check.published(name, self.at("old", name, "map"), self.at("old", name, "files"), self.source, kind="networks") if listed else None
+        if self.read(f"maps/{name}.json", None) != goal:
+            if not whole and self.state.get(name) == goal or not listed and only_timetables:
+                return
+            began = time.time()
+            roads = None
+            if whole:
+                for x in extracts:
+                    if not fresh(x):
+                        network.main_roads(self.extract(x), self.main(x))
+                        os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
+                roads = [self.main(x) for x in extracts]
+            network.make(country, roads, trains, maps, new, old(), self.at("build", name), self.cores, self.today)
+            shutil.rmtree(self.at("build", name), ignore_errors=True)
+            self.write(f"maps/{name}.json", goal)
+            self.say(f"{title}: built in {(time.time() - began) / 60:.0f} minutes")
+        problems = network.problems(new, old())
+        for p in problems:
+            self.say(f"{title}: {p}", look=True)
+        if problems and name not in self.anyway:
+            self.counts["held back"].append(title)
+            return self.say(f"{title}: held back. It's in {new}. If it's meant to be like this, run again with --anyway {name}", look=True)
+        if self.dry:
+            self.counts["good"].append(title)
+            return self.say(f"{title}: good, and not published because of --dry-run")
+        with self.publishing, publish.lock(waits=True):
+            publish.publish([new], self.place or publish.GitHub(), self.say)
+        self.state[name] = goal
+        self.write("state.json", self.state)
+        self.counts["published"].append(title)
+        for path in (new, self.at("old", name)):
+            shutil.rmtree(path, ignore_errors=True)
+        for path in (ready, *map(self.main, extracts)):
+            if os.path.exists(path):
+                os.remove(path)
+
     # All of them
 
     def all(self, chosen, maps=False, only_timetables=False):
@@ -341,14 +403,26 @@ class Run:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or best[r["id"]].get("border") != build.lines(r["border"])
+        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or "crossings" not in best[r["id"]] or best[r["id"]].get("border") != build.lines(r["border"])
         whole = [] if only_timetables else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
         same = len(chosen) - len(whole) - len(rest)
         self.say(f"{len(whole)} maps to build, {len(rest)} timetables to build, {same} regions without a change")
-        if not whole and not rest:
-            return
+        if whole or rest:
+            self.maps(whole, rest, feeds)
+        every = regions.load()
+        for country in sorted({r["country"] for r in chosen}):
+            here = [r for r in every if r["country"] == country]
+            if {r["id"] for r in here} <= {r["id"] for r in chosen}:
+                try:
+                    self.network(here, feeds, only_timetables)
+                except Exception as e:
+                    traceback.print_exc()
+                    self.counts["failed"].append(f"{country}'s network")
+                    self.say(f"{country}'s network: it failed. {e}", look=True)
+
+    def maps(self, whole, rest, feeds):
         # What tilemaker and Valhalla may use for one map, while the other maps take a core each
         self.each = self.cores - min(self.jobs, max(1, len(whole))) + 1
         self.tool = check.packcheck()
@@ -436,7 +510,7 @@ def main():
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--timetables", action="store_true", help="only new timetables")
     kind.add_argument("--maps", action="store_true", help="build every map again")
-    p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions or operators' files to take in spite of their problems")
+    p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--keep", action="store_true", help="leaves the working files of maps that aren't published, to build them again sooner")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")

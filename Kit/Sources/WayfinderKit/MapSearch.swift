@@ -79,6 +79,27 @@ public struct MapSearch: Sendable {
         return Array((before + found + after).filter { seen.insert($0.id).inserted }.prefix(limit))
     }
 
+    /// Search for a stop on the way: `distance` is how far a place is from the route.
+    public func search(_ text: String, along path: Path, now: Date = Date(), zone: TimeZone = .current, limit: Int = 40,
+                       guess: (String) -> [String] = { _ in [] }) -> [Hit] {
+        // Each search finds what is close to one point, so look from a few points along the route
+        let count = min(7, max(1, Int(path.length / 700)))
+        let lists = (0 ... count).map { search(text, from: path.point(at: path.length * Double($0) / Double(count)), now: now, zone: zone, limit: limit, guess: guess) }
+        var seen: Set<String> = [], out: [Hit] = []
+        for i in 0 ..< limit {
+            for list in lists where i < list.count && seen.insert(list[i].id).inserted {
+                var hit = list[i]
+                hit.distance = path.nearest(to: hit.place.coordinate)?.off ?? hit.distance
+                out.append(hit)
+            }
+        }
+        // For "café" the closest one is best, for a name the one that fits best
+        if read(text).rest.isEmpty { return Array(out.sorted { $0.distance < $1.distance }.prefix(limit)) }
+        let whole = Words.split(text)
+        let isExact = Dictionary(grouping: out) { Words.split($0.place.name) == whole }
+        return Array(((isExact[true] ?? []).sorted { $0.distance < $1.distance } + (isExact[false] ?? [])).prefix(limit))
+    }
+
     // MARK: Kinds
 
     private func kinds(_ reading: Reading, from center: Coordinate, limit: Int, isOpen: (Place) -> Bool) -> [Hit] {

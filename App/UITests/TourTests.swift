@@ -86,6 +86,9 @@ final class TourTests: XCTestCase {
         let name = app.textFields["Name"].firstMatch
         name.tap()
         name.typeText(" for writing")
+        // The sheet goes up with the keyboard, and a tap meanwhile would miss
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
         tap("New list")
         app.textFields["Name of the list"].firstMatch.typeText("Coffee")
         tap("Teal")
@@ -234,6 +237,29 @@ final class TourTests: XCTestCase {
             picture("11-guiding-\(mode)", after: 9)
             tap("End")
         }
+    }
+
+    /// The end is on another map than the one on screen.
+    @MainActor func testPlacesOnAnotherMap() {
+        look(at: "Bologna")
+        search("Giardini Margherita")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText("Gordes")
+        let gordes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes'")).firstMatch
+        XCTAssertTrue(gordes.waitForExistence(timeout: 10))
+        picture("14-start-on-another-map")
+        gordes.tap()
+        picture("14-across-maps", after: 4)
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH ': Gordes'")).firstMatch.tap()
+        app.textFields["Start from"].typeText("Florence")
+        let florence = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Firenze'")).firstMatch
+        XCTAssertTrue(florence.waitForExistence(timeout: 10))
+        florence.tap()
+        // The page with the maps already looked for a list, and the tests have none
+        XCTAssertTrue(app.buttons["Try again"].waitForExistence(timeout: 10))
+        picture("14-a-map-is-missing")
     }
 
     @MainActor func testDepartures() {

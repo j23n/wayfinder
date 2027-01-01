@@ -29,6 +29,8 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 
 The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
 
+`crossings` is where roads go on in another region's map, so that the app can lead from one map into the next. `crossings.py` finds these points on the border. The table `crossing` in `places.sqlite` has all of them, from motorways to paths. The manifest has only the main roads', as `points`: the region behind the border, the road's place in the list in `crossings.py`, which way cars go there (0 both, 1 out, 2 in), the latitude and the longitude. Its `minutes` say how long a car takes from each of these points to each other one, as one byte each, row by row, in Base64. Up to 200 it's minutes, each one above it is 10 minutes more, and 255 is no way. The list of all maps has the manifests, so the app can plan a long drive and name the maps that are missing. Older apps and maps do without.
+
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
@@ -94,10 +96,11 @@ pipeline/release.py --keep                   # leaves the working files there, t
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
-1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet.
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet, or doesn't say where roads cross its border.
 2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
+5. **Countries' networks.** Once all maps of a country are published, `network.py` makes its main roads and trains, as [below](#a-countrys-network). It only looks at countries that the run has all regions of.
 
 It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with. These stay:
 
@@ -109,7 +112,15 @@ It works in `.build/release`, and needs about 40 GB there. At its end it deletes
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 77 regions, mostly their own states and regions. The largest of those are split, so that a map stays below about 500 MB. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and says how to add a region.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 184 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
+
+### A country's network
+
+A long trip goes through regions whose maps the person may not have. So each country has one more download, with its motorways, trunk and primary roads, its ferries and all its trains. Italy's is about 37 MB. With it, a long drive needs only the maps where it starts and ends, and a train may change anywhere in between.
+
+It's a folder like a map's, with `routing.tar`, `timetable/` and a `manifest.json`. The manifest's `regions` are the manifests of the country's maps, without their sizes and timetables, so that the app can plan a drive without the list of maps. The roads have no heights, because only cars use them. Lines on the map may be about 30 m off, which is fine for a train.
+
+The roads are made again with a country's maps, and the trains whenever an operator has a new file. It's held back when more than a quarter of the test drives between its regions' largest towns have no way, when there are no trains, or when the roads changed in size as a map's may not.
 
 ### The operators' files
 
@@ -181,7 +192,7 @@ The app frames the area of each map and grays out the world around it. For that,
 
 `make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
-- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256.
+- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without their `regions`. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
 - A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. Only the list has to stay, or its address in `Downloads.swift` has to change.

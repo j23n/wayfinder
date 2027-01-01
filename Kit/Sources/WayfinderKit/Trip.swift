@@ -155,11 +155,11 @@ public enum Directions {
     }
 
     /// - Parameter heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil) -> String {
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil) -> String {
         let cost = costing(mode, options)
-        var start: [String: Any] = ["lat": a.lat, "lon": a.lon]
+        var start = place(a, trip)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, ["lat": b.lat, "lon": b.lon]], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, trip)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -170,20 +170,35 @@ public enum Directions {
                      "filters": ["action": "include", "attributes": ["edge.use", "edge.road_class", "edge.cycle_lane", "edge.speed_limit", "edge.begin_shape_index", "edge.end_shape_index", "edge.mean_elevation"]]])
     }
 
-    /// The question for how long the walks from one place to many take, or back from each of them.
-    public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
-        let cost = costing(.walk, options), one = [["lat": place.lat, "lon": place.lon]], many = others.map { ["lat": $0.lat, "lon": $0.lon] }
-        return json(["sources": back ? many : one, "targets": back ? one : many, "costing": cost.name, "costing_options": [cost.name: cost.options]])
+    /// Valhalla may take a road further away when the closest one soon ends, which is right for a place, but not for a crossing
+    /// from one map into the next. That one is on its road.
+    /// - Parameter trip: the ends of a trip through several maps. Any other place is a crossing.
+    private static func place(_ c: Coordinate, _ trip: [Coordinate]?) -> [String: Any] {
+        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : [:]) { a, _ in a }
     }
 
-    /// The seconds of each walk in the answer, in order. Nil where there is no way.
-    public static func walks(from answer: String) throws -> [TimeInterval?] {
+    /// The question for how long it takes from each of some places to each of others.
+    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil) -> String {
+        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip) } }
+        return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
+    }
+
+    /// The seconds from each place to each other one in the answer. Nil where there is no way.
+    public static func times(from answer: String) throws -> [[TimeInterval?]] {
         struct Matrix: Decodable {
             struct Cell: Decodable { var time: Double? }
             var sources_to_targets: [[Cell]]
         }
-        return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.flatMap { $0.map(\.time) }
+        return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.map { $0.map(\.time) }
     }
+
+    /// The question for how long the walks from one place to many take, or back from each of them.
+    public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
+        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .walk, options: options)
+    }
+
+    /// The seconds of each walk in the answer, in order. Nil where there is no way.
+    public static func walks(from answer: String) throws -> [TimeInterval?] { try times(from: answer).flatMap { $0 } }
 
     private struct Answer: Decodable {
         struct Trip: Decodable {
@@ -351,26 +366,42 @@ extension Trip {
     /// - Parameters:
     ///   - names: the stops between the legs.
     ///   - number: the first stop's number. It isn't 1 when a new route starts after a few stops.
-    public init?(_ legs: [Trip], stops names: [String], from number: Int = 1) {
+    public init?(_ legs: [Trip], stops names: [String], from number: Int = 1) { self.init(legs, between: names, from: number) }
+
+    /// Pieces of one way, each from another map. Nothing says where one ends.
+    public init?(pieces: [Trip]) { self.init(pieces, between: Array(repeating: nil, count: max(0, pieces.count - 1)), from: 1) }
+
+    private init?(_ legs: [Trip], between names: [String?], from number: Int) {
         guard var all = legs.first, names.count == legs.count - 1 else { return nil }
         for (i, leg) in legs.enumerated().dropFirst() {
             let end = all.path.length, isSame = all.path.points.last == leg.path.points.first
             let path = Path(all.path.points + leg.path.points.dropFirst(isSame ? 1 : 0))
             let start = path.meters[all.path.points.count - (isSame ? 1 : 0)]
             func moved<V>(_ s: [Stretch<V>]) -> [Stretch<V>] { s.map { Stretch(from: $0.from + start, to: $0.to + start, value: $0.value) } }
-            let last = all.steps.last?.sign == .arrive ? all.steps.removeLast() : nil
-            var stop = Step(sign: .stop(number + i - 1), text: names[i - 1], at: end, meters: start - end, seconds: 0)
-            if let last, !last.early.isEmpty { stop.early = "You will arrive at " + names[i - 1] }
-            // The next bus may leave some time after the last one came
-            if let came = all.arrive, let leaves = leg.leave { stop.seconds = max(0, leaves.timeIntervalSince(came)) }
-            all.steps.append(stop)
-            all.steps += leg.steps.map { step in
+            var steps = leg.steps.map { step in
                 var step = step
                 step.at += start
                 return step
             }
+            let last = all.steps.last?.sign == .arrive ? all.steps.removeLast() : nil
+            var wait = 0.0
+            if let name = names[i - 1] {
+                var stop = Step(sign: .stop(number + i - 1), text: name, at: end, meters: start - end, seconds: 0)
+                if let last, !last.early.isEmpty { stop.early = "You will arrive at " + name }
+                // The next bus may leave some time after the last one came
+                if let came = all.arrive, let leaves = leg.leave { stop.seconds = max(0, leaves.timeIntervalSince(came)) }
+                wait = stop.seconds
+                all.steps.append(stop)
+            } else if let first = steps.first, first.sign == .start, let n = all.steps.indices.last {
+                // The road goes on, so the last turn holds until the next piece's first one
+                steps.removeFirst()
+                all.steps[n].meters += start - end + first.meters
+                all.steps[n].seconds += first.seconds
+                if let arrives = all.steps[n].now.range(of: ". Then ") { all.steps[n].now = all.steps[n].now[..<arrives.lowerBound] + "." }
+            }
+            all.steps += steps
             all.path = path
-            all.seconds += stop.seconds + leg.seconds
+            all.seconds += wait + leg.seconds
             all.ways += moved(leg.ways)
             all.limits += moved(leg.limits)
             all.rides += moved(leg.rides)

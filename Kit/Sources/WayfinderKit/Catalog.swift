@@ -4,6 +4,8 @@ import Foundation
 /// The list of maps that can be downloaded. pipeline/publish.py writes it.
 public struct Catalog: Codable, Hashable, Sendable {
     public var maps: [Map]
+    /// Countries' main roads and trains (`Network`).
+    public var networks: [Map] = []
 
     /// One file of a map. It's compressed with gzip on the way.
     public struct File: Codable, Hashable, Sendable {
@@ -44,7 +46,7 @@ public struct Catalog: Codable, Hashable, Sendable {
         }
     }
 
-    public init(maps: [Map]) { self.maps = maps }
+    public init(maps: [Map], networks: [Map] = []) { (self.maps, self.networks) = (maps, networks) }
 
     /// The maps that this version of the app can read. The list may hold a map in several formats, for older apps.
     public init(json: Data, format: Int = Pack.format) throws {
@@ -52,14 +54,31 @@ public struct Catalog: Codable, Hashable, Sendable {
             let map: Map?
             init(from decoder: Decoder) throws { map = try? Map(from: decoder) }
         }
-        struct List: Decodable { let maps: [Entry] }
-        var best: [String: Map] = [:]
-        for map in try JSONDecoder().decode(List.self, from: json).maps.compactMap(\.map) where map.isSafe && map.info.format <= format {
-            if let other = best[map.id], !map.isNewer(than: other.info) { continue }
-            best[map.id] = map
+        struct List: Decodable { let maps: [Entry], networks: [Entry]? }
+        func newest(_ all: [Entry]) -> [Map] {
+            var best: [String: Map] = [:]
+            for map in all.compactMap(\.map) where map.isSafe && map.info.format <= format {
+                if let other = best[map.id], !map.isNewer(than: other.info) { continue }
+                best[map.id] = map
+            }
+            // The first maps were of single cities, in an older format. The maps of whole regions take their place
+            let current = best.values.filter { $0.info.format == format }
+            best = best.filter { _, map in map.info.format == format || !current.contains { $0.info.contains(map.info.start.coordinate) } }
+            return best.values.sorted { ($0.info.country, $0.info.name) < ($1.info.country, $1.info.name) }
         }
-        maps = best.values.sorted { ($0.info.country, $0.info.name) < ($1.info.country, $1.info.name) }
+        let list = try JSONDecoder().decode(List.self, from: json)
+        (maps, networks) = (newest(list.maps), newest(list.networks ?? []))
     }
+}
+
+/// A region that has one map or several parts.
+public struct MapRegion: Hashable, Sendable, Identifiable {
+    public var name: String
+    public var maps: [Catalog.Map]
+
+    public var id: String { name }
+    public var hasParts: Bool { maps.contains { $0.info.region != nil } }
+    public var download: Int { maps.reduce(0) { $0 + $1.download } }
 }
 
 /// A country's maps, each group by name.
@@ -73,6 +92,14 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
     public var id: String { name }
     public var bytes: Int { here.reduce(0) { $0 + $1.bytes } }
 
+    /// The maps that can be downloaded, with the parts of a region together.
+    public var regions: [MapRegion] {
+        others.reduce(into: []) { all, map in
+            let name = map.info.region ?? map.info.name
+            if all.last?.name == name { all[all.count - 1].maps.append(map) } else { all.append(MapRegion(name: name, maps: [map])) }
+        }
+    }
+
     public init(name: String, here: [PackInfo] = [], others: [Catalog.Map] = []) { (self.name, self.here, self.others) = (name, here, others) }
 
     /// The countries of all these maps, by name.
@@ -83,8 +110,13 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
         let isBefore = { (a: String, b: String) in a.localizedStandardCompare(b) == .orderedAscending }
         return countries.values.map { country in
             var country = country
-            country.here.sort { isBefore($0.name, $1.name) }
-            country.others.sort { isBefore($0.info.name, $1.info.name) }
+            // A region's parts are next to each other
+            let isFirst = { (a: PackInfo, b: PackInfo) in
+                let (x, y) = (a.region ?? a.name, b.region ?? b.name)
+                return x == y ? isBefore(a.name, b.name) : isBefore(x, y)
+            }
+            country.here.sort(by: isFirst)
+            country.others.sort { isFirst($0.info, $1.info) }
             return country
         }
         .sorted { isBefore($0.name, $1.name) }

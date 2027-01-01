@@ -17,6 +17,13 @@ import Testing
         #expect(found == [try map()])
     }
 
+    @Test func aRegionTakesThePlaceOfAnOldCity() throws {
+        #expect(try read(map("bologna", format: Pack.format - 1), map("emilia")).map(\.id) == ["emilia"])
+        var far = try map("sicily")
+        far.info.bbox = [12, 36, 16, 39]
+        #expect(try read(map("bologna", format: Pack.format - 1), far).count == 2)
+    }
+
     @Test(arguments: ["../map.mbtiles", "/map.mbtiles", "timetable//tt.bin", "timetable/..", ".hidden", ""])
     func leavesOutNamesThatLeadElsewhere(_ path: String) throws {
         #expect(try read(map(path: path)).isEmpty)
@@ -52,6 +59,18 @@ import Testing
         #expect(countries.map { $0.others.map(\.info.name) } == [["Vienna"], ["Île-de-France", "Provence"], ["Abruzzo", "Umbria"]])
         #expect(countries[0].bytes == 0 && countries[2].bytes == 2 * here[0].bytes)
         #expect(MapCountry.all(here: [], others: []).isEmpty)
+    }
+
+    @Test func listsARegionsPartsTogether() throws {
+        let made = { (name: String, region: String?) in
+            var map = try self.map(name)
+            (map.info.name, map.info.region) = (name, region)
+            return map
+        }
+        let maps = [try made("Milan", "Lombardy"), try made("Marche", nil), try made("Bergamo", "Lombardy"), try made("Liguria", nil)]
+        let regions = try #require(MapCountry.all(here: [], others: maps).first).regions
+        #expect(regions.map(\.name) == ["Liguria", "Lombardy", "Marche"] && regions.map(\.hasParts) == [false, true, false])
+        #expect(regions[1].maps.map(\.info.name) == ["Bergamo", "Milan"] && regions[1].download == 2 * maps[0].download)
     }
 
     @Test func unpacksAndNoticesDamage() throws {

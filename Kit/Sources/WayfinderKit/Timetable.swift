@@ -91,7 +91,7 @@ public final class Timetable: @unchecked Sendable {
     private let first: Date?
     private let calendar: Calendar
     /// nigiri only reads it, so every thread can.
-    private let timetable: OpaquePointer
+    let timetable: OpaquePointer
 
     public init(folder: URL, feeds: [Feed], from: String? = nil, timezone: TimeZone) throws {
         var problem = [CChar](repeating: 0, count: 300)
@@ -127,7 +127,7 @@ public final class Timetable: @unchecked Sendable {
 
     /// How many weeks to look back for a day after the first timetable in the map ends, so that every operator's lines are there.
     /// Never to before the timetable begins, where there is nothing.
-    private func weeksPast(_ date: Date) -> Int {
+    func weeksPast(_ date: Date) -> Int {
         guard let end = main.map({ $0.repeated ?? $0.last }).min().flatMap({ Self.day($0, in: calendar) }) else { return 0 }
         let weeks = max(0, (days(from: end, to: date) + 6) / 7)
         return first.map { max(0, min(weeks, days(from: $0, to: date) / 7)) } ?? weeks
@@ -136,11 +136,11 @@ public final class Timetable: @unchecked Sendable {
     /// Whether a day is after the last one that every timetable was published for, so that some of its times are those of earlier weeks.
     public func isPast(_ date: Date) -> Bool { last.flatMap { Self.day($0, in: calendar) }.map { days(from: $0, to: date) > 0 } ?? false }
 
-    private func shift(_ date: Date, weeks: Int) -> Date { calendar.date(byAdding: .day, value: weeks * 7, to: date) ?? date }
+    func shift(_ date: Date, weeks: Int) -> Date { calendar.date(byAdding: .day, value: weeks * 7, to: date) ?? date }
 
     /// Where to look for what leaves next: from a time on, and then from the start of each day in the week after it. Each
     /// is looked at for a day. They are apart because the timetable may end between them (`weeksPast`).
-    private func searches(from time: Date) -> [Date] {
+    func searches(from time: Date) -> [Date] {
         [time] + (1 ... 7).compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: time)) }
     }
 
@@ -151,13 +151,13 @@ public final class Timetable: @unchecked Sendable {
         others.map { place.distance(to: $0) * detour / pace }
     }
 
-    private func stops(around c: Coordinate, within meters: Double, limit: Int) -> [wt_place] {
+    func stops(around c: Coordinate, within meters: Double, limit: Int) -> [wt_place] {
         var out = [wt_place](repeating: wt_place(), count: limit)
         let count = Int(wt_stops_near(timetable, c.lat, c.lon, meters, &out, Int32(limit)))
         return Array(out.prefix(count))
     }
 
-    private func stopsToWalkTo(_ c: Coordinate) -> [wt_place] {
+    func stopsToWalkTo(_ c: Coordinate) -> [wt_place] {
         let close = stops(around: c, within: 1000, limit: 60)
         // In the country the next stop can be far. Then walk to the closest few.
         return close.count >= 3 ? close : stops(around: c, within: 5000, limit: 6)
@@ -220,7 +220,7 @@ public final class Timetable: @unchecked Sendable {
         return all.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }
     }
 
-    private func journey(_ j: wt_journey, in r: OpaquePointer, from a: Coordinate, to b: Coordinate, weeks: Int) -> Journey {
+    func journey(_ j: wt_journey, in r: OpaquePointer, from a: Coordinate, to b: Coordinate, weeks: Int) -> Journey {
         func date(_ t: Int64) -> Date { shift(Date(timeIntervalSince1970: TimeInterval(t)), weeks: weeks) }
         let legs = (0 ..< Int(j.legs)).compactMap { n -> Journey.Leg? in
             guard let l = wt_legs(r)?[Int(j.first_leg) + n] else { return nil }
@@ -292,6 +292,6 @@ private extension wt_text {
     var string: String { bytes.map { String(decoding: UnsafeRawBufferPointer(start: $0, count: Int(count)), as: UTF8.self) } ?? "" }
 }
 
-private extension wt_place {
+extension wt_place {
     var coordinate: Coordinate { Coordinate(lat: lat, lon: lon) }
 }
