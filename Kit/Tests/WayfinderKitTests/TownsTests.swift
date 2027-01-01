@@ -25,6 +25,21 @@ import Testing
         #expect(first.name == name && first.kind.group == "place" && first.city.hasSuffix(area))
     }
 
+    @Test(arguments: [("Milan, Italy", "Milano", "Lombardy, Italy"), ("milan italy", "Milano", "Lombardy, Italy"), ("Milan, It", "Milano", "Lombardy, Italy"), ("Milano, Italia", "Milano", "Lombardy, Italy"),
+                      ("Milan, Lombardy", "Milano", "Lombardy, Italy"), ("München, Deutschland", "München", "Bavaria, Germany"), ("Paris, France", "Paris", "France"), ("Paris, Texas", "Paris", "Texas, United States"),
+                      ("London, UK", "London", "United Kingdom"), ("New York, USA", "New York", "United States"), ("hotel in Milan, Italy", "Milano", "Lombardy, Italy")])
+    func findsATownWithItsCountry(_ text: String, _ name: String, _ area: String) throws {
+        let first = try #require(ask(text).first { $0.place.kind.group == "place" }).place
+        #expect(first.name == name && first.city.hasSuffix(area), "\(first.name), \(first.city)")
+    }
+
+    @Test func aCountryDoesNotGetInTheWay() {
+        // No town has this name in Italy, and San Marino is a town itself
+        #expect(ask("Springfield, Italy").isEmpty && towns.search(["san", "marino"], from: nil).first?.hit.place.name.contains("San Marino") == true)
+        // The map's own town stays first
+        #expect(ask("Bologna, Italy").first?.place.name == "Bologna")
+    }
+
     @Test func aTownsOtherNameCanBeTheStartOfItsOwn() throws {
         // A garage in Aosta
         let origin = Coordinate(lat: 45.737, lon: 7.32)

@@ -72,15 +72,37 @@ public final class Towns: Sendable {
                 out.append((town, score))
             }
         }
+        // "Milan, Italy" or "Springfield Illinois"
+        if !out.contains(where: { $0.0.isExact }) {
+            for n in words.indices.dropFirst() {
+                for (id, town) in ask(Words.match(Array(words[..<n]), prefix: false), words[..<n].joined(separator: " "), in: words[n...].joined(separator: " "), from: origin) where town.isExact {
+                    // It may be among the others, as one that isn't exact
+                    if !seen.insert(id).inserted { out.removeAll { $0.0.hit.id == town.hit.id } }
+                    out.append((town, log2(Double(max(town.population, 500))) + 8 - log2(1 + town.hit.distance / 100_000)))
+                }
+            }
+        }
         return out.sorted { $0.1 > $1.1 }.map(\.0)
     }
 
-    private func ask(_ question: String, _ asked: String, from origin: Coordinate?) -> [(Int, Found)] {
+    /// Whether a country or a region in it starts like some text. A country can have its name in English or in its own language,
+    /// or its code, such as "DE".
+    private static func isArea(_ text: String, region: String, country: String) -> Bool {
+        let own = Locale(identifier: Locale.Language(identifier: "und-" + country).maximalIdentifier)
+        let names = [region, countries.localizedString(forRegionCode: country), own.localizedString(forRegionCode: country)].compactMap(\.self)
+        return names.contains { Words.split($0).joined(separator: " ").hasPrefix(text) } || ([country.lowercased()] + (codes[country] ?? [])).contains(text)
+    }
+
+    private static let codes = ["GB": ["uk"], "US": ["usa"]]
+
+    /// - Parameter area: the start of the name of the region or country that the towns have to be in.
+    private func ask(_ question: String, _ asked: String, in area: String? = nil, from origin: Coordinate?) -> [(Int, Found)] {
         let sql = """
             SELECT t.id,t.osm,t.name,t.others,t.kind,t.population,t.lat,t.lon,a.region,a.country
             FROM (SELECT rowid AS id FROM town_fts WHERE town_fts MATCH ? ORDER BY rowid LIMIT 60) f JOIN town t ON t.id=f.id JOIN area a ON a.id=t.area
             """
-        return (try? db.rows(sql, [.text(question)]) { r in
+        return (try? db.rows(sql, [.text(question)]) { r -> (Int, Found)? in
+            if let area, !Self.isArea(area, region: r.text(8), country: r.text(9)) { return nil }
             let c = Coordinate(lat: Double(r.int(6)) / 10000, lon: Double(r.int(7)) / 10000), name = r.text(2), osm = r.text(1)
             let fold = { (s: String) in Words.split(s).joined(separator: " ") }
             let others = r.text(3).split(separator: "\n").map(String.init), isNamed = (" " + fold(name)).contains(" " + asked)
@@ -91,6 +113,6 @@ public final class Towns: Sendable {
                               city: [region, country].filter { !$0.isEmpty }.joined(separator: ", "), weight: log2(Double(r.int(5) + 1)))
             return (r.int(0), Found(hit: Hit(place: place, distance: origin.map { c.distance(to: $0) } ?? 0, why: other.map { "Also called \($0)" } ?? ""),
                                     isExact: fold(name) == asked || other.map { fold($0) == asked } ?? false, population: r.int(5)))
-        }) ?? []
+        })?.compactMap(\.self) ?? []
     }
 }
