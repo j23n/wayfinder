@@ -54,4 +54,4 @@ Off the route by public transport, the watch taps after 20 seconds, but doesn't 
 
 ## Trying it
 
-Two simulators that are a pair (`xcrun simctl pair`) can talk to each other. `-tour` starts a debug build without an iPhone, with the screen that `WAYFINDER_SCREEN` names (`Tour.swift`). Taps can only be felt on a real watch.
+`-tour` starts a debug build without an iPhone, with the screen that `WAYFINDER_SCREEN` names (`Tour.swift`). Taps can only be felt on a real watch, and two simulators that are a pair don't connect to each other, so a trip from the iPhone needs real devices too.
