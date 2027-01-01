@@ -169,7 +169,8 @@ public final class Timetable: @unchecked Sendable {
             let path = UnsafeBufferPointer(start: wt_points(r)?.advanced(by: Int(l.first_point)), count: Int(l.points)).map { Coordinate(lat: $0.lat, lon: $0.lon) }
             return .ride(line: Self.line(l.line, l.line_name, l.kind, l.color), headsign: Self.tidy(l.headsign.string), stops: calls, path: path)
         }
-        return Journey(leave: date(j.leave), arrive: date(j.arrive), legs: legs)
+        // Austria's timetable has the train from Munich to Bologna as three, which end and begin in Kufstein and at the Brenner
+        return Journey(leave: date(j.leave), arrive: date(j.arrive), legs: Timetables.seated(legs))
     }
 
     /// `from` is where the trip begins.

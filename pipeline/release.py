@@ -56,6 +56,7 @@ OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
 LARGE = 150_000_000  # Bytes to download. A larger map is split
+UNLIKELY = 0.8, 1.25  # How a timetable's size may change before the summary names it
 DISK = 4_000_000_000  # The same for its disk space, for the map and its working files, which go once it's built. Lombardy took 3.7 GB
 SPARE = 5_000_000_000  # Bytes of the disk to leave free
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
@@ -80,6 +81,7 @@ class Run:
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.lists = None  # What this run published last
+        self.grown = {}  # The size of each timetable before and now
         self.borders = {}  # The manifests of the maps that this run built
         self.files, self.day = {}, self.today  # The operators' files, and the day that they were cut up for
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
@@ -157,6 +159,12 @@ class Run:
             name = os.path.basename(f["path"])[:-4]
             if name in self.files and not os.path.exists(f["path"]):
                 network.split(self.files[name][0], name, [r], [], self.at("split"), self.day)
+
+    def size_of_timetable(self, title, new, old):
+        """Says it, and keeps it for the summary. It's no problem for check.py, because operators publish more or less at any time."""
+        a, b = (json.load(open(os.path.join(f, "manifest.json")))["sizes"].get("timetable", 0) if f else 0 for f in (old, new))
+        self.grown[title] = a, b
+        self.say(f"{title}: the timetable has {b / 1e6:.1f} MB" + (f", and {a / 1e6:.1f} MB before" if a else ""))
 
     def log(self, r, text):
         with open(self.at("logs", r["id"] + ".txt"), "a") as f:
@@ -314,6 +322,7 @@ class Run:
         feeds = self.read(f"maps/{name}.feeds.json", feeds)  # With what the build found
         soon = time.time() + 86400
         expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
+        self.size_of_timetable(r["name"], new, there)
         problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
         if whole:
             info = self.read(f"maps/{name}/manifest.json", None)
@@ -424,7 +433,9 @@ class Run:
             shutil.rmtree(self.at("build", name), ignore_errors=True)
             self.write(f"maps/{name}.json", goal)
             self.say(f"{title}: built in {(time.time() - began) / 60:.0f} minutes")
-        problems = network.problems(new, old())
+        before = old()
+        self.size_of_timetable(title, new, before)
+        problems = network.problems(new, before)
         for p in problems:
             self.say(f"{title}: {p}", look=True)
         if problems and name not in self.anyway:
@@ -534,6 +545,9 @@ class Run:
             self.drop("split")
 
     def end(self):
+        odd = [f"{title} ({b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before)" for title, (a, b) in sorted(self.grown.items()) if a and not UNLIKELY[0] <= b / a <= UNLIKELY[1]]
+        if odd:
+            self.say(f"The size of these timetables changed a lot: {', '.join(odd)}")
         if self.poor:
             self.say(f"These need another source of timetables, because too many stops have none: {', '.join(x for _, x in sorted(self.poor.items()))}")
         if self.alone:
