@@ -18,7 +18,6 @@ struct DirectionsView: View {
                 // The panel is as high as this, so the rest comes when it's pulled up
                 .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.headHeight = $0 }
                 if let trip = model.trip, trip.mode != .transit {
-                    if !trip.ways.isEmpty { WayBar(trip: trip).padding(.bottom, 12) }
                     StepList(trip: trip)
                 }
             }
@@ -106,6 +105,8 @@ struct DirectionsView: View {
         if let trip = model.trip {
             // By public transport, each way in the card above opens its own page
             if trip.mode == .transit { notes(trip) } else {
+                // It says what the colors on the map mean
+                if !trip.ways.isEmpty { WayBar(trip: trip) }
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Arrive " + Units.time(Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
@@ -455,11 +456,11 @@ struct OptionsRow: View {
     }
 }
 
-/// A bike route's length in the colors of what each part is like, with what they mean.
+/// A bike route's length in the colors of what each part is like, with what they mean. Only for planning: on the way, the
+/// next turn is what matters.
 struct WayBar: View {
     @Environment(AppModel.self) private var model
     let trip: Trip
-    var at = 0.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -469,25 +470,30 @@ struct WayBar: View {
                         Color(hex: Theme.wayHex(w.value)).frame(width: g.size.width * w.length / max(1, trip.meters))
                     }
                 }
-                .overlay(alignment: .leading) { Color(hex: "C9C6BE").frame(width: g.size.width * min(1, at / max(1, trip.meters))) }
             }
             .frame(height: 7)
             .clipShape(.capsule)
             .accessibilityHidden(true)
-            HStack(spacing: 14) {
-                ForEach(WayKind.allCases, id: \.self) { kind in
-                    let meters = trip.ways.filter { $0.value == kind }.reduce(0) { $0 + max(0, $1.to - max($1.from, at)) }
-                    if meters > 5 {
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2).fill(Color(hex: Theme.wayHex(kind))).frame(width: 9, height: 9)
-                            Text(kind.label)
-                            Text(model.settings.units.distance(meters)).foregroundStyle(Theme.muted)
-                        }
-                        .font(.footnote)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    }
+            // In one row where they fit, and otherwise below each other
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { kinds }.font(.footnote)
+                HStack(spacing: 12) { kinds }.font(.caption)
+                Flow(gap: CGSize(width: 14, height: 4)) { kinds }.font(.footnote)
+            }
+        }
+    }
+
+    private var kinds: some View {
+        ForEach(WayKind.allCases, id: \.self) { kind in
+            let meters = trip.ways.filter { $0.value == kind }.reduce(0) { $0 + $1.length }
+            if meters > 5 {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: Theme.wayHex(kind))).frame(width: 9, height: 9)
+                    Text(kind.label)
+                    Text(model.settings.units.distance(meters)).foregroundStyle(Theme.muted)
                 }
+                .lineLimit(1)
+                .fixedSize()
             }
         }
     }

@@ -23,8 +23,9 @@ struct MapLine: Hashable {
     var color: String
     var isDotted: Bool
 
-    /// The part of a trip that's still to come: dots for walking, and a bike's way in the colors of what it's like.
-    static func lines(of trip: Trip, from at: Double) -> [MapLine] {
+    /// The part of a trip that's still to come, with dots for walking.
+    /// - Parameter isPlanning: shows a bike's way in the colors of what it's like.
+    static func lines(of trip: Trip, from at: Double, isPlanning: Bool) -> [MapLine] {
         func line(_ a: Double, _ b: Double, _ color: String, dotted: Bool = false) -> MapLine? {
             let from = max(a, at)
             guard b > from else { return nil }
@@ -37,7 +38,7 @@ struct MapLine: Hashable {
         case .walk: return [line(0, end, Theme.accentHex, dotted: true)].compactMap { $0 }
         case .car: return [line(0, end, Theme.accentHex)].compactMap { $0 }
         case .bike:
-            guard !trip.ways.isEmpty else { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
+            guard isPlanning, !trip.ways.isEmpty else { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
             return trip.ways.compactMap { line($0.from, $0.to, Theme.wayHex($0.value)) }
         case .transit:
             var out: [MapLine?] = [], last = 0.0
