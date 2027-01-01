@@ -3,7 +3,7 @@ import Testing
 @testable import WayfinderKit
 
 /// Valhalla's real answers to a few questions about the maps in TestMaps.
-private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
+func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Answers"))
     let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     func text(_ key: String) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: try #require(all[key])), as: UTF8.self) }
