@@ -194,7 +194,9 @@ def publish(folders, place, say=print):
             info = json.load(open(os.path.join(at, "manifest.json")))
             kind = "networks" if "regions" in info else "maps"
             maps = lists[kind]
-            info.pop("regions", None)  # The list has the country's maps already
+            # The list has the country's maps already, but for those of regions without one
+            beyond = [r for r in info.pop("regions", []) if r["id"] not in {m["info"]["id"] for m in lists["maps"]}]
+            info |= {"regions": beyond} if beyond else {}
             # Apps that can't read this format keep the last map in an older one
             same = lambda m: (m["info"]["id"], m["info"]["format"]) == (info["id"], info["format"])
             files, new, store = {f["path"]: f for m in maps if same(m) for f in m["files"]}, 0, place.of(info["country"])

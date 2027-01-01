@@ -6,6 +6,7 @@
     "world": {"type": "geojson", "data": "http://wayfinder.map/world.json"},
     "heights": {"type": "vector", "tiles": ["http://wayfinder.map/heights/{z}/{x}/{y}.mvt"], "minzoom": 2, "maxzoom": 6},
     "maps": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}},
+    "map-edges": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}},
     "map": {"type": "vector", "tiles": ["http://wayfinder.map/tiles/{z}/{x}/{y}.mvt"], "minzoom": 6, "maxzoom": 14, "attribution": "© OpenStreetMap contributors"},
     "route": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}, "tolerance": 0.1},
     "marks": {"type": "geojson", "data": {"type": "FeatureCollection", "features": []}}
@@ -117,8 +118,8 @@
     {"id": "overlay-hiking-alpine", "type": "line", "source": "map", "source-layer": "hike", "minzoom": 12, "filter": ["all", ["==", ["get", "class"], "path"], [">=", ["get", "hard"], 4]], "layout": {"line-join": "round", "visibility": "none"}, "paint": {"line-color": "#1c4fd8", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 12, 1.1, 15, 2.4, 18, 5], "line-dasharray": [1.2, 1.2]}},
     {"id": "overlay-transit-bus", "type": "line", "source": "map", "source-layer": "transit", "minzoom": 12, "filter": ["==", ["get", "mode"], "bus"], "layout": {"line-join": "round", "visibility": "none"}, "paint": {"line-color": "#4c9a2a", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 12, 0.8, 15, 2.5, 18, 5], "line-opacity": 0.65}},
     {"id": "overlay-transit-rail", "type": "line", "source": "map", "source-layer": "transit", "filter": ["!=", ["get", "mode"], "bus"], "layout": {"line-join": "round", "visibility": "none"}, "paint": {"line-color": ["match", ["get", "mode"], "train", "#2b2f36", "#c2410c"], "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 9, 1.2, 15, 4, 18, 7], "line-opacity": 0.8}},
-    {"id": "map-glow", "type": "line", "source": "maps", "paint": {"line-color": "#1f8a5f", "line-opacity": 0.22, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 9, 10]}},
-    {"id": "map-edge", "type": "line", "source": "maps", "layout": {"line-join": "round"}, "paint": {"line-color": "#1f7a55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 9, 2.5]}},
+    {"id": "map-glow", "type": "line", "source": "map-edges", "paint": {"line-color": "#1f8a5f", "line-opacity": 0.22, "line-width": ["interpolate", ["linear"], ["zoom"], 5, 4, 9, 10]}},
+    {"id": "map-edge", "type": "line", "source": "map-edges", "layout": {"line-join": "round"}, "paint": {"line-color": "#1f7a55", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.5, 9, 2.5]}},
     {"id": "route-casing", "type": "line", "source": "route", "filter": ["!", ["==", ["get", "dots"], true]], "layout": {"line-cap": "round", "line-join": "round"}, "paint": {"line-color": "#ffffff", "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 10, 6.0, 14, 9.0, 17, 16.5, 20, 30.0]}},
     {"id": "route-line", "type": "line", "source": "route", "filter": ["!", ["==", ["get", "dots"], true]], "layout": {"line-cap": "round", "line-join": "round"}, "paint": {"line-color": ["get", "color"], "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 10, 4, 14, 6, 17, 11, 20, 20]}},
     {"id": "route-dots", "type": "line", "source": "route", "filter": ["==", ["get", "dots"], true], "layout": {"line-cap": "round", "line-join": "round"}, "paint": {"line-color": ["get", "color"], "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 10, 3.6, 14, 5.4, 17, 9.9, 20, 18.0], "line-dasharray": [0, 1.6]}},

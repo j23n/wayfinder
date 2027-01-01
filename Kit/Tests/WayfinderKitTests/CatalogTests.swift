@@ -59,6 +59,7 @@ import Testing
         #expect(countries.map { $0.others.map(\.info.name) } == [["Vienna"], ["Île-de-France", "Provence"], ["Abruzzo", "Umbria"]])
         #expect(countries[0].bytes == 0 && countries[2].bytes == 2 * here[0].bytes)
         #expect(MapCountry.all(here: [], others: []).isEmpty)
+        #expect(MapCountry.all(here: here, others: others, more: ["Spain", "Italy"]).map(\.name) == ["Austria", "France", "Italy", "Spain"])
     }
 
     @Test func listsARegionsPartsTogether() throws {

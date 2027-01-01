@@ -636,6 +636,20 @@ class Release(Case):
         self.run_it(anyway=["network-italy"])
         self.assertEqual((made, there() == before), (["roads", "trains", "roads"], False))
 
+        # A country can have one without maps, and then the list says where its regions are
+        shutil.rmtree(self.at("web"))
+        shutil.rmtree(self.at("work"))
+        made.clear()
+        wrong = []
+        self.bad = {"west", "east"}
+        self.run_it()
+        self.assertEqual((made, there()), ([], []))
+        self.run_it(networks=True)
+        self.assertEqual((made, self.built, [r["id"] for r in there()[0]["info"]["regions"]], self.run.counts["published"]), (["roads"], [], ["west", "east"], ["Italy's network"]))
+        self.version = "3"
+        self.run_it(networks=True)
+        self.assertEqual(made, ["roads", "trains"])
+
 
 if __name__ == "__main__":
     unittest.main()
