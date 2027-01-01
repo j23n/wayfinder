@@ -154,24 +154,24 @@ struct TransitSteps: View {
         let guide = going.guide, parts = guide.coming(), now = parts.first
         if let now, let ride = now.ride {
             ForEach(Array(zip(ride.stops, ride.meters).enumerated()).filter { $0.element.1 > guide.progress.at - now.at + 20 }, id: \.offset) { stop in
-                row(clock(stop.element.0.time), "") { Text(stop.element.0.name).font(.body.weight(stop.offset == ride.count ? .semibold : .regular)).lineLimit(2) }
+                row(clock(stop.element.0.time), "") { Text(stop.element.0.name).font(.body.weight(stop.offset == ride.count ? .semibold : .regular)) }
             }
         }
         ForEach(parts.dropFirst()) { part in
             switch part.kind {
-            case .walk(let to, _): row(clock(part.start), Units.duration(part.seconds)) { Text("Walk to " + to).font(.body.weight(.semibold)).lineLimit(2) }
-            case .change(let ride): row(clock(part.start), Units.duration(part.seconds)) { Text("Change to the " + ride.line.sign).font(.body.weight(.semibold)).lineLimit(2) }
+            case .walk(let to, _): row(clock(part.start), Units.duration(part.seconds)) { Text("Walk to " + to).font(.body.weight(.semibold)) }
+            case .change(let ride): row(clock(part.start), Units.duration(part.seconds)) { Text("Change to the " + ride.line.sign).font(.body.weight(.semibold)) }
             case .ride(let ride):
                 row(clock(part.start), "Get off at \(ride.stops.last?.name ?? ""), \(clock(ride.end))") {
                     HStack(spacing: 6) {
                         LineBadge(line: ride.line)
-                        Text(ride.headsign).font(.body.weight(.semibold)).lineLimit(1)
+                        Text(ride.headsign).font(.body.weight(.semibold))
                     }
                 }
-            case .stop(_, let name): row(clock(part.start), "") { Text(name).font(.body.weight(.semibold)).lineLimit(2) }
+            case .stop(_, let name): row(clock(part.start), "") { Text(name).font(.body.weight(.semibold)) }
             }
         }
-        if let arrive = parts.last?.end ?? guide.trip.arrive { row(clock(arrive), "") { Text("Arrive at " + going.spot.name).font(.body.weight(.semibold)).lineLimit(2) } }
+        if let arrive = parts.last?.end ?? guide.trip.arrive { row(clock(arrive), "") { Text("Arrive at " + going.spot.name).font(.body.weight(.semibold)) } }
     }
 
     private func clock(_ time: Date) -> String { Units.clock(time, in: going.zone) }
@@ -181,7 +181,7 @@ struct TransitSteps: View {
             Text(time).font(.footnote).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 38, alignment: .leading)
             VStack(alignment: .leading, spacing: 0) {
                 title()
-                if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(Theme.muted).lineLimit(2) }
+                if !note.isEmpty { Text(note).font(.footnote).foregroundStyle(Theme.muted) }
             }
         }
         .accessibilityElement(children: .combine)
