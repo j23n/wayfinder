@@ -116,15 +116,22 @@ extension MapSearch {
         func away(_ c: Coordinate) -> Double { towns.flatMap(\.places).map { $0.coordinate.distance(to: c) }.min() ?? c.distance(to: origin) }
         func hit(_ p: Place) -> Hit { Hit(place: p, distance: p.coordinate.distance(to: origin), why: "") }
 
+        /// "Piazza Verdi" is clear when Piazza Giuseppe Verdi is the town's only street with these words.
+        func isOnlyStreet(_ words: [String], after part: Int) -> Bool {
+            let streets = maps.flatMap { map in map.places(inRows: map.named(words, inName: true, count: 50) { -away($1) }.map(\.row)) }
+                .filter { $0.kindID == "street" && town(of: $0.city, $0.coordinate, after: part) != nil }.map { Words.split($0.name) }
+            return Set(streets).count == 1 && Set(words).isSubset(of: streets[0])
+        }
+
         for (i, part) in parts.enumerated() {
-            var best: (place: Place, rank: (Int, Int, Int, Double))?
+            var best: (place: Place, street: [String], rank: (Int, Int, Int, Double))?
             for house in Address.houses(part) {
                 let street = house.street.joined(separator: " ") + " "
                 for (n, number) in house.numbers.enumerated() {
                     for p in maps.flatMap({ $0.addresses(number, on: house.street) }) {
                         guard let t = town(of: p.city, p.coordinate, after: i) else { continue }
                         let rank = (t, Words.split(p.name).joined(separator: " ").hasPrefix(street) ? 0 : 1, n, away(p.coordinate))
-                        if best.map({ rank < $0.rank }) ?? true { best = (p, rank) }
+                        if best.map({ rank < $0.rank }) ?? true { best = (p, house.street, rank) }
                     }
                 }
             }
@@ -133,7 +140,7 @@ extension MapSearch {
             let there = i == 0 ? nil : maps.lazy.compactMap { map in
                 map.named(parts[0], inName: true, count: 1) { -$1.distance(to: best.place.coordinate) }.first.flatMap { $0.coordinate.distance(to: best.place.coordinate) < 150 ? map.places(inRows: [$0.row]).first : nil }
             }.first
-            return (hit(there ?? best.place), best.rank.1 == 0 && !towns.isEmpty)
+            return (hit(there ?? best.place), !towns.isEmpty && (best.rank.1 == 0 || isOnlyStreet(best.street, after: i)))
         }
 
         // No such house on the map: a place or a street with the name

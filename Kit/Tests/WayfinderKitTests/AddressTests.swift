@@ -48,6 +48,12 @@ import Testing
         #expect(place("84220 Gordes, France")?.kindID == "place:village")
     }
 
+    /// People leave out first names. That's clear while no other street in the town has the words, too.
+    @Test func findsAStreetByItsShortName() {
+        #expect(place("Piazza Verdi 1, 40126 Bologna")?.name == "Piazza Giuseppe Verdi 1")
+        #expect(place("Via San 1, 40126 Bologna") == nil)
+    }
+
     /// A wrong place is worse than a search.
     @Test(arguments: ["Via Roma 5, 50123 Firenze, Italy", "Via Zamboni 33, 84220 Gordes, France", "Via Zamboni 9999, 40126 Bologna, Italy", "Via Zzyzx 1, 40126 Bologna", "Somewhere", "café, Bologna"])
     func isSilentWhenItIsNotClear(_ text: String) {
