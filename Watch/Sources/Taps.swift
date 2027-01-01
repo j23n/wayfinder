@@ -24,20 +24,20 @@ final class Taps: NSObject, UNUserNotificationCenterDelegate {
 
     /// Each notification takes the place of the last one. It needs an ID of its own: with the same one, the watch changes the
     /// old notification without a tap.
-    func notify(_ prompt: Wrist.Prompt) {
+    func notify(_ prompt: Guide.Prompt) {
         clear()
         add(prompt, as: UUID().uuidString)
     }
 
     /// Shows prompts at their times, even when the app doesn't run then. They take the place of the ones that were planned.
-    func plan(_ prompts: [(prompt: Wrist.Prompt, time: Date)]) {
+    func plan(_ prompts: [(prompt: Guide.Prompt, time: Date)]) {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         for (prompt, time) in prompts {
             add(prompt, as: UUID().uuidString, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, time.timeIntervalSinceNow), repeats: false))
         }
     }
 
-    private func add(_ prompt: Wrist.Prompt, as id: String, trigger: UNNotificationTrigger? = nil) {
+    private func add(_ prompt: Guide.Prompt, as id: String, trigger: UNNotificationTrigger? = nil) {
         let content = UNMutableNotificationContent()
         (content.title, content.body) = (prompt.title, prompt.text)
         content.sound = .default

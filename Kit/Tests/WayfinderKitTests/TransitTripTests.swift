@@ -164,30 +164,41 @@ import Testing
         let late = g.coming(at: at(33))
         // Four minutes later to Termini, and then the next line A, three minutes later
         #expect(late.map(\.start) == [34, 44, 48, 55].map(at) && late.last?.end == at(63))
+        #expect(g.expected(at: at(33)).map(\.start) == [22, 34, 44, 48, 55].map(at) && g.arrival(at: at(33)) == at(63))
         #expect(late.first?.ride?.stops.map(\.time) == [34, 36, 40, 44].map(at) && late.first?.ride?.later == [at(38)])
-        #expect(Wrist.Prompt(.getOff(b), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Termini, 9:44. Then change to the A.")
-        #expect(Wrist.Prompt(.getOff(a), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Ottaviano, 9:55")
+        #expect(Guide.Prompt(.getOff(b), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Termini, 9:44. Then change to the A.")
+        #expect(Guide.Prompt(.getOff(a), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Ottaviano, 9:55")
+    }
+
+    /// The time of the arrival stays while someone walks about as fast as planned.
+    @Test func keepsTheArrival() {
+        var g = Guide(trip())
+        for minutes in [24.0, 24.5, 25] { _ = g.update(east(145), time: at(minutes)) }
+        #expect(g.coming(at: at(24.5)).first?.end == at(30) && g.arrival(at: at(24.5)) == at(60))
+        for (meters, minutes) in [(590.0, 29.0), (2000, 33), (4300, 39), (6500, 50), (8100, 53.5)] { _ = g.update(east(meters), time: at(minutes)) }
+        #expect(g.arrival(at: at(53.5)) == at(60) && g.arrival(at: at(58)) != at(60))
     }
 
     /// What the watch taps for, and what it says then.
     @Test func tapsToGetOnAndOff() throws {
-        var g = Guide(trip()), cues: [String] = [], prompts: [Wrist.Prompt] = []
+        var g = Guide(trip()), cues: [String] = [], prompts: [Guide.Prompt] = []
         let rome = try #require(TimeZone(identifier: "Europe/Rome"))
         for (meters, minutes) in [(145.0, 24.0), (190, 24.5), (210, 25), (590, 28), (700, 31), (2000, 33), (3700, 37), (4820, 41), (4895, 43), (5500, 46), (6100, 48), (8100, 54), (8600, 60)] {
             _ = g.update(east(meters), time: at(minutes))
             guard let cue = g.cue else { continue }
-            prompts.append(Wrist.Prompt(cue, in: g, to: "Museum", zone: rome, now: at(minutes)))
+            prompts.append(Guide.Prompt(cue, in: g, to: "Museum", zone: rome, now: at(minutes)))
             switch cue {
             case .turn(let step): cues.append(step.text)
             case .getOn(let ride): cues.append("on " + ride.line.sign)
             case .getOff(let ride): cues.append("off " + ride.line.sign)
+            case .offRoute: cues.append("off the route")
             case .arrived: cues.append("arrived")
             }
         }
         #expect(cues == ["Turn right onto Via Nova", "on B", "off B", "on A", "off A", "arrived"])
         #expect(prompts.map(\.title) == ["Turn right now", "Take the B", "Get off at the next stop", "Take the A", "Get off at the next stop", "You have arrived"])
         // Whoever is there too late gets the time of the next one
-        #expect(Wrist.Prompt(.getOn(b), in: g, to: "Museum", zone: rome, now: at(33)).text == "towards Rebibbia, at 9:34")
+        #expect(Guide.Prompt(.getOn(b), in: g, to: "Museum", zone: rome, now: at(33)).text == "towards Rebibbia, at 9:34")
         #expect(prompts[1].text == "towards Rebibbia, at 9:30" && prompts[2].text == "Termini, 9:40. Then change to the A." && prompts[4].text == "Ottaviano, 9:52")
     }
 
@@ -255,7 +266,9 @@ import Testing
         var g = Guide(trip())
         _ = g.update(east(590), time: at(28))
         _ = g.update(east(1000), time: at(31))
-        for i in 0 ..< 10 { _ = g.update(east(1500).moved(900, bearing: 0), time: at(32 + Double(i) / 5)) }
+        var said: [String] = []
+        for i in 0 ..< 10 { g.update(east(1500).moved(900, bearing: 0), time: at(32 + Double(i) / 5)).map { said.append($0) } }
+        #expect(said == ["You are off the route"])
         #expect(g.progress.isOff && g.tick(at(34)) == nil && g.progress.isOff)
         // Without any position, only the timetable is left
         _ = g.tick(at(35))

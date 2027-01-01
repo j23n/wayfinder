@@ -80,6 +80,7 @@ final class AppModel {
     let community: Community
     let location: LocationService
     let voice = Voice()
+    private let notices: Notices
     let engine = DirectionsEngine()
 
     private(set) var stack: [Screen] = [.home]
@@ -112,6 +113,7 @@ final class AppModel {
         community = Community(file: support.appending(path: "community.json"))
         self.location = location
         voice.isOn = settings.isVoiceOn
+        notices = Notices(isLive: location.isLive)
         area = library.pack(settings.area) ?? library.packs.first
         size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
@@ -1411,7 +1413,10 @@ final class AppModel {
         // A hike takes hours, and the voice says when the person leaves the trail. So the screen may turn off
         UIApplication.shared.isIdleTimerDisabled = !trip.isTrail
         clock = isPreview ? trip.leave ?? Date() : Date()
-        if trip.mode == .transit, !isPreview { keepTime() }
+        if trip.mode == .transit, !isPreview {
+            keepTime()
+            notices.ask()
+        }
         if isPreview {
             location.isPreview = true
             runPreview()
@@ -1428,6 +1433,7 @@ final class AppModel {
         ticking?.cancel()
         ticking = nil
         guide = nil
+        notices.clear()
         follows = false
         isOverview = false
         location.isPreview = false
@@ -1445,6 +1451,7 @@ final class AppModel {
         if !isPreview { clock = Date() }
         g.skip(time: clock)
         guide = g
+        prompt(g)
         lastAt = g.progress.at
         if isPreview {
             setClock()
@@ -1507,6 +1514,7 @@ final class AppModel {
         let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed, time: clock)
         guide = g
         if let text { voice.say(text) }
+        prompt(g)
         if g.progress.hasArrived || g.progress.stop != nil { size = .small }
         if g.needsNewRoute, !isAskingAgain { newRoute(from: c, heading: fix.course >= 0 ? fix.course : nil) }
         ride(after: 1)
@@ -1608,6 +1616,17 @@ final class AppModel {
         clock = max(came, ride.start.addingTimeInterval(-120))
     }
 
+    /// By public transport, the phone is often in a pocket and its voice off. So the prompts also come as notifications.
+    private func prompt(_ g: Guide) {
+        guard g.trip.mode == .transit, !isPreview else { return }
+        let name = destination.map(title) ?? ""
+        switch g.cue {
+        case .getOn, .getOff, .offRoute: if let cue = g.cue { notices.show(Guide.Prompt(cue, in: g, to: name, zone: zone, now: clock), isQuiet: voice.isOn) }
+        case .turn, .arrived, nil: break
+        }
+        notices.plan(g.getOffPrompts.map { (Guide.Prompt(.getOff($0.ride), in: g, to: name, zone: zone, now: clock), $0.time) })
+    }
+
     /// Keeps the minutes until a departure right, and goes on by the timetable where no position comes.
     private func keepTime() {
         ticking?.cancel()
@@ -1621,6 +1640,7 @@ final class AppModel {
                 lastAt = before
                 guide = g
                 if let text { voice.say(text) }
+                prompt(g)
                 ride(after: 1)
             }
         }

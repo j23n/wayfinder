@@ -31,12 +31,12 @@ import Testing
     /// Each turn taps the wrist once, and the last tap is the arrival.
     @Test func tapsAtEachTurn() throws {
         let trip = try trip("walk", .walk)
-        var guide = Guide(trip), cues: [Guide.Cue] = [], prompts: [Wrist.Prompt] = []
+        var guide = Guide(trip), cues: [Guide.Cue] = [], prompts: [Guide.Prompt] = []
         for at in stride(from: 0, through: trip.meters, by: 1.4) {
             _ = guide.update(trip.path.point(at: at), speed: 1.4)
             guard let cue = guide.cue else { continue }
             cues.append(cue)
-            prompts.append(Wrist.Prompt(cue, in: guide, to: "Giardini Margherita"))
+            prompts.append(Guide.Prompt(cue, in: guide, to: "Giardini Margherita"))
         }
         let turns = trip.steps.dropFirst().filter { $0.sign != .arrive }.map { Guide.Cue.turn($0) }
         #expect(cues == turns + [.arrived])

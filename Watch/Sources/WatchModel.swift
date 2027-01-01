@@ -186,7 +186,6 @@ final class WatchModel {
     private(set) var isAskingAgain = false
     private var askedAgainAt: Date?
     private var saidOff = false
-    private var offSince: Date?
     private var ticking: Task<Void, Never>?
     /// When the system shows the prompts to get off, if the app can't.
     private var planned: [Date] = []
@@ -238,7 +237,6 @@ final class WatchModel {
         back = nil
         askedAgainAt = nil
         saidOff = false
-        offSince = nil
     }
 
     private func moved(_ fix: CLLocation) {
@@ -251,17 +249,7 @@ final class WatchModel {
         plan()
         guard guide.progress.isOff else { forgetOff(); return }
         back = guide.wayBack(from: here)
-        if guide.trip.mode == .transit { sayOff() }
         if guide.needsNewRoute { newRoute(from: here, heading: fix.course >= 0 ? fix.course : nil) }
-    }
-
-    /// By public transport, no new trip comes on its own. Between high houses a position can be wrong for a moment, so this waits.
-    private func sayOff() {
-        let since = offSince ?? Date()
-        offSince = since
-        guard !saidOff, since.timeIntervalSinceNow < -20 else { return }
-        saidOff = true
-        tap(.failure, .offTransit)
     }
 
     /// Goes on by the timetable where no position comes, as in a tunnel.
@@ -288,12 +276,12 @@ final class WatchModel {
         guard next.count != planned.count || zip(next, planned).contains(where: { abs($0.time.timeIntervalSince($1)) > 15 }) else { return }
         planned = next.map(\.time)
         taps.plan(going.map { going in
-            next.map { (Wrist.Prompt(.getOff($0.ride), in: going.guide, to: going.spot.name, zone: going.zone), $0.time.addingTimeInterval(15)) }
+            next.map { (Guide.Prompt(.getOff($0.ride), in: going.guide, to: going.spot.name, zone: going.zone), $0.time.addingTimeInterval(15)) }
         } ?? [])
     }
 
     private func tap(_ cue: Guide.Cue, in going: Going) {
-        let prompt = Wrist.Prompt(cue, in: going.guide, to: going.spot.name, zone: going.zone)
+        let prompt = Guide.Prompt(cue, in: going.guide, to: going.spot.name, zone: going.zone)
         switch cue {
         case .turn(let step):
             tap(step.sign.side == .left ? .navigationLeftTurn : step.sign.side == .right ? .navigationRightTurn : .navigationGenericManeuver, prompt)
@@ -304,6 +292,7 @@ final class WatchModel {
         case .getOff:
             turn = nil
             tap(.notification, prompt)
+        case .offRoute: tap(.failure, prompt)
         case .arrived:
             turn = nil
             tap(.success, prompt)
@@ -311,7 +300,7 @@ final class WatchModel {
         }
     }
 
-    private func tap(_ haptic: WKHapticType, _ prompt: Wrist.Prompt) {
+    private func tap(_ haptic: WKHapticType, _ prompt: Guide.Prompt) {
         if isActive { taps.play(haptic) } else { taps.notify(prompt) }
     }
 
@@ -338,7 +327,7 @@ final class WatchModel {
                 let guide = Guide(trip, units: units)
                 going = Going(guide: guide, spot: old.spot)
                 forgetOff()
-                tap(.navigationGenericManeuver, Wrist.Prompt(newRoute: guide))
+                tap(.navigationGenericManeuver, Guide.Prompt(newRoute: guide))
             } else if !saidOff {
                 saidOff = true
                 tap(.failure, .offRoute)
