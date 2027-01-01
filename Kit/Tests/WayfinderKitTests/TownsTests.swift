@@ -18,7 +18,7 @@ import Testing
         return towns.add(to: bologna.places.search(text, from: origin), asked: text, reading: bologna.places.read(text), from: origin, outside: [bologna.info])
     }
 
-    @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Munich", "München", "Bavaria, Germany"),
+    @Test(arguments: [("Firenze", "Firenze", "Tuscany, Italy"), ("florence", "Firenze", "Tuscany, Italy"), ("münchen", "München", "Bavaria, Germany"), ("Gießen", "Gießen", "Hesse, Germany"), ("giessen", "Gießen", "Hesse, Germany"), ("Munich", "München", "Bavaria, Germany"),
                       ("new york", "New York", "United States"), ("東京", "Tokyo", "Japan"), ("Tokio", "Tokyo", "Japan")])
     func findsTownsFarAway(_ text: String, _ name: String, _ area: String) throws {
         let first = try #require(ask(text).first).place

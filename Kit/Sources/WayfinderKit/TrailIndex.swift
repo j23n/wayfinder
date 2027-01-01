@@ -72,8 +72,7 @@ public final class TrailIndex: Sendable {
 
     /// The ones with all the words. The last word may not be finished.
     func named(_ words: [String], _ filter: TrailFilter) -> [Candidate] {
-        let asked = words.enumerated().map { i, w in "\"\(w)\"" + (i == words.count - 1 ? "*" : "") }.joined(separator: " ")
-        return candidates("trail_fts f JOIN trail t ON t.n=f.rowid WHERE trail_fts MATCH ?" + Self.isBike(filter), [.text(asked)])
+        candidates("trail_fts f JOIN trail t ON t.n=f.rowid WHERE trail_fts MATCH ?" + Self.isBike(filter), [.text(Words.match(words, prefix: true))])
     }
 }
 
