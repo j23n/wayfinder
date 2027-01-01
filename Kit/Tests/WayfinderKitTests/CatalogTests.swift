@@ -17,6 +17,13 @@ import Testing
         #expect(found == [try map()])
     }
 
+    @Test func aRegionTakesThePlaceOfAnOldCity() throws {
+        #expect(try read(map("bologna", format: Pack.format - 1), map("emilia")).map(\.id) == ["emilia"])
+        var far = try map("sicily")
+        far.info.bbox = [12, 36, 16, 39]
+        #expect(try read(map("bologna", format: Pack.format - 1), far).count == 2)
+    }
+
     @Test(arguments: ["../map.mbtiles", "/map.mbtiles", "timetable//tt.bin", "timetable/..", ".hidden", ""])
     func leavesOutNamesThatLeadElsewhere(_ path: String) throws {
         #expect(try read(map(path: path)).isEmpty)

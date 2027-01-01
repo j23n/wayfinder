@@ -61,6 +61,9 @@ public struct Catalog: Codable, Hashable, Sendable {
                 if let other = best[map.id], !map.isNewer(than: other.info) { continue }
                 best[map.id] = map
             }
+            // The first maps were of single cities, in an older format. The maps of whole regions take their place
+            let current = best.values.filter { $0.info.format == format }
+            best = best.filter { _, map in map.info.format == format || !current.contains { $0.info.contains(map.info.start.coordinate) } }
             return best.values.sorted { ($0.info.country, $0.info.name) < ($1.info.country, $1.info.name) }
         }
         let list = try JSONDecoder().decode(List.self, from: json)
