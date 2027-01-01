@@ -49,6 +49,7 @@ REPEAT = 60  # Days that a file has to last. One that ends before gets its last 
 DOUBLE = 0.95  # Of a file's departures that are in others too. Of what is left, versions.py finds the lines that are there twice
 SECOND = "_nap-"  # In the names of files that aren't from Transitous
 LACKING = 0.2  # Of a region's stops. With more than that without a timetable on a day, it needs another source
+FEW = 0.1  # Of a map's trips. Who has fewer doesn't decide until when its timetable is good
 APART = 1_000_000  # More seconds than any day has, so that no departure is like one on another day
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
@@ -269,6 +270,44 @@ def going_on(blocks, edges, on, calls, stations):
     return out
 
 
+def station_of(stations):
+    """What gives the station of a stop, a platform or an entrance. `stations` has what each is part of."""
+    def whole(stop):
+        for _ in range(4):  # An area of a platform of a station, and no more than that in a file with a circle
+            if not stations.get(stop):
+                break
+            stop = stations[stop]
+        return stop
+    return whole
+
+
+def cut_stops(t, work, needs):
+    """Writes the stops of each region's trips, with all of their stations, and the ways between them. Without this, each of
+    Germany's 68 regions has all of its 500,000 stops. `needs` gives a stop's regions, as bits."""
+    for table, ends in (("stops.txt", ("stop_id",)), ("transfers.txt", ("from_stop_id", "to_stop_id")), ("pathways.txt", ("from_stop_id", "to_stop_id"))):
+        if table not in t.names:
+            continue
+        head, rows = t.rows(table)
+        ends = [head.index(x) for x in ends if x in head]
+        files = {k: open(os.path.join(f, table), "w", newline="", encoding="utf-8") for k, f in work.items()}
+        try:
+            writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
+            for w in writers.values():
+                w.writerow(head)
+            for r in rows:
+                bits = -1
+                for i in ends:
+                    if r[i]:  # Some changes are between two trips, without a stop
+                        bits &= needs(r[i])
+                if bits:
+                    for k, w in writers.items():
+                        if bits >> k & 1:
+                            w.writerow(r)
+        finally:
+            for f in files.values():
+                f.close()
+
+
 def split(path, name, regions, out, today, only=None, bend=BEND):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
     out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
@@ -390,6 +429,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         # A way is a network, its line, its stops and their times. Ways with the same network and stops are in one group,
         # trains only when they have the same times too
         ways, way_of, groups, patterns, now = {}, {}, {}, {}, [None, [], []]
+        whole = station_of(stations)
+        called_at = collections.defaultdict(int)  # The regions whose trips call at a station
 
         def end_trip():
             trip, stops, minutes = now
@@ -410,6 +451,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             if r[b] in spots:
                 now[1].append(r[b])
                 now[2].append(seconds(r[go]) // 60 if r[go] else -1)
+            called_at[whole(r[b])] |= bits
             for k in used if ones(bits) > 1 else (bits.bit_length() - 1,):
                 if bits >> k & 1:
                     writers[k].writerow(r)
@@ -439,7 +481,8 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             f.close()
 
         # The other tables
-        others = ["agency.txt", "stops.txt", "levels.txt", "pathways.txt", "frequencies.txt", "transfers.txt", "feed_info.txt"]
+        cut_stops(t, work, lambda stop: called_at.get(whole(stop), 0))
+        others = ["agency.txt", "levels.txt", "frequencies.txt", "feed_info.txt"]
         if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
@@ -496,11 +539,16 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             with zipfile.ZipFile(target + ".zip.new", "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
                 for x in sorted(os.listdir(work[k])):
                     z.write(os.path.join(work[k], x), x)
+            shutil.rmtree(work[k])  # Each region has all of a country's stops, which is gigabytes for Germany's
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
-            again = repeated or (today + REPEAT * DAY if any(x.startswith(tuple(f"{y}:" for y in apart)) for x in services[k]) else None)
-            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
+            # The app says that the times are those of earlier weeks, and that for the whole map. So a small operator's end doesn't count, but a metro's does
+            late = {s: n for s, n in services[k].items() if s.startswith(tuple(f"{x}:" for x in apart))}
+            count = lambda some: sum(per_day(some, on)[:SOON])
+            skipped = set(late) if count(late) < FEW * count(services[k]) and not any(s.startswith("metro") for s in late) else set()
+            again = repeated or (today + REPEAT * DAY if late and not skipped else None)
+            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k] if x not in skipped)]).isoformat(),
                     "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
             its = list(networks[k])
@@ -793,7 +841,7 @@ def choose(folder, say=print):
     feeds = []
     for info, n in out:
         # The app looks a week back once a file has ended, and that for all of them. So only what makes up most trips counts
-        minor = before > 0 and before >= 0.9 * total
+        minor = before > 0 and before >= (1 - FEW) * total
         before += n
         who = info["agencies"] or [info["feed"]]
         name = ", ".join(who[:3]) if len(who) < 4 else f"{who[0]}, {who[1]} and {len(who) - 2} more"
