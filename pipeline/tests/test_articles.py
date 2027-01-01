@@ -106,9 +106,13 @@ class Articles(unittest.TestCase):
             ("fr", "Découvert par l' astronome (en) à l' observatoire au XII e siècle, 158 e brigade.", "Découvert par l'astronome à l'observatoire au XIIe siècle, 158e brigade."),
             ("fr", "Il a 10 et 20 m 2, jusqu' à 3.", "Il a 10 et 20 m², jusqu'à 3."),
             ("it", "Dell' Asinelli, un po' di 10 e 20 anni all' ombra.", "Dell'Asinelli, un po' di 10 e 20 anni all'ombra."),
+            ("it", "È ricca di opere d'arte.Sul lato c'è la S.p.A. Rossi.", "È ricca di opere d'arte. Sul lato c'è la S.p.A. Rossi."),
+            ("en", "Cairanne (French pronunciation: [ kɛʁan ]; Provençal: Cairana) is a town.", "Cairanne (Provençal: Cairana) is a town."),
+            ("en", "Bologna ( , , Italian: [boˈloɲɲa] ; Emilian: Bulåggna [buˈlʌɲːa]; Latin: Bononia) is a city.", "Bologna (Emilian: Bulåggna; Latin: Bononia) is a city."),
+            ("en", "Gordes (French pronunciation: [ɡɔʁd]) is old. It reads M AGRIPPA [L F COS].", "Gordes is old. It reads M AGRIPPA [L F COS]."),
             ("en", "The Bolognesi' towers (pronounced ), 5 e.", "The Bolognesi' towers, 5 e.")):
             self.assertEqual(articles.tidy(before, lang), after)
-        page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
+        page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("44°29′37″N 11°20′56″E"), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
         self.assertEqual(articles.text_of(page, "fr"), [{"p": "Un village."}])
 
     def test_builds_a_map(self):

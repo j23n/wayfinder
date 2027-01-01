@@ -49,10 +49,10 @@ AGENT = "OfflineMapBuilder/1.0 (Python urllib)"
 LANGUAGES = {"Austria": ["de"], "France": ["fr"], "Germany": ["de"], "Italy": ["it"], "Switzerland": ["de", "fr", "it"]}
 # Sections that only list sources and other pages. The names are the usual ones in each Wikipedia
 SKIP = {name.lower() for name in (
-    "References", "Notes", "Notes and references", "References and notes", "Footnotes", "Citations", "Sources", "Works cited", "Bibliography", "Further reading", "External links", "See also", "Gallery",
+    "References", "Notes", "Notes and references", "References and notes", "Footnotes", "Citations", "Sources", "Works cited", "Bibliography", "Further reading", "External links", "See also", "Gallery", "Links", "References and sources", "Sources and references", "Reference books", "Selected literature",
     "Note", "Bibliografia", "Voci correlate", "Altri progetti", "Collegamenti esterni", "Riferimenti", "Fonti", "Annotazioni", "Esplicative", "Bibliografiche", "Galleria d'immagini", "Galleria fotografica",
     "Notes et références", "Références", "Voir aussi", "Annexes", "Bibliographie", "Articles connexes", "Liens externes", "Lien externe", "Pour approfondir", "Galerie", "Galerie de photos",
-    "Publication originale", "Liens internes", "Références externes", "Source, notes et références", "Sources et références", "Notes, sources et références",
+    "Publication originale", "Liens internes", "Références externes", "Source, notes et références", "Sources, notes et références", "Sources et références", "Notes, sources et références",
     "Einzelnachweise", "Weblinks", "Literatur", "Siehe auch", "Anmerkungen", "Quellen", "Fußnoten", "Belege", "Bilder", "Galerie", "Bildergalerie",
     "Referencias", "Véase también", "Enlaces externos", "Notas", "Bibliografía", "Referências", "Ver também", "Ligações externas", "Zie ook", "Externe links", "Referenties", "Bronnen")}
 
@@ -277,6 +277,12 @@ def target(url, lang):
     return urllib.parse.unquote(found[1]).replace("_", " ") if found else None
 
 
+IPA = "ɐɑɒæɓʙβɔɕɖɗðəɘɚɛɜɞɟɡɢɠɣɤɥɦɧħɨɪɫɬɭɮʟɱɯɰŋɲɳɴɵøɸœɶɹɺɻɽɾʀʁʂʃʈʉʊʋʌʍʎʏʐʑʒʔʕθχˈˌːˑ̩̯̃"
+# "French pronunciation: [aviɲɔ̃]", "locally [aviˈɲun]", "Italian: [boˈloɲɲa]". Roman inscriptions have square brackets too
+SOUND = re.compile(rf"(?:(?:[A-Z][\w-]+ )?(?:local(?:ly)? )?(?:pronunciation|pronounced|IPA):? ?\[[^\]]*\]|(?:[A-Z][a-zé]+: ?|locally )?\[[^\]]*[{IPA}][^\]]*\])(?: ⓘ)?")
+COORDINATES = re.compile(r"(?:Coordinates:?|[\d\s°′″'\".,;:/()NSEWO\ufeff−–-])+")
+
+
 def tidy(text, lang=""):
     """Without the marks of notes, and what a left out sound or a script leaves behind. Wikimedia puts a space around small
     letters and before a link."""
@@ -288,9 +294,13 @@ def tidy(text, lang=""):
     if lang in ("fr", "it"):
         text = re.sub(r"\b([cdjlmnst]|\w*qu|\w*ll|\w*un|quest|sant|aujourd)(['’]) (?=\w)", r"\1\2", text, flags=re.I)  # l' astronome, but un po' di
     text = re.sub(r"(\d (?:k|c|m|d|h)?m) ([23])\b", lambda m: m[1] + "²³"[int(m[2]) - 2], text)
+    text = re.sub(r"(?<=[a-zà-ÿ]{2})([.!?])(?=[A-ZÀ-Ý][a-zà-ÿ])", r"\1 ", text)  # opere d'arte.Sul lato
+    text = SOUND.sub("", text)
     text = re.sub(r"\((?:pronounced|\s*[;,:]\s*)+", "(", text)
+    text = re.sub(r"(?:\s*[;,:])+\s*\)", ")", text)
+    text = re.sub(r"(?:\s*;)+(?=\s*;)", "", text)
     text = re.sub(r"\s*\(\s*\)", "", text)
-    return re.sub(r" ([,.)])(?=\s|$)", r"\1", text).strip()
+    return re.sub(r" ([,.)])(?=\s|$)" if lang == "fr" else r" ([,.;:)])(?=\s|$)", r"\1", text).strip()
 
 
 def words(node, lang):
@@ -311,7 +321,7 @@ def text_of(article, lang):
 
     def add(kind, node):
         text, links = words(node, lang)
-        if text and "{\\displaystyle" not in text:  # A formula's code
+        if text and "{\\displaystyle" not in text and not COORDINATES.fullmatch(text):  # A formula's code
             out.append({kind: text, **({"l": links} if links else {})})
 
     def walk(node, depth):
