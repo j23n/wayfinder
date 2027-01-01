@@ -58,6 +58,8 @@ struct CameraMove: Equatable {
         case none
         /// To a point. Without a zoom, only as close as is needed to see it well.
         case go(Coordinate, zoom: Double?)
+        /// Only as far as a place's card needs, so that it doesn't cover the point. Mostly nowhere.
+        case uncover(Coordinate)
         /// So that all points fit next to the panel.
         case show([Coordinate], maxZoom: Double)
         /// With the person on their way: turned in their direction, and seen from behind.

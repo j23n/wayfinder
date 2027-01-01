@@ -32,10 +32,10 @@ struct AddTypeView: View {
                         Button { query = "" } label: { Image(systemName: "xmark").foregroundStyle(Theme.muted).frame(width: 40, height: 44).contentShape(.rect) }.accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 4)
+                .padding(.leading, 16)
+                .padding(.trailing, 6)
                 .frame(minHeight: 46)
-                .background(Theme.soft, in: .rect(cornerRadius: 12))
+                .background(Theme.soft, in: .capsule)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 4)
