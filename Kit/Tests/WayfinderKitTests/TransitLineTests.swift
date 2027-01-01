@@ -78,6 +78,10 @@ struct TransitLineTests {
         let keys = try t.lines(near: stop, within: 150).map { try #require($0.line.key) }
         let services = try keys.map { try #require(t.line($0)) }.compactMap { t.service(of: $0, way: 0, at: now, in: zone) }
         #expect(services.contains { $0.minutes != nil } && services.allSatisfy { $0.first <= $0.last })
+        // None of its trips gets to this end
+        var bus = try #require(keys.compactMap(t.line).first { t.service(of: $0, way: 0, at: now, in: zone) != nil })
+        bus.ways[0].stops.append(.init(name: "Xyz", coordinate: Coordinate(lat: 46, lon: 12)))
+        #expect(t.service(of: bus, way: 0, at: now, in: zone) == nil)
         let times = ["2027-01-13 05:00", "2027-01-13 09:05", "2027-01-13 09:15", "2027-01-13 09:25", "2027-01-13 23:00"].map { date($0) }
         #expect(Timetable.Service(times, now: now) == .init(minutes: 10, first: times[0], last: times[4]))
         #expect(Timetable.Service(times, now: date("2027-01-13 20:00"))?.minutes == nil && Timetable.Service([], now: now) == nil)

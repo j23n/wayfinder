@@ -233,12 +233,13 @@ extension Timetable {
     /// How a line runs on one of its ways, from that way's first stop, on the day of a time. Days start at 3 in the morning, when
     /// the last trains of the night are home.
     public func service(of line: TransitLine, way: Int, at now: Date, in zone: TimeZone) -> Service? {
-        guard line.ways.indices.contains(way), let from = line.ways[way].stops.first?.coordinate else { return nil }
-        let isRailway = line.line.key == nil
-        let keys = line.line.key.map { [$0] } ?? lines(near: from, within: 250).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
+        guard line.ways.indices.contains(way), let from = line.ways[way].stops.first?.coordinate, let end = line.ways[way].stops.last?.coordinate else { return nil }
+        // A large station's tracks can start far from each other, as in Roma Termini
+        let isRailway = line.line.key == nil, reach = line.line.mode == "train" ? 600.0 : 250
+        let keys = line.line.key.map { [$0] } ?? lines(near: from, within: reach).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
         // The timetable has a station's stops elsewhere than the map. Only where a way starts: a tram's next stop can be as close
         let starts = !isRailway ? [from] : keys.compactMap { key in
-            self.line(key)?.ways.compactMap(\.stops.first?.coordinate).filter { $0.distance(to: from) < 250 }.min { $0.distance(to: from) < $1.distance(to: from) }
+            self.line(key)?.ways.compactMap(\.stops.first?.coordinate).filter { $0.distance(to: from) < reach }.min { $0.distance(to: from) < $1.distance(to: from) }
         }
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
@@ -255,7 +256,12 @@ extension Timetable {
         all = (most?.value ?? []).sorted { $0.time < $1.time }
         // Where a line has branches, only the trains to this end
         let own = all.filter { TransitLine.sharedWords($0.headsign, line.ways[way].to) > 0 }
-        return Service((own.isEmpty ? all : own).map(\.time), now: now)
+        guard own.isEmpty else { return Service(own.map(\.time), now: now) }
+        // Nobody knows which are this way's, unless none gets to its end: those go elsewhere, or the other way
+        let goThere = Set(all.compactMap(\.line.key)).contains { key in
+            self.line(key)?.ways.contains { $0.stops.dropFirst().contains { $0.coordinate.distance(to: end) < 400 } } == true
+        }
+        return goThere ? Service(all.map(\.time), now: now) : nil
     }
 
     /// The next departures of one line in one direction.
