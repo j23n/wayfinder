@@ -464,7 +464,7 @@ extension Trip {
                 steps.append(Step(sign: .straight, text: Self.walkTo + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds, turns: turns))
                 clock += seconds
             case .ride(let line, let headsign, let stops, let path):
-                guard let first = stops.first, let last = stops.last else { continue }
+                guard let last = stops.last else { continue }
                 let m = append(path)
                 rides.append(Stretch(from: at, to: length, value: line))
                 steps.append(Step(sign: .ride(mode: line.mode), text: line.sign + (headsign.isEmpty ? "" : " towards " + headsign),
