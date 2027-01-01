@@ -28,8 +28,17 @@ public struct Guide: Sendable {
         public var stopsLeft: Int?
     }
 
+    /// What a position led to, besides the words for the voice.
+    public enum Cue: Hashable, Sendable {
+        /// The person is at a turn.
+        case turn(Sign)
+        case arrived
+    }
+
     public let trip: Trip
     public private(set) var progress: Progress
+    /// What the last position led to, if anything.
+    public private(set) var cue: Cue?
     private var said: Set<Int> = []
     private var offFixes = 0
     private let units: Units
@@ -69,6 +78,7 @@ public struct Guide: Sendable {
 
     /// Takes a new position, and gives what to say now, if anything.
     public mutating func update(_ c: Coordinate, accuracy: Double = 5, speed: Double = 0, time: Date = Date()) -> String? {
+        cue = nil
         guard !progress.hasArrived else { return nil }
         let isRiding = current?.ride != nil
         // In a tunnel, a device only guesses where it is. The timetable knows better
@@ -140,6 +150,11 @@ public struct Guide: Sendable {
         said.insert(progress.step * 2)
         said.insert(progress.step * 2 + 1)
         if next.sign == .arrive { progress.hasArrived = true }
+    }
+
+    /// The closest point of what is left of the route, for someone who has left it.
+    public func wayBack(from c: Coordinate) -> Coordinate? {
+        trip.path.nearest(to: c, from: max(from, progress.at - 60), to: to).map { trip.path.point(at: $0.at) }
     }
 
     // MARK: Public transport
@@ -254,7 +269,7 @@ public struct Guide: Sendable {
     }
 
     private mutating func speech(speed: Double) -> String? {
-        if progress.hasArrived { return "You have arrived" }
+        if progress.hasArrived { cue = .arrived; return "You have arrived" }
         if progress.stop != nil { return "You are at " + (next?.text ?? "the stop") }
         guard let next else { return nil }
         let n = progress.step + 1
@@ -280,6 +295,7 @@ public struct Guide: Sendable {
             said.insert(n * 2)
             if case .ride = next.sign { return "Take the " + next.text }
             if case .stop = next.sign { return nil }
+            if next.sign != .arrive { cue = .turn(next.sign) }
             return next.sign == .arrive ? nil : next.now.isEmpty ? next.text : next.now
         }
         // Not when the turn was only just before

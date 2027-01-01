@@ -4,6 +4,7 @@ import WayfinderKit
 @main
 struct WayfinderApp: App {
     @State private var model: AppModel
+    private let watch: WatchLink
     @Environment(\.scenePhase) private var phase
     @UIApplicationDelegateAdaptor private var pushes: PushListener
 
@@ -15,6 +16,9 @@ struct WayfinderApp: App {
         let model = AppModel()
         #endif
         _model = State(initialValue: model)
+        watch = WatchLink(model)
+        // Here and not in a view, because the watch also starts the app when it isn't on screen
+        if !ProcessInfo.processInfo.arguments.contains("-tour") { watch.start() }
         PushListener.sync = { await model.sync.syncAfterPush() }
     }
 

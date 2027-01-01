@@ -25,7 +25,7 @@ public struct RouteOptions: Codable, Hashable, Sendable {
 }
 
 /// The picture for a turn.
-public enum Sign: Hashable, Sendable {
+public enum Sign: Codable, Hashable, Sendable {
     case straight, slightLeft, left, sharpLeft, slightRight, right, sharpRight, uTurn, merge, ferry, start, arrive
     case roundabout(exit: Int)
     case ride(mode: String)
@@ -34,8 +34,8 @@ public enum Sign: Hashable, Sendable {
 }
 
 /// One lane before a turn, with the arrows painted on it.
-public struct Lane: Hashable, Sendable {
-    public enum Arrow: Int, Sendable, CaseIterable {
+public struct Lane: Codable, Hashable, Sendable {
+    public enum Arrow: Int, Codable, Sendable, CaseIterable {
         case through = 2, sharpLeft = 4, left = 8, slightLeft = 16, slightRight = 32, right = 64, sharpRight = 128, uTurn = 256
     }
     public var arrows: [Arrow]
@@ -48,9 +48,11 @@ public struct Lane: Hashable, Sendable {
     }
 }
 
-public struct Step: Hashable, Sendable, Identifiable {
+public struct Step: Codable, Hashable, Sendable, Identifiable {
     public var sign: Sign
     public var text: String
+    /// The street after the turn, or empty.
+    public var street = ""
     /// Where it happens, in meters from the start, and how long the way after it is.
     public var at: Double
     public var meters: Double
@@ -72,7 +74,7 @@ public struct Step: Hashable, Sendable, Identifiable {
 }
 
 /// What a stretch of a bike route is like.
-public enum WayKind: String, Hashable, Sendable, CaseIterable {
+public enum WayKind: String, Codable, Hashable, Sendable, CaseIterable {
     case path, quiet, road
     public var label: String {
         switch self {
@@ -97,8 +99,10 @@ public struct Stretch<Value: Hashable & Sendable>: Hashable, Sendable {
     }
 }
 
+extension Stretch: Codable where Value: Codable {}
+
 /// A way to a place, whatever it's made of.
-public struct Trip: Hashable, Sendable {
+public struct Trip: Codable, Hashable, Sendable {
     public var mode: TravelMode
     public var path: Path
     public var seconds: Double
@@ -227,6 +231,7 @@ public enum Directions {
             var time: Double
             var length: Double
             var begin_shape_index: Int
+            var street_names: [String]?
             var roundabout_exit_count: Int?
             var lanes: [LaneInfo]?
         }
@@ -286,7 +291,7 @@ public enum Directions {
             let lanes = (m.lanes ?? []).map { l in
                 Lane(arrows: Lane.Arrow.allCases.filter { (l.directions ?? 0) & $0.rawValue != 0 }, isGood: (l.active ?? 0) | (l.valid ?? 0) != 0)
             }
-            steps.append(Step(sign: sign(m), text: text, at: at, meters: next - at, seconds: m.time, early: m.verbal_transition_alert_instruction ?? "",
+            steps.append(Step(sign: sign(m), text: text, street: m.street_names?.first ?? "", at: at, meters: next - at, seconds: m.time, early: m.verbal_transition_alert_instruction ?? "",
                               now: m.verbal_pre_transition_instruction ?? m.instruction, lanes: lanes.contains(where: \.isGood) && lanes.contains { !$0.isGood } ? lanes : []))
         }
         var trip = Trip(mode: mode, path: path, seconds: read.summary.time, steps: steps)

@@ -80,7 +80,7 @@ final class AppModel {
     let community: Community
     let location: LocationService
     let voice = Voice()
-    private let engine = DirectionsEngine()
+    let engine = DirectionsEngine()
 
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
@@ -765,7 +765,7 @@ final class AppModel {
     }
 
     /// Searches off the main thread. Unlike in a detached task, a search for what's no longer in the field stops.
-    @concurrent private static func off<Found: Sendable>(_ work: @Sendable () -> Found) async -> Found { work() }
+    @concurrent static func off<Found: Sendable>(_ work: @Sendable () -> Found) async -> Found { work() }
 
     /// The person's own trails first. A question for trails gets those with the words in their name, and those around a
     /// town that the words name. Any other search gets the few trails that are called like that.
