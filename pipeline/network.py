@@ -8,8 +8,10 @@ import json
 import os
 import re
 import shutil
+import tempfile
 
 import build
+import changes
 import check
 import crossings
 import regions
@@ -31,9 +33,11 @@ def area(country, every):
 
 def split(path, name, areas, countries, out, today):
     """Cuts up one of the operators' files for the regions, and its trains for the countries."""
-    transit.split(path, name, areas, out, today)
-    if countries:
-        transit.split(path, name, countries, out, today, only="train", bend=BEND)
+    with tempfile.TemporaryDirectory() as folder:
+        path = changes.apart(path, folder, today)
+        transit.split(path, name, areas, out, today)
+        if countries:
+            transit.split(path, name, countries, out, today, only="train", bend=BEND)
 
 
 def main_roads(osm, out):
