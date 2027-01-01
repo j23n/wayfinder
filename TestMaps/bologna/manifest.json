@@ -20,6 +20,7 @@
     "map": 13893632,
     "directions": 30832640,
     "places": 11350016,
+    "trails": 512000,
     "timetable": 24066160
   },
   "timetables": [
