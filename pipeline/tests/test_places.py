@@ -3,13 +3,13 @@ import contextlib
 import gzip
 import io
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import native
 import places
 import trim
 
@@ -43,15 +43,7 @@ class File:
             f.write(f'<osm version="0.6">{"".join(self.nodes + self.ways)}</osm>')
 
 
-def setUpModule():
-    try:
-        native.tool("places")
-    except (OSError, RuntimeError) as e:
-        if os.environ.get("CI"):
-            raise
-        raise unittest.SkipTest(f"pipeline/native can't be built here: {e}")
-
-
+@unittest.skipUnless(shutil.which("cmake"), "cmake isn't here to build pipeline/native")
 class Places(unittest.TestCase):
     def build(self, file):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
@@ -126,6 +118,7 @@ def tile(*features):
     return field(3, field(15, 2) + field(1, b"road") + b"".join(field(2, f) for f in features) + field(3, b"class") + field(4, field(1, b"main")) + field(5, 4096))
 
 
+@unittest.skipUnless(shutil.which("cmake"), "cmake isn't here to build pipeline/native")
 class Trim(unittest.TestCase):
     def trim(self, tiles, *bbox, zoom=1):
         with tempfile.TemporaryDirectory() as folder:

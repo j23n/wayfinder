@@ -32,7 +32,7 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 
 ## The tools in C++
 
-`native/` has the two steps that were too slow in Python. The pipeline builds them into `.build/native` by itself, on their first use and after a change. That downloads [Clipper2](https://github.com/AngusJohnson/Clipper2).
+`native/` has the two steps that were too slow in Python. The pipeline builds them into `.build/native` by itself, on their first use and after a change. That downloads [Clipper2](https://github.com/AngusJohnson/Clipper2), and [protozero](https://github.com/mapbox/protozero) where it isn't installed.
 
 - `places.cpp` reads OpenStreetMap for `places.py`, with [libosmium](https://osmcode.org/libosmium/) and [GEOS](https://libgeos.org). It takes what may be a place, a street, an address or a town, and looks at what is around it. What counts as a place, and what goes into the file, is in `places.py` and `kinds.json`.
 - `cut.cpp` cuts the drawn map's tiles at the area's border for `trim.py`, with Clipper2.
