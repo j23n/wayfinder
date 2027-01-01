@@ -148,10 +148,12 @@ def without_pictures(path):
 
 def not_about(places):
     """The entries that pictures.py takes the articles away from, because they aren't about the place that names them."""
+    import data
     import pictures
-    if not os.path.exists(places) or not os.path.exists(pictures.STORE):
+    path = data.at("pictures.sqlite")
+    if not os.path.exists(places) or not os.path.exists(path):
         return set()
-    with pictures.store(pictures.STORE) as db:
+    with pictures.store(path) as db:
         return pictures.not_about(db, pictures.places_of(places))
 
 

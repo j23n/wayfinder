@@ -13,7 +13,24 @@ pipeline/build.py gordes --only timetable      # builds one part again
 pipeline/build.py gordes --only articles       # needs a sign-in, see "The articles"
 ```
 
-It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. At its end, a build deletes what it worked with in `.build/maps/<area>`, also the OpenStreetMap file that it downloaded. `--keep` leaves it all there, to build one part after the other from the same file. The operators' files always stay, because older ones can't be downloaded again. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
+It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. At its end, a build deletes what it worked with in `.build/maps/<area>`. `--keep` leaves it there. The operators' files always stay, because older ones can't be downloaded again. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
+
+## The raw downloads
+
+What the maps are made from stays in `~/wayfinder-data`, outside of the clones, so that all of them share it and it survives when one is deleted. `WAYFINDER_DATA` may name another folder. Nothing deletes it, and `data.py` has the code for it.
+
+| In the folder | What it is | Downloaded again |
+| --- | --- | --- |
+| `osm/` | OpenStreetMap's files, one for each country or area, such as `europe-italy.osm.pbf` | After 30 days. The old one stays until the new one is whole |
+| `heights/` | The heights, a file for each degree | Never |
+| `articles.sqlite` | Wikipedia's articles as they came | After 30 days, each on its own |
+| `pictures.sqlite` | The pictures of places, and what Wikidata says about them | After 180 days, each on its own |
+| `qrank.csv.gz` | How often people read about a place | After 30 days |
+| `comaps/` | CoMaps' borders, for `regions.py`. They are put there by hand | Never |
+| `divisions-regions/` | The districts and provinces cut out of OpenStreetMap's files, for `regions.py`. They are put there by hand | Never |
+| `world/`, `divisions/` | What `world.py` and `towns.py` read | Never |
+
+An older clone may still have some of it in `.build`. Then the pipeline stops and says what to move. Another file from OpenStreetMap, such as one from a faster server, can take the place of one in `osm/`, with the same name.
 
 ## What is in a map
 
@@ -71,7 +88,7 @@ The articles come from [Wikimedia Enterprise](https://enterprise.wikimedia.com),
 security add-generic-password -s wikimedia-enterprise -a <name> -w
 ```
 
-- `.build/articles.sqlite` keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
+- `articles.sqlite` in [the raw downloads](#the-raw-downloads) keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
 - A place that only names its page is looked up on Wikipedia first, 50 pages at a time.
 - Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
 - A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead. `make release` needs the sign-in for it, unless `pipeline/release.py --stored-articles` takes what was fetched ahead.
@@ -91,7 +108,7 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
 - Nobody is asked about a place without an article, because the app shows the picture on the article's page.
 - When several maps ask Wikidata at once, it makes them wait for hours. So a release asks about a whole country before its first map, and only one map at a time gets its pictures. A country's first ones still take hours. `pipeline/pictures.py <places.sqlite>...` gets them ahead, for any number of maps: first the pictures of them all, for which it asks only about the most read places, and then the other entries. It says how long Wikimedia made it wait. `--stored-pictures` builds its maps without waiting for them, and `release.py --articles` adds them later. That only uploads the articles' file of each map, and the app only downloads that one.
-- `.build/pictures.sqlite` keeps the pictures and what Wikidata says. It asks again after 180 days, and gets only the pictures that have changed since. `.build/qrank.csv.gz` keeps the ranks for 30 days.
+- `pictures.sqlite` in [the raw downloads](#the-raw-downloads) keeps the pictures and what Wikidata says. It asks again after 180 days, and gets only the pictures that have changed since. `qrank.csv.gz` keeps the ranks for 30 days.
 
 In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
 
@@ -123,11 +140,11 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 5. **Countries' networks.** Once all maps of a country are published, `network.py` makes its main roads and trains, as [below](#a-countrys-network). It only looks at countries that the run has all regions of.
 
-It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with. These stay:
+It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with, but never [the raw downloads](#the-raw-downloads), which are elsewhere. These stay too:
 
 - `feeds/`, the operators' last good files, and `state.json`, which says what was published.
 - `maps/`, with maps that were held back or that a dry run built. The next run brings their articles, pictures and timetables up to date, and builds nothing else of them again. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
-- After a run that failed or was stopped, also the downloads and the regions' OpenStreetMap files that the next run needs to carry on.
+- After a run that failed or was stopped, also the regions' OpenStreetMap files that the next run needs to carry on.
 
 `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 

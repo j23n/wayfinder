@@ -719,6 +719,7 @@ class Release(Case):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.more = "1", set(), [], "2026-12-30", ["trails.sqlite", "railways.sqlite"]
         self.crossings, self.behind = True, []
+        self.cut = release.Run.cut
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
@@ -926,7 +927,6 @@ class Release(Case):
         def cut(run, wanted):
             put("split", "split.json")
             put("feeds", "bus.zip")
-            put("build", "heights", "N45.hgt.gz")
             for r in wanted:
                 put("cut", r["id"] + ".osm.pbf")
         self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
@@ -955,10 +955,35 @@ class Release(Case):
         self.broken = {"west"}
         self.run_it()
         self.assertEqual((sorted(self.web()), self.run.counts["failed"]), (["east"], ["West"]))
-        self.assertEqual(self.left(), {"feeds/bus.zip", "split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "maps/west.feeds.json"})
+        self.assertEqual(self.left(), {"feeds/bus.zip", "split/split.json", "cut/west.osm.pbf", "maps/west.feeds.json"})
         self.assertTrue(os.path.exists(self.at("work", "logs", "west.valhalla.txt")))
         self.broken = set()
         self.assertEqual((self.run_it(), self.left()), (["west"], {"feeds/bus.zip"}))
+
+    def test_never_deletes_what_it_downloaded(self):
+        """With the real steps around osmium. The next run takes the same file, and only an old one is downloaded again."""
+        def write(path, text):
+            with open(path, "w") as f:
+                f.write(text)
+        def cut(source, wanted):
+            with open(source) as f:
+                used.append(f.read())
+            for path in wanted:
+                write(path, "cut")
+        used, raw = [], self.at("data", "osm", "europe-italy.osm.pbf")
+        write(self.at("italy.pbf"), "first")
+        for thing, name, other in ((release, "EXTRACTS", "file://" + self.at("italy.pbf") + "?{}"), (release.data, "openstreetmap", lambda url, **more: release.data.fetch(url.split("?")[0], raw, release.data.OLD, **more)),
+                                   (build, "cut", cut), (release.network, "main_roads", lambda source, out: write(out, "roads")), (release.Run, "cut", self.cut)):
+            self.addCleanup(setattr, thing, name, getattr(thing, name))
+            setattr(thing, name, other)
+        self.run_it()
+        write(self.at("italy.pbf"), "second")
+        self.run_it(maps=True)
+        self.assertEqual((set(used), sorted(self.web())), ({"first"}, ["east", "west"]))
+        os.utime(raw, (0, 0))
+        self.run_it(maps=True)
+        with open(raw) as f:
+            self.assertEqual((used[-1], f.read()), ("second", "second"))
 
     def test_deletes_a_good_maps_timetable_files(self):
         self.work_files()
@@ -973,7 +998,7 @@ class Release(Case):
     def test_keeps_the_working_files_when_asked(self):
         self.work_files()
         self.run_it(dry=True, keep=True)
-        self.assertLessEqual({"split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
+        self.assertLessEqual({"split/split.json", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
 
     def test_old_maps_are_built_again(self):
         self.date = "2026-11-20"
