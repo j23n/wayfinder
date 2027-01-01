@@ -101,6 +101,25 @@ class PicturesTests(unittest.TestCase):
     def test_reads_plain_authors(self):
         self.assertEqual(pictures.plain('<bdi>Unknown author</bdi><span style="display: none;">Unknown author</span>'), "Unknown author")
 
+    def test_finds_the_author_in_a_long_text(self):
+        name = lambda artist: pictures.author_of({"Artist": artist})
+        long = "<a href=\"//x/wiki/File:A.jpg\">This Photo</a> was taken by <a href=\"//x/wiki/User:Ada\" title=\"User:Ada\">Ada Lovelace</a>. Feel free to use my photos, but please mention me as the author and send me a message."
+        self.assertEqual(name(long), "Ada Lovelace")
+        self.assertEqual(name("No machine-readable author provided. Ada~commonswiki assumed (based on copyright claims)."), "Ada")
+        self.assertEqual(name("<a>Ada</a> and <a>Bo</a>"), "Ada and Bo")
+        self.assertEqual(name("<bdi>Unknown author</bdi>"), "")
+        self.assertEqual(name("Ada Lovelace <a>Ada</a> ( <a>talk</a> ) 11:07, 3 May 2008 (UTC)"), "Ada Lovelace Ada")
+        self.assertEqual(name("A 3D model by <a href='//x/wiki/User:Bo'>Bo</a>"), "A 3D model by Bo")
+        self.assertEqual(len(name("Long " * 50)), 120)
+
+    def test_leaves_out_what_needs_a_name_and_has_none(self):
+        def answer(license):
+            page = {"title": "File:A.jpg", "imageinfo": [{"thumburl": "x", "descriptionurl": "y", "extmetadata": {"LicenseShortName": {"value": license}}}]}
+            return json.dumps({"query": {"pages": [page]}}).encode()
+
+        self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("CC BY-SA 3.0")), {})
+        self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("Public domain"))["A.jpg"]["author"], "unknown author")
+
     def test_takes_free_licenses_only(self):
         for name in ("CC BY-SA 4.0", "CC BY 2.0", "CC-BY-SA-3.0", "CC0", "Public domain", "CC BY-SA 3.0 de"):
             self.assertTrue(pictures.FREE.match(name), name)

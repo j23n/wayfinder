@@ -163,9 +163,12 @@ def pack(source, target):
     return sha.hexdigest()
 
 
-def lock(path=os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock"), waits=False):
+LOCK = os.path.join(tempfile.gettempdir(), "wayfinder-publish.lock")
+
+
+def lock(path=None, waits=False):
     """Two runs at once would lose one's entry in the list. Another clone of the repository counts too."""
-    f = open(path, "w")
+    f = open(path or LOCK, "w")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | (0 if waits else fcntl.LOCK_NB))
     except BlockingIOError:
