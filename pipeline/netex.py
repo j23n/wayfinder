@@ -21,6 +21,9 @@ from xml.etree.ElementTree import iterparse
 CATALOG = "https://www.cciss.it/nap/mmtis/public/catalog/Dataset"
 ASSET = "https://www.cciss.it/nap/mmtis/public/api/v1/download/blob/Asset/{}/checkedResource"
 TYPES = {"tram": 0, "metro": 1, "rail": 2, "bus": 3, "coach": 3, "trolleyBus": 3, "water": 4, "ferry": 4, "cableway": 6, "funicular": 7}
+# The flights of Turin and Alghero, which the files call buses. And Naples' buses, because the file has two timetables on
+# the same day, and more buses on a Sunday than on a Tuesday. Transitous has a good one
+UNUSED = ["VOLI", "SOGEAAL", "ANM-GOM"]
 NEAR = 100  # Meters from a stop to the line that goes there
 MOST = 366  # Days since an operator last sent its file. An older one may still claim to be valid
 
@@ -47,15 +50,32 @@ def listed(get, today):
             blob = next((a["value"] for a in asset["attributes"] if a["name"] == "checkedResource" and a.get("value")), None)
             if blob and (today - datetime.date.fromisoformat(blob["uploadDate"][:10])).days <= MOST:
                 who = re.sub(r" - Profilo NeTEx| livello 1", "", asset["name"])
-                out["it_nap-" + re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")] = (ASSET.format(asset["objectId"]), blob["blobId"])
+                who = re.sub(r"[^A-Za-z0-9]+", "-", who).strip("-")
+                if not any(x in who for x in UNUSED):
+                    out["it_nap-" + who] = (ASSET.format(asset["objectId"]), blob["blobId"])
     return out
+
+
+def dates_of(first, last, bits, title):
+    """Each bit is a day from the first on. But Bologna's files have a week from Monday to Sunday, and the dates only in the
+    title: "Calendario dal 2027-01-07 al 2027-06-05"."""
+    if not first:
+        return set()
+    day, start = datetime.timedelta(days=1), datetime.date.fromisoformat(first)
+    end = datetime.date.fromisoformat(last) if last else start
+    if len(bits) != 7 or (end - start).days < 7:
+        return {start + i * day for i, bit in enumerate(bits) if bit == "1"}
+    found = re.search(r"dal (\d{4}-\d\d-\d\d) al (\d{4}-\d\d-\d\d)", title)
+    if found:
+        start, end = (datetime.date.fromisoformat(x) for x in found.groups())
+    return {start + i * day for i in range((end - start).days + 1) if bits[(start + i * day).weekday()] == "1"}
 
 
 def to_gtfs(source, target):
     """Reads the parts that a timetable needs: a journey has times at the points of a pattern, and each point is a stop."""
     text = lambda e, name: next((x.text.strip() for x in e if x.tag.rpartition("}")[2] == name and x.text), "")
     ref = lambda e, name: next((x.get("ref") for x in e.iter() if x.tag.rpartition("}")[2] == name), "")
-    operators, lines, stops, patterns, points, links, periods, types, calendars, trips = {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
+    operators, lines, stops, patterns, points, links, periods, types, titles, calendars, trips = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 0
     with open(source, "rb") as f:
         packed = f.read(2) == b"\x1f\x8b"
     with (gzip.open if packed else open)(source, "rb") as f, tempfile.TemporaryFile("w+", encoding="utf-8") as later, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -85,11 +105,14 @@ def to_gtfs(source, target):
                 order = []
                 for p in e.iter():
                     if p.tag.endswith("}StopPointInJourneyPattern"):
-                        points[p.get("id")] = (ref(p, "ScheduledStopPointRef"), text(p, "ForBoarding") != "false", text(p, "ForAlighting") != "false")
+                        points[p.get("id")] = (ref(p, "ScheduledStopPointRef"), text(p, "ForBoarding") != "false", text(p, "ForAlighting") != "false", int(p.get("order") or 0))
                         order.append((int(p.get("order") or 0), ref(p, "ScheduledStopPointRef"), ref(p, "OnwardServiceLinkRef")))
                 patterns[id_] = (ref(e, "LineRef"), sorted(order))
             elif tag == "UicOperatingPeriod":
-                periods[id_] = (text(e, "FromDate")[:10], text(e, "ValidDayBits"))
+                periods[id_] = (text(e, "FromDate")[:10], text(e, "ToDate")[:10], text(e, "ValidDayBits"))
+            elif tag == "DayType":
+                titles[id_] = text(e, "Name")
+                continue  # A calendar around it still needs it
             elif tag == "DayTypeAssignment":
                 types.setdefault(ref(e, "DayTypeRef"), []).append(ref(e, "OperatingPeriodRef") or ref(e, "UicOperatingPeriodRef"))
             elif tag == "ServiceCalendar":
@@ -129,18 +152,18 @@ def to_gtfs(source, target):
         for line, (mode, operator) in used.items():
             short, long, kind, who = lines.get(line, ("", "", "", ""))
             who = who or operator
-            routes.append([line, who if who in operators else next(iter(operators), ""), short, long, TYPES.get(kind or mode, 3)])
+            who = who if who in operators else next(iter(operators), "")
+            # Naples' Line 2 is a train in Trenitalia's own file
+            kind = "rail" if operators.get(who) == "TRENITALIA" and (kind or mode) == "metro" else kind or mode
+            routes.append([line, who, short, long, TYPES.get(kind, 3)])
         table("routes", ["route_id", "agency_id", "route_short_name", "route_long_name", "route_type"], routes)
         dates = []
         for days, service in services.items():
             on = set()
             # In Marche a journey names its calendar where its days should be
             days = [x for d in days for x in ([d] if d in types else calendars.get(d.rpartition(":")[2], []))]
-            for period in {p for d in days for p in types.get(d, [])}:
-                first, bits = periods.get(period, ("", ""))
-                if first:
-                    start = datetime.date.fromisoformat(first)
-                    on |= {start + datetime.timedelta(days=i) for i, bit in enumerate(bits) if bit == "1"}
+            for day, period in {(d, p) for d in days for p in types.get(d, [])}:
+                on |= dates_of(*periods.get(period, ("", "", "")), titles.get(day, ""))
             dates += [[service, f"{d:%Y%m%d}", 1] for d in sorted(on)]
         table("calendar_dates", ["service_id", "date", "exception_type"], dates)
         with io.TextIOWrapper(z.open("shapes.txt", "w", force_zip64=True), "utf-8", newline="") as out:
@@ -176,9 +199,23 @@ def between(line, a, b):
 
 def write_times(write, trip, row, points, stops):
     """The times of one trip. After midnight they go on from 24."""
-    out, last, days = [], 0, 0
+    out, last, days, nowhere = [], 0, 0, ("", True, True, 0)
+
+    def takes(row):
+        clocks = [int(h) * 60 + int(m) for h, m in ((x[1] or x[2])[:5].split(":") for x in row if x[1] or x[2])]
+        return sum((b - a) % 1440 for a, b in zip(clocks, clocks[1:]))
+
+    # Some files list the 10th stop before the 2nd, and a few others number them wrongly. The right order is quicker
+    row = min(row, sorted(row, key=lambda x: points.get(x[0], nowhere)[3]), key=takes)
+    if takes(row) >= 1440:
+        # The clock goes back. If the stops have the wrong order, that of their times is a shorter way. If not, a time is wrong
+        def way(row):
+            at = [stops[s][1:] for s in (points.get(x[0], nowhere)[0] for x in row) if s in stops]
+            return sum(math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(math.radians(a[0]))) for a, b in zip(at, at[1:]))
+
+        row = min(row, sorted(row, key=lambda x: x[1] or x[2]), key=way)
     for i, (point, arrive, leave) in enumerate(row):
-        stop, on, off = points.get(point, ("", True, True))
+        stop, on, off, _ = points.get(point, nowhere)
         if stop not in stops or not (arrive or leave):
             continue
         two = []

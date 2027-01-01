@@ -40,6 +40,7 @@ import transit
 from build import HERE, ROOT
 
 OLD = 30  # Days after which a map is built again
+DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 FRESH = 3  # Days that the cut timetables stay good for, so that a run can carry on
 EXTRACTS = "https://download.geofabrik.de/{}-latest.osm.pbf"
 CODES = {"Austria": "at", "France": "fr", "Germany": "de", "Italy": "it", "Switzerland": "ch"}  # What Transitous calls them
@@ -86,15 +87,18 @@ class Run:
         borders = hashlib.sha256(open(regions.FILE, "rb").read()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
+            os.makedirs(self.at("split"))
             done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
         day = datetime.date.fromisoformat(done["day"])
         files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
         every = [r for r in regions.load() if CODES[r["country"]] in codes]
         new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
         self.say(f"{len(files)} files of operators, {len(new)} to cut up")
-        for name in new:
+        gone = {name for name in done["files"] if name not in files and name.split("_")[0].split("-")[0] in codes}
+        done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
+        for name in [*new, *gone]:
             for r in every:
-                for end in (".json", ".npy", ".zip"):
+                for end in (".json", ".npy", ".ways.npz", ".zip"):
                     if os.path.exists(self.at("split", r["id"], name + end)):
                         os.remove(self.at("split", r["id"], name + end))
         with concurrent.futures.ProcessPoolExecutor(self.jobs + 1) as pool:
@@ -195,9 +199,15 @@ class Run:
         if not whole:
             for folder in (new, old):
                 self.stub(folder)
+        feeds = self.read(f"maps/{name}.feeds.json", feeds)  # With what the build found
         soon = time.time() + 86400
         expected = [e for f in feeds[:20] for e in f["expected"][:max(5, 300 // len(feeds))] if e[2] > soon]
-        problems, notes = check.check(new, there, self.tool, self.today, expected)
+        problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
+        dropped = [(f["name"], *f["dropped"]) for f in feeds if f.get("dropped")]
+        lost, every = sum(n for _, n, _ in dropped), sum(n for _, _, n in dropped)
+        if lost > DROPPED * every:
+            problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
+        notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
         for n in notes:
             self.say(f"{r['name']}: {n}")
         for p in problems:
@@ -330,6 +340,8 @@ def main():
     except Exception as e:
         traceback.print_exc()
         run.say(f"it stopped: {e}. Run it again to carry on.", look=True)
+        if not any(run.counts.values()):
+            sys.exit(run.look)
     run.end()
     sys.exit(run.look)
 

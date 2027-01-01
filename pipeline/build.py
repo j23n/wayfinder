@@ -278,6 +278,9 @@ def main():
             else:
                 feeds.append(dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))))
         ends = timetable.build(feeds, area, path("timetable"), work, run) if feeds else []
+        if a.feeds and os.path.isfile(a.feeds):
+            with open(a.feeds, "w") as f:
+                json.dump(feeds, f, ensure_ascii=False)
     old = {}
     manifest = os.path.join(out, "manifest.json")
     if os.path.exists(manifest):
