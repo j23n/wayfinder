@@ -189,7 +189,8 @@ def checked(areas, found, source):
 
 
 def publish(folders, place, say=print):
-    """Puts maps and countries' networks up, and then the list. A folder may lack files of the published map that didn't change."""
+    """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
+    that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
     with tempfile.TemporaryDirectory() as work:
         packed = os.path.join(work, "file.gz")
@@ -225,6 +226,7 @@ def publish(folders, place, say=print):
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
     place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
+    return lists
 
 
 def main():

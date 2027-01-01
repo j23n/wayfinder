@@ -246,8 +246,10 @@ public final class Timetable: @unchecked Sendable {
     /// week after it that has anything.
     public func nextDepartures(near c: Coordinate, within meters: Double = 60, after now: Date, limit: Int = 12) -> [Departure] {
         for time in searches(from: now) where !Task.isCancelled {
-            let found = departures(near: c, within: meters, after: time, hours: 24, limit: limit)
-            if !found.isEmpty { return found }
+            // A train of two parts that were joined on the way is in some timetables as two, such as Munich's S1
+            var seen: Set<[String]> = []
+            let found = departures(near: c, within: meters, after: time, hours: 24, limit: 2 * limit).filter { seen.insert([$0.line.ref, $0.line.name, $0.headsign, String($0.time.timeIntervalSince1970)]).inserted }
+            if !found.isEmpty { return Array(found.prefix(limit)) }
         }
         return []
     }

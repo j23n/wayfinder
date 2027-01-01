@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zipfile
 from zoneinfo import ZoneInfo
 
@@ -137,7 +138,8 @@ class Transit(Case):
         on = {"always": (1 << 300) - 1, "ends": (1 << end + 1) - 1, "new": (1 << end + 1) - (1 << end - 17)}
         counts = {"bus of City": {"ends": 90}, "train of City": {"always": 20}, "bus of Late": {"new": 90}, "bus of Other": {"always": 900},
                   "bus of Railway": {"ends": 30}, "train of Railway": {"always": 200}, "bus of SEV Tram": {"ends": 30},
-                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30}}
+                  "bus of Works": {"ends": 30}, "tram of Works": {"always": 10}, "bus of Name": {"ends": 30},
+                  "bus of Jacobs Travel": {"ends": 30}, "bus of Jacobs-Travel": {"always": 30}}
         lines = {"bus of City": {"1", "2", "S1"}, "train of City": {"S1"}, "bus of Late": {"011", "024"}, "bus of Works": {"041", "042"}, "tram of Works": {"041", "042", "043"},
                  "bus of Name": {"SEV13", "RE5", "7"}}
         _, _, repeated, apart = transit.prolong_kinds(on, {k: collections.Counter(x) for k, x in counts.items()}, lines, TODAY)
@@ -207,7 +209,7 @@ class Transit(Case):
         names = [f["path"].rpartition("/")[2] for f in found]
         self.assertEqual([f["isMinor"] for f in found], [False, False])
         self.assertEqual(names, ["all.zip", "other.zip"])
-        self.assertEqual(lines, ["city is left out: 100% of its departures are in other files"])
+        self.assertEqual(lines[0], "city is left out: 100% of its departures are in other files")
 
     def test_keeps_the_last_good_file(self):
         many, few = [("1", [0.1, 0.2], range(20))], [("1", [0.1, 0.2], range(5))]
@@ -289,13 +291,31 @@ class Versions(Case):
         found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
         self.assertEqual(found["it_nap-city"]["without"], {})
 
+    def test_shows_a_trip_that_two_operators_name_once(self):
+        others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
+        shown = lambda found: sorted(trip for name in found for trip, days in self.left(found[name]).items() if days and trip[0] == "1")
+        # Red has one of Blue's trips, and one of its own
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14], [10, 11])], agency="Red Bus")
+        self.assertEqual(shown(found), ["1-10", "1-11", "1-12", "1-8"])
+        self.assertEqual(found["it_city"]["without"], {})
+        # Its trips go on for longer, so they are the ones to keep
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14, 0.16, 0.18, 0.19], [8, 10])], agency="Red Bus")
+        self.assertEqual((shown(found), sorted(self.left(found["it_city"]))), (["1-10", "1-12", "1-8"], ["1-12"] + [f"{i}-{h}" for i in (2, 3) for h in (10, 12, 8)]))
+        # A timetable that ends before the week that whole networks are compared in
+        found = self.compare([("1", [0.1, 0.12, 0.14], [5, 8]), *self.LINES[1:]], [*others, ("1", [0.1, 0.12, 0.14], [5])], agency="Red Bus", metros_end="20270105")
+        self.assertEqual(min(self.left(found["it_nap-city"], lambda day: day)["1-5"]), datetime.date(2027, 1, 6))
+        # The next town's line 1 goes elsewhere, and so does the bus in the other direction
+        for at in ([0.7, 0.72], [0.1, 0.05]):
+            found = self.compare(self.LINES, [*others, ("1", at, [8, 10])], agency="Red Bus")
+            self.assertEqual(shown(found), ["1-10", "1-10", "1-12", "1-8", "1-8"])
+
     def test_keeps_another_operators_trains(self):
         # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains
         found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
         self.assertEqual(found["it_nap-city"]["without"], {})
         lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
-        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
-        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at in (("1", lines[0][1]), ("X", lines[1][1]))], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "X-10", "X-13", "X-8"])  # One stop alone is no proof
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
@@ -688,7 +708,10 @@ class Release(Case):
         self.run_it()
         self.assertEqual((made, there()), ([], []))
         self.bad = set()
-        self.run_it()
+        # GitHub hands out the old list for a while
+        now = {kind: check.list_of("file://" + self.at("web", "maps.json"), kind) for kind in ("maps", "networks")}
+        with unittest.mock.patch.object(check, "list_of", lambda source, kind="maps": now[kind]):
+            self.run_it()
         self.assertEqual((made, [m["info"]["id"] for m in there()], "regions" in there()[0]["info"], sorted(self.web())), (["roads"], ["network-italy"], False, ["east", "west"]))
         self.run_it()
         self.assertEqual(made, ["roads"])

@@ -335,13 +335,18 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         go, pick, order = (time_head.index(x) if x in time_head else None for x in ("departure_time", "pickup_type", "stop_sequence"))
         tests, samples, seen, dice, last = {k: array("d") for k in used}, {k: [] for k in used}, collections.Counter(), random.Random(7), None
         soon, likes = (1 << 14) - 2, collections.defaultdict(list)
-        ways, way_of, now = {}, {}, [None, [], []]  # A way is a network and its stops, and for a train also its times
+        # A way is a network, its line, its stops and their times. Ways with the same network and stops are in one group,
+        # trains only when they have the same times too
+        ways, way_of, groups, patterns, now = {}, {}, {}, {}, [None, [], []]
 
         def end_trip():
             trip, stops, minutes = now
             if trip and trip not in repeats:
                 route = trips[trip][0]
-                way_of[trip] = ways.setdefault((routes[route][0], modes[route], tuple(stops), tuple(minutes) if NAMES[modes[route]] == "train" else None), len(ways))
+                who, mode, times = routes[route][0], modes[route], array("h", minutes).tobytes()
+                stops = patterns.setdefault(tuple(stops), (len(patterns), stops))
+                group = groups.setdefault((who, mode, stops[0], times if NAMES[mode] == "train" else None), len(groups))
+                way_of[trip] = ways.setdefault((who, mode, routes[route][1], group, stops[0], times), (len(ways), stops[1]))[0]
 
         for r in t.rows("stop_times.txt")[1]:
             bits = calls.get(r[a])
@@ -392,13 +397,15 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow([*trip_head, "way"])
-        rides = {k: collections.defaultdict(lambda: [0] * 7) for k in used}
+        rides, runs = {k: collections.defaultdict(lambda: [0] * 7) for k in used}, collections.defaultdict(int)  # And a way's dates
         networks = {k: collections.defaultdict(lambda: (set(), collections.Counter())) for k in used}  # Their lines and services
         for r in t.rows("trips.txt")[1]:
             if r[a] not in calls:
                 continue
             r[c] = trips[r[a]][1]
             way = way_of.get(r[a])
+            if way is not None:
+                runs[way] |= on[r[c]]
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
                     writers[k].writerow([*r, "" if way is None else way])
@@ -417,6 +424,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         write_shapes(t, shapes, work, bend)
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
+        every = list(ways.items())
         for k in used:
             if repeated or apart or double:
                 with open(os.path.join(work[k], "calendar_dates.txt"), "w", encoding="utf-8", newline="") as y:
@@ -441,7 +449,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
                     "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
-            its, rows = list(networks[k]), []
+            its = list(networks[k])
             info["day"] = today.isoformat()
             info["like"] = [[lat, lon, noon(today + day * DAY, zone) - 43200 + seconds(at), mode] for (of, mode, day), some in likes.items() if of == k for lat, lon, at in some]
             info["networks"] = [{"name": agencies.get(who, {}).get("agency_name", name), "mode": NAMES[mode], "lines": sorted(networks[k][who, mode][0]),
@@ -450,11 +458,16 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 # How many trips there are on each day. A file can lack a single one
                 info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
             info["week"] = week[0]
-            for (who, mode, stops, minutes), way in ways.items():
-                if way in rides[k]:
-                    rows += [(way, *spots[x], *spots[y], at) for x, y, at in zip(stops, stops[1:], minutes or [-1] * len(stops)) if home.get(x) == k]
-            table = [[its.index((who, mode)) if way in rides[k] else -1, *rides[k].get(way, [0] * 7)] for (who, mode, *_), way in ways.items()]
-            versions.save(target + ".ways.npz", table, rows)
+            table, their_lines, dates, rows, place = [], [], [], array("f"), {key: i for i, key in enumerate(its)}
+            for way, days in rides[k].items():
+                (who, mode, line, group, _, times), (_, stops) = every[way]
+                for x, y, at in zip(stops, stops[1:], array("h", times)):
+                    if home.get(x) == k:
+                        rows.extend((len(table), *spots[x], *spots[y], at))
+                table.append([way, place[who, mode], group, *days])
+                dates.append(runs[way])
+                their_lines.append(line)
+            versions.save(target + ".ways.npz", table, their_lines, dates, rows)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
             os.replace(target + ".zip.new", target + ".zip")
@@ -573,11 +586,16 @@ def prolong_kinds(on, counts, lines, today):
     """
     first, rest, apart = today - PAST * DAY, collections.Counter(), {}
     whole = last_day(sum(counts.values(), collections.Counter()), on, first)
+    lasts = {k: last_day(services, on, first) for k, services in counts.items()}
+    plain = lambda k: re.sub(r"\W", "", k).lower()
     for k, services in counts.items():
-        last = last_day(services, on, first)
+        last = lasts[k]
         # A few trips on the night after the last day are normal. More after that is a timetable with fewer trips
         over = not any(per_day(services, on)[(last - first).days + 8:])
-        if k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY and not for_a_while(k, last, on, counts, lines, first):
+        late = k and over and last < whole and today - ENDED * DAY <= last < today + REPEAT * DAY
+        # "Jacobs Reisedienst" ends, and "Jacobs-Reisedienst" has its lines from then on
+        renamed = late and any(x and plain(x) == plain(k) and day > last for x, day in lasts.items())
+        if late and not renamed and not for_a_while(k, last, on, counts, lines, first):
             apart[k] = last
         else:
             rest += services
@@ -711,7 +729,7 @@ def choose(folder, say=print):
             at = measured(test, lat)
             there.append((cKDTree(at), cKDTree(np.column_stack([at, test[:, 6] * APART]))))
         out.append((info, len(test)))
-    ways, has = versions.choose([{"feed": i["feed"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
+    ways, has = versions.choose([{"feed": i["feed"], "day": i["day"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
     # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
     seen = set()
     for info, _ in out:
