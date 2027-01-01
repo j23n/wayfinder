@@ -73,7 +73,7 @@ struct WaysView: View {
         .task(id: tries) { await model.findWays(to: spot) }
     }
 
-    @ViewBuilder private func row(_ mode: TravelMode, _ way: WatchModel.Found<Trip>) -> some View {
+    @ViewBuilder private func row(_ mode: TravelMode, _ way: WatchModel.Found<WatchModel.Way>) -> some View {
         switch way {
         case .here(let way) where mode == .transit:
             let first = way.trips.min { $0.arrive ?? .distantFuture < $1.arrive ?? .distantFuture }
