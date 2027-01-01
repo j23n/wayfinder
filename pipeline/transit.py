@@ -266,10 +266,14 @@ def with_kind(line, route_type, feed):
     return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
 
 
+# What some write before a line's number, which isn't on its sign: Mannheim's tram 5 is "RNV 5", and Palermo's tram 1 is "TRAM1"
+WORDS = re.compile(r"^(RNV|Linea|Lin\.|Tram|Route)\s*(?=\d)", re.IGNORECASE)
+
+
 def line_of(short, long, agency):
     """A line's name from its row. Germany's file calls the trains of some small companies only DRF, such as WESTbahn's and the
     European Sleeper's. Their company's name says more."""
-    return agency if short == "DRF" and agency else called(short) or called(long)
+    return agency if short == "DRF" and agency else re.sub(WORDS, "", called(short)) or called(long)
 
 
 def going_on(blocks, edges, on, calls, stations):

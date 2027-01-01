@@ -78,6 +78,10 @@ class Transit(Case):
     def split(self, name, lines, **more):
         return transit.split(gtfs(self.at(name + ".zip"), lines, **more), name, [WEST, EAST], self.at("out"), TODAY)
 
+    def test_a_sign_has_only_its_number(self):
+        self.assertEqual([transit.line_of(x, "", "") for x in ("RNV 5", "TRAM1", "Linea 101", "Lin.9AB", "route2", "Linea SASSARI-SORSO", "ICE 25", "M1")],
+                         ["5", "1", "101", "9AB", "2", "Linea SASSARI-SORSO", "ICE 25", "M1"])
+
     def test_operators_that_call_their_buses_trams(self):
         def types(agency, signs, kind, name="de_DELFI"):
             path = gtfs(self.at(name + ".zip"), [(sign, [0.1, 0.2], [8]) for sign in signs], agency=agency, kind=kind)
