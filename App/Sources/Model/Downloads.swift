@@ -8,8 +8,11 @@ import WayfinderKit
 /// Downloads maps. It asks for the list only when the person opens the page with the maps, and for a map only when
 /// they choose it.
 ///
-/// Each map that is on its way has a folder with what is known about it and the files that have arrived. So a
-/// download goes on when the app isn't open, and after the app or the phone has been restarted.
+/// Each map that is on its way has a folder with what is known about it and what has arrived. So a download goes on
+/// when the app isn't open, and after the app or the phone has been restarted.
+///
+/// Files come in parts, and every part that arrived stays. iOS goes on by itself with a part that broke off, but
+/// asks for the address that GitHub led it to, which works for less than an hour. After that the part starts again.
 @MainActor @Observable
 final class Downloads {
     enum State: Equatable {
@@ -49,13 +52,26 @@ final class Downloads {
     @ObservationIgnored private var installs: [String: Task<Void, Never>] = [:]
     /// Whether it knows what iOS went on downloading while the app wasn't running. Until then nothing is asked for, or files would come twice.
     @ObservationIgnored private var isCaughtUp = false
-    /// The files that the host doesn't have or doesn't give out.
+    @ObservationIgnored private var catchUp: Task<Void, Never>?
+    /// When each part was asked for from its start, since the app was started.
+    @ObservationIgnored private var asked: [String: Date] = [:]
+    /// The parts that the host doesn't have or doesn't give out.
     @ObservationIgnored private var refused: Set<String> = []
+    /// When the screen last heard of a map's bytes.
+    @ObservationIgnored private var shown: [String: Date] = [:]
+    /// Whether the person is about to leave the app, or has left it.
+    @ObservationIgnored private var isLeaving = false
+    @ObservationIgnored private var wasActive = false
+    @ObservationIgnored private let partSize: Int
+    /// A part that is refused longer than this after it was asked for gets a new link. One that is refused earlier isn't there.
+    @ObservationIgnored private let linkAge: TimeInterval
+    @ObservationIgnored private let protocols: [AnyClass]
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private lazy var relay = Relay(self)
     @ObservationIgnored private lazy var session: URLSession = {
         // The system can't fetch from this device in the background, which only tests do
         let configuration = list?.isFileURL == true ? URLSessionConfiguration.ephemeral : .background(withIdentifier: Self.sessionName)
+        if !protocols.isEmpty { configuration.protocolClasses = protocols }
         configuration.sessionSendsLaunchEvents = true
         return URLSession(configuration: configuration, delegate: relay, delegateQueue: .main)
     }()
@@ -64,8 +80,10 @@ final class Downloads {
     /// iOS waits for this after it has started the app because downloads are done.
     static var eventsHandled: (() -> Void)?
 
-    init(library: Library, settings: Settings, folder: URL, list: URL? = Downloads.address) {
+    /// Tests have smaller parts, links that soon don't work, and a host of their own behind `protocols`.
+    init(library: Library, settings: Settings, folder: URL, list: URL? = Downloads.address, partSize: Int = Catalog.File.partSize, linkAge: TimeInterval = 60, protocols: [AnyClass] = []) {
         (self.library, self.settings, self.folder, self.list) = (library, settings, folder, list)
+        (self.partSize, self.linkAge, self.protocols) = (partSize, linkAge, protocols)
         monitor.pathUpdateHandler = { [weak self] path in
             let link: Link = path.status != .satisfied ? .none : path.isExpensive ? .metered : .fine
             Task { @MainActor in self?.link = link }
@@ -76,10 +94,10 @@ final class Downloads {
             return
         }
         for id in waiting { show(id); lastNews[id] = Date() }
-        Task {
+        catchUp = Task {
             for task in await session.allTasks where task.state != .completed { if let key = task.taskDescription { tasks[key] = task } }
             isCaughtUp = true
-            for id in waiting { go(on: id) }
+            goOn()
         }
     }
 
@@ -169,13 +187,13 @@ final class Downloads {
         case .failed, nil: break
         }
         do {
-            // Both the packed and the unpacked files are there for a while
-            let need = size(of: map) + map.info.bytes
+            let need = self.need(map)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let free = try folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-            if let free, free < Int64(need) { throw Problem.space(need) }
-            // A newer list may name other files
-            if self.map(map.id) != map { try? FileManager.default.removeItem(at: place(map.id)) }
+            // The maps before it take their space too
+            let others = waiting.filter { if case .downloading = states[$0] { $0 != map.id } else { false } }.compactMap(self.map).reduce(0) { $0 + self.need($1) }
+            if let free, free < Int64(need + others) { throw Problem.space(need) }
+            if self.map(map.id) != map { keep(map) }
             try FileManager.default.createDirectory(at: place(map.id), withIntermediateDirectories: true)
             var all = folder, values = URLResourceValues()
             values.isExcludedFromBackup = true
@@ -189,14 +207,31 @@ final class Downloads {
         }
     }
 
+    /// How many bytes a map still takes. Both the packed and the unpacked files are there for a while.
+    private func need(_ map: Catalog.Map) -> Int { missing(map).reduce(0) { $0 + $1.range.count } + map.info.bytes }
+
     func stop(_ id: String) {
         guard states[id] != .opening else { return }
         try? FileManager.default.removeItem(at: place(id))
         states[id] = nil
-        for (key, task) in tasks where key.hasPrefix(id + "/") {
+        cancel { $0.hasPrefix(id + "/") }
+        goOn()
+    }
+
+    private func cancel(_ isUnwanted: (String) -> Bool) {
+        for (key, task) in tasks where isUnwanted(key) {
             tasks[key] = nil
             received[key] = nil
             task.cancel()
+        }
+    }
+
+    /// A newer list may name other files. What arrived of those that it still names stays.
+    private func keep(_ map: Catalog.Map) {
+        let wanted = Set(map.files.map(\.sha256)), isUnwanted = { (name: String) in !wanted.contains(String(name.prefix(64))) }
+        cancel { $0.hasPrefix(map.id + "/") && isUnwanted(String($0.dropFirst(map.id.count + 1))) }
+        for url in (try? FileManager.default.contentsOfDirectory(at: place(map.id), includingPropertiesForKeys: nil)) ?? [] where isUnwanted(url.lastPathComponent) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 
@@ -206,8 +241,23 @@ final class Downloads {
         try library.delete(id)
     }
 
-    /// The person allowed or forbade mobile data. What is on its way starts again with that.
-    func dataUseChanged() { for task in tasks.values { task.cancel() } }
+    /// The person allowed or forbade mobile data. The parts on their way start again with that.
+    func dataUseChanged() {
+        // What a part needs to go on has the old choice in it
+        for id in waiting {
+            for url in (try? FileManager.default.contentsOfDirectory(at: place(id), includingPropertiesForKeys: nil)) ?? [] where url.pathExtension == "rest" { try? FileManager.default.removeItem(at: url) }
+        }
+        for task in tasks.values { task.cancel() }
+    }
+
+    /// The person opened the app or is leaving it. iOS only goes on with what it was asked for, so then it's asked for everything.
+    func setActive(_ isActive: Bool) {
+        // An app that is starting isn't active yet
+        if isActive { wasActive = true }
+        guard wasActive, isLeaving == isActive else { return }
+        isLeaving = !isActive
+        if isLeaving { goOn() }
+    }
 
     // MARK: On the way
 
@@ -217,9 +267,31 @@ final class Downloads {
 
     private func place(_ id: String) -> URL { folder.appendingPathComponent(id) }
 
-    private func file(_ key: String) -> URL { folder.appendingPathComponent(key + ".gz") }
+    /// A piece of a file that is asked for on its own.
+    private struct Part {
+        let key: String
+        let file: Catalog.File
+        let range: Range<Int>
+        var isWhole: Bool { range.count == file.download }
+    }
 
+    private func parts(_ map: Catalog.Map) -> [Part] {
+        needed(map).flatMap { f in
+            f.parts(of: partSize).map { Part(key: map.id + "/" + f.partName($0), file: f, range: $0) }
+        }
+    }
+
+    private func place(of key: String) -> URL { folder.appendingPathComponent(key) }
+
+    /// What iOS needs to go on with a part that broke off.
     private func rest(_ key: String) -> URL { folder.appendingPathComponent(key + ".rest") }
+
+    /// Whether a part has arrived, on its own or already put together with those before it.
+    private func isHere(_ part: Part, of map: Catalog.Map) -> Bool {
+        fileSize(place(of: part.key)) == part.range.count || fileSize(part.file.whole(in: place(map.id))) >= part.range.upperBound
+    }
+
+    private func missing(_ map: Catalog.Map) -> [Part] { parts(map).filter { !isHere($0, of: map) } }
 
     private func map(_ id: String) -> Catalog.Map? {
         (try? Data(contentsOf: place(id).appendingPathComponent("map.json"))).flatMap { try? JSONDecoder().decode(Catalog.Map.self, from: $0) }
@@ -244,34 +316,42 @@ final class Downloads {
 
     private func show(_ id: String) {
         guard let map = map(id) else { return }
-        let files = needed(map)
-        let done = files.reduce(0) { sum, f in
-            let key = id + "/" + f.sha256
-            return sum + (FileManager.default.fileExists(atPath: file(key).path) ? f.download : min(f.download, received[key] ?? 0))
-        }
-        states[id] = .downloading(done, of: files.reduce(0) { $0 + $1.download })
+        let parts = parts(map)
+        let done = parts.reduce(0) { $0 + (isHere($1, of: map) ? $1.range.count : min($1.range.count, received[$1.key] ?? 0)) }
+        states[id] = .downloading(done, of: parts.reduce(0) { $0 + $1.range.count })
+        shown[id] = Date()
     }
 
-    /// Asks for the files that are missing, or opens the map when none is.
+    /// Goes on with every map that is on its way, if there's room for more parts.
+    private func goOn() {
+        for id in waiting.sorted() { if case .downloading = states[id] { go(on: id) } }
+    }
+
+    /// Whether a map waits until the maps before it have arrived.
+    func isInLine(_ id: String) -> Bool { !tasks.isEmpty && !tasks.keys.contains { $0.hasPrefix(id + "/") } }
+
+    /// Asks for the parts that are missing, or opens the map when none is.
     private func go(on id: String) {
         guard isCaughtUp, let map = map(id), installs[id] == nil else { return }
-        let missing = needed(map).filter { !FileManager.default.fileExists(atPath: file(id + "/" + $0.sha256).path) }
+        let missing = missing(map)
         guard !missing.isEmpty else { return open(map) }
-        for f in missing {
-            let key = id + "/" + f.sha256
-            guard tasks[key] == nil else { continue }
+        // Parts that arrive side by side are all done at the end only, so there are few at once, of all maps together. iOS makes an app wait that asks for more while it isn't open
+        let most = isLeaving || Self.eventsHandled != nil ? Int.max : 4
+        for part in missing where tasks[part.key] == nil && tasks.count < most {
             let task: URLSessionDownloadTask
-            if let data = try? Data(contentsOf: rest(key)) {
-                try? FileManager.default.removeItem(at: rest(key))
+            if let data = try? Data(contentsOf: rest(part.key)) {
+                try? FileManager.default.removeItem(at: rest(part.key))
                 task = session.downloadTask(withResumeData: data)
             } else {
-                var request = URLRequest(url: f.url)
+                var request = URLRequest(url: part.file.url)
                 request.allowsExpensiveNetworkAccess = settings.usesMobileData
+                if !part.isWhole { request.setValue("bytes=\(part.range.lowerBound)-\(part.range.upperBound - 1)", forHTTPHeaderField: "Range") }
                 task = session.downloadTask(with: request)
+                asked[part.key] = Date()
             }
-            task.taskDescription = key
-            task.countOfBytesClientExpectsToReceive = Int64(f.download)
-            tasks[key] = task
+            task.taskDescription = part.key
+            task.countOfBytesClientExpectsToReceive = Int64(part.range.count)
+            tasks[part.key] = task
             task.resume()
         }
     }
@@ -280,36 +360,45 @@ final class Downloads {
         received[key] = bytes
         let id = Self.id(of: key)
         lastNews[id] = Date()
-        if case .downloading = states[id] { show(id) }
+        // It looks at every part
+        if case .downloading = states[id], Date().timeIntervalSince(shown[id] ?? .distantPast) > 0.25 { show(id) }
     }
 
     fileprivate func arrived(_ key: String, at url: URL, status: Int) {
-        guard FileManager.default.fileExists(atPath: place(Self.id(of: key)).path) else { return }
-        guard status == 200 || status == 206 else {
+        let id = Self.id(of: key)
+        guard let map = map(id), let part = parts(map).first(where: { $0.key == key }) else { return }
+        guard status == 200 || status == 206, fileSize(url) == part.range.count else {
             refused.insert(key)
-            return Self.log.error("A file of a map answers \(status)")
+            return Self.log.error("A part of a map answers \(status) with \(fileSize(url)) bytes")
         }
-        try? FileManager.default.removeItem(at: file(key))
-        do { try FileManager.default.moveItem(at: url, to: file(key)) } catch { Self.log.error("A file of a map can't be kept: \(String(describing: error), privacy: .public)") }
+        try? FileManager.default.removeItem(at: place(of: key))
+        do { try FileManager.default.moveItem(at: url, to: place(of: key)) } catch { Self.log.error("A part of a map can't be kept: \(String(describing: error), privacy: .public)") }
     }
 
     fileprivate func ended(_ key: String, _ task: URLSessionTask, _ error: (any Error)?) {
         let id = Self.id(of: key)
         // Stopped by the person, maybe to start it again
-        guard tasks[key] == nil || tasks[key] === task, FileManager.default.fileExists(atPath: place(id).path) else { return }
+        guard tasks[key] == nil || tasks[key] === task else { return }
         tasks[key] = nil
         received[key] = nil
-        let wasRefused = refused.remove(key) != nil
-        if FileManager.default.fileExists(atPath: file(key).path) {
+        guard FileManager.default.fileExists(atPath: place(id).path) else { return goOn() }
+        let wasRefused = refused.remove(key) != nil, wait = Date().timeIntervalSince(asked.removeValue(forKey: key) ?? .distantPast)
+        // The last parts can arrive together. Then the map opens before iOS has said that all of them ended
+        guard installs[id] == nil else { return goOn() }
+        let error = error as? URLError, isCancelled = error?.code == .cancelled
+        // Mobile data that was allowed or forbidden cancels a part without a reason, and it mustn't go on as before
+        if let data = error?.downloadTaskResumeData, !isCancelled || error?.backgroundTaskCancelledReason != nil { try? data.write(to: rest(key)) }
+        if fileSize(place(of: key)) > 0 {
             show(id)
             go(on: id)
-        } else if (error as? URLError)?.code == .cancelled {
-            // Mobile data was allowed or forbidden, or iOS ended the app
+        } else if isCancelled || wasRefused && wait > linkAge {
+            // Mobile data was allowed or forbidden, the person closed the app, or GitHub's link didn't work any more
             go(on: id)
         } else {
-            if let data = (error as? URLError)?.downloadTaskResumeData { try? data.write(to: rest(key)) }
             fail(id, wasRefused ? .missing : .connection, error)
         }
+        // Another map may have waited for the room
+        goOn()
     }
 
     private static func id(of key: String) -> String { String(key.prefix { $0 != "/" }) }
@@ -322,11 +411,11 @@ final class Downloads {
     // MARK: Arrived
 
     private func open(_ map: Catalog.Map) {
-        let id = map.id, from = place(id), known = known(id), added = library.home(of: map.info)
+        let id = map.id, from = place(id), known = known(id), added = library.home(of: map.info), partSize = partSize
         states[id] = .opening
         installs[id] = Task {
             do {
-                let part = try await Task.detached(priority: .userInitiated) { try Self.unpack(map, from: from, known: known, added: added) }.value
+                let part = try await Task.detached(priority: .userInitiated) { try Self.unpack(map, from: from, partSize: partSize, known: known, added: added) }.value
                 try library.adopt(part, id: id)
                 try? FileManager.default.removeItem(at: from)
                 states[id] = nil
@@ -343,8 +432,8 @@ final class Downloads {
         }
     }
 
-    /// Checks and unpacks the files into a new folder, and makes sure that they are a map.
-    nonisolated private static func unpack(_ map: Catalog.Map, from: URL, known: [String: URL], added: URL) throws -> URL {
+    /// Puts the files together, checks and unpacks them into a new folder, and makes sure that they are a map.
+    nonisolated private static func unpack(_ map: Catalog.Map, from: URL, partSize: Int, known: [String: URL], added: URL) throws -> URL {
         let files = FileManager.default
         let part = try Library.newFolder(for: map.id, in: added)
         do {
@@ -356,7 +445,7 @@ final class Downloads {
                     try files.copyItem(at: here, to: target)
                     continue
                 }
-                let source = from.appendingPathComponent(f.sha256 + ".gz")
+                let source = try f.join(f.parts(of: partSize), in: from)
                 if !checked.contains(f.sha256), try sha256(of: source) != f.sha256 {
                     try? files.removeItem(at: source)
                     throw Problem.damaged
@@ -383,6 +472,7 @@ final class Downloads {
 
     fileprivate func eventsEnded() {
         Task {
+            await catchUp?.value
             for install in Array(installs.values) { await install.value }
             Self.eventsHandled?()
             Self.eventsHandled = nil
