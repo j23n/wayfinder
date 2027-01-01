@@ -55,6 +55,7 @@ security add-generic-password -s wikimedia-enterprise -a <name> -w
 - Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
 - A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead.
 - The text leaves out tables, pictures, notes, and sections that only list sources.
+- The rules for the text are in `tidy` and `text_of`. They hold for every article, and none is for a single one. After a change to them, `build.py <area> --only articles --stored-articles` builds the file again from what was fetched.
 
 In `articles.sqlite`, the table `article` has a row for each entry in Wikidata and language: `title`, `url`, `date`, `lead`, which is the start for the place's page, and `body`, JSON in gzip. The body is a list of parts: `h` is a heading, `s` one below it, `p` a paragraph and `i` an item of a list. `l` has the links to other articles in the maps, each with its start and length in Unicode code points and the entry in Wikidata. The table `page` has the entries of places that only name a page.
 
@@ -156,6 +157,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | Squares of roads | Any that is gone, or that lost half its size |
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
+| Articles | 10% fewer in a language, or more than 3% of them with the same sign of a broken text, such as code, empty brackets or an odd first line. `SIGNS` in `articles.py` has them all. Fewer are only named in the report, so nobody has to read the articles after an update |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
 | Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |

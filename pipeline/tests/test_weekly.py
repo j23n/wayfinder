@@ -1,6 +1,7 @@
 """The checks of new timetables and maps, with small made-up ones. `make test-pipeline` runs them. They need no tools."""
 import contextlib
 import datetime
+import gzip
 import io
 import json
 import os
@@ -106,7 +107,7 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31", articles=100):
+def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna."):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
@@ -120,8 +121,8 @@ def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="202
     db.close()
     if articles:
         db = sqlite3.connect(os.path.join(folder, "articles.sqlite"))
-        db.execute("CREATE TABLE article(wikidata, lang)")
-        db.executemany("INSERT INTO article VALUES ('Q1', 'it')", [()] * articles)
+        db.execute("CREATE TABLE article(wikidata, lang, title, lead, body)")
+        db.executemany("INSERT INTO article VALUES ('Q1', 'it', 'Torre', ?, ?)", [(lead if i < 5 else "Una torre di Bologna.", gzip.compress(b'[{"p": "Una torre di Bologna."}]')) for i in range(articles)])
         db.commit()
         db.close()
     with tarfile.open(os.path.join(folder, "routing.tar"), "w") as t:
@@ -162,6 +163,13 @@ class Maps(Case):
         self.assertIn("80 articles in it, and 100 before", self.problems(articles=80))
         shutil.rmtree(self.at("new"))
         self.assertEqual(self.problems(articles=0), ["the articles: missing"])
+
+    def test_broken_articles(self):
+        for lead, sign in (("Una torre di {{Bologna}}.", "code"), ("Una torre ( , ) di Bologna.", "empty brackets"), ("Una torre di Bologna.Sul lato.", "sentences stuck together"), ("Una torre è:", "an odd first line")):
+            shutil.rmtree(self.at("new"), ignore_errors=True)
+            self.assertEqual(self.problems(lead=lead), [f"5 of 100 articles in it have {sign}, such as Torre, Torre, Torre"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(lead="Torre de' Pignattari (1109), alta 97,20 m [L F COS]."), [])
 
     def test_the_first_articles(self):
         self.old = make_map(self.at("older", "town"), articles=0)

@@ -47,7 +47,7 @@ WIKIDATA = "https://www.wikidata.org/w/api.php"
 AGENT = "OfflineMapBuilder/1.0 (Python urllib)"
 # The languages of each country's Wikipedias. Every map has English too, for everybody else
 LANGUAGES = {"Austria": ["de"], "France": ["fr"], "Germany": ["de"], "Italy": ["it"], "Switzerland": ["de", "fr", "it"]}
-# Sections that only list sources and other pages. The names are the usual ones in each Wikipedia
+# Sections that only list other pages, or books. Those with web links or book numbers `is_sources` finds in any language
 SKIP = {name.lower() for name in (
     "References", "Notes", "Notes and references", "References and notes", "Footnotes", "Citations", "Sources", "Works cited", "Bibliography", "Further reading", "External links", "See also", "Gallery", "Links", "References and sources", "Sources and references", "Reference books", "Selected literature",
     "Note", "Bibliografia", "Voci correlate", "Altri progetti", "Collegamenti esterni", "Riferimenti", "Fonti", "Annotazioni", "Esplicative", "Bibliografiche", "Galleria d'immagini", "Galleria fotografica",
@@ -283,6 +283,9 @@ SOUND = re.compile(rf"(?:(?:[A-Z][\w-]+ )?(?:local(?:ly)? )?(?:pronunciation|pro
 COORDINATES = re.compile(r"(?:Coordinates:?|[\d\s°′″'\".,;:/()NSEWO\ufeff−–-])+")
 
 
+STUCK = re.compile(r"((?:[a-zà-ÿ]{2}|[)\]\d»”\"])[.!?])(?=[A-ZÀ-Ý][a-zà-ÿ]{2})")
+
+
 def tidy(text, lang=""):
     """Without the marks of notes, and what a left out sound or a script leaves behind. Wikimedia puts a space around small
     letters and before a link."""
@@ -294,13 +297,36 @@ def tidy(text, lang=""):
     if lang in ("fr", "it"):
         text = re.sub(r"\b([cdjlmnst]|\w*qu|\w*ll|\w*un|quest|sant|aujourd)(['’]) (?=\w)", r"\1\2", text, flags=re.I)  # l' astronome, but un po' di
     text = re.sub(r"(\d (?:k|c|m|d|h)?m) ([23])\b", lambda m: m[1] + "²³"[int(m[2]) - 2], text)
-    text = re.sub(r"(?<=[a-zà-ÿ]{2})([.!?])(?=[A-ZÀ-Ý][a-zà-ÿ])", r"\1 ", text)  # opere d'arte.Sul lato
+    text = STUCK.sub(r"\1 ", text)  # opere d'arte.Sul lato
+    text = re.sub(r"(?<![.,])(?:,,|,\.|\.\.)(?![.,])", lambda m: m[0][1], text)  # etc..
     text = SOUND.sub("", text)
     text = re.sub(r"\((?:pronounced|\s*[;,:]\s*)+", "(", text)
     text = re.sub(r"(?:\s*[;,:])+\s*\)", ")", text)
     text = re.sub(r"(?:\s*;)+(?=\s*;)", "", text)
     text = re.sub(r"\s*\(\s*\)", "", text)
     return re.sub(r" ([,.)])(?=\s|$)" if lang == "fr" else r" ([,.;:)])(?=\s|$)", r"\1", text).strip()
+
+
+BOOK = re.compile(r"\b(?:ISBN|ISSN|OCLC|DOI|JSTOR)\b|https?://|\bdoi:", re.I)
+
+
+def is_sources(section):
+    """Whether a section mostly lists web pages and books, whatever its heading and its language."""
+    found = [0, 0, 0]  # Lines, lines with a source, and paragraphs without one
+
+    def look(node):
+        kind = node.get("type")
+        if kind in ("paragraph", "list_item", "definition") and (node.get("value") or "").strip():
+            outside = any(re.match(r"(?:https?:)?//", x.get("url") or "") and not re.match(r"(?:https?:)?//[\w.-]+\.(?:wikipedia|wikidata|wikimedia|wiktionary)\.org/", x["url"]) for x in node.get("links") or [])
+            source = outside or bool(BOOK.search(node["value"]))
+            found[0] += 1
+            found[1] += source
+            found[2] += kind == "paragraph" and not source
+        for x in node.get("has_parts") or []:
+            look(x)
+
+    look(section)
+    return found[1] > 0.5 * found[0] and found[2] <= 1
 
 
 def words(node, lang):
@@ -328,7 +354,7 @@ def text_of(article, lang):
         kind, inside = node.get("type"), node.get("has_parts") or []
         if kind == "section":
             name = tidy(node.get("name"), lang)
-            if name.lower() in SKIP:
+            if name.lower() in SKIP or name.lower() != "abstract" and is_sources(node):
                 return
             if name and name.lower() != "abstract":
                 out.append({"h" if depth == 0 else "s": name})
@@ -371,6 +397,40 @@ def lead_of(article, parts, lang):
         out = f"{out} {part['p']}".strip()
     out = out or tidy(article.get("abstract"), lang)
     return "" if out.endswith(":") else out
+
+
+# What looks wrong in a text, in any language. check.py counts them, so that nobody has to read the articles after an update
+SIGNS = {
+    "code": re.compile(r"\{\\|\\[a-z]{3,}|\[\[|\]\]|\{\{|</?\w+>|&[a-z]+;|\|\s*\w+\s*="),
+    "an address or a book's number": BOOK,
+    "empty brackets": re.compile(r"[(\[]\s*[,;:)\]]|[,;:]\s*\)"),
+    "a note's mark": re.compile(r"\[\d{1,3}\]"),
+    "sentences stuck together": STUCK,
+    "a space before a comma": re.compile(r"\w [,.](?=\s|$)"),
+    "signs of a sound": re.compile(rf"\[[^\]]*[{IPA}][^\]]*\]"),
+}
+
+
+def signs(lead, parts):
+    """The names of the signs in an article."""
+    texts = [lead, *(text for part in parts for key, text in part.items() if key != "l")]
+    found = {name for name, sign in SIGNS.items() if any(sign.search(t) for t in texts)}
+    if len(lead) < 20 or lead.endswith((":", ",", ";")) or lead[:1] in ",;:.)]" or not any(key in part for part in parts for key in ("p", "i")):
+        found.add("an odd first line")
+    return found
+
+
+def doubts(path):
+    """How many articles a map has in each language, and the names of those with each sign: {"it": (458, {"code": ["Sole"]})}"""
+    out = {}
+    db = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+    with contextlib.closing(db):
+        for lang, title, lead, body in db.execute("SELECT lang, title, lead, body FROM article ORDER BY wikidata"):
+            count, found = out.get(lang, (0, {}))
+            for sign in signs(lead, json.loads(gzip.decompress(body))):
+                found.setdefault(sign, []).append(title)
+            out[lang] = (count + 1, found)
+    return out
 
 
 # The store

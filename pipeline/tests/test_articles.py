@@ -110,10 +110,21 @@ class Articles(unittest.TestCase):
             ("en", "Cairanne (French pronunciation: [ kɛʁan ]; Provençal: Cairana) is a town.", "Cairanne (Provençal: Cairana) is a town."),
             ("en", "Bologna ( , , Italian: [boˈloɲɲa] ; Emilian: Bulåggna [buˈlʌɲːa]; Latin: Bononia) is a city.", "Bologna (Emilian: Bulåggna; Latin: Bononia) is a city."),
             ("en", "Gordes (French pronunciation: [ɡɔʁd]) is old. It reads M AGRIPPA [L F COS].", "Gordes is old. It reads M AGRIPPA [L F COS]."),
+            ("fr", "Ouvert en 2022.Elle est grande (CIGS).Nel ... etc.. S.p.A.", "Ouvert en 2022. Elle est grande (CIGS). Nel ... etc. S.p.A."),
             ("en", "The Bolognesi' towers (pronounced ), 5 e.", "The Bolognesi' towers, 5 e.")):
             self.assertEqual(articles.tidy(before, lang), after)
         page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("44°29′37″N 11°20′56″E"), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
         self.assertEqual(articles.text_of(page, "fr"), [{"p": "Un village."}])
+
+    def test_leaves_out_sources_in_any_language(self):
+        item = lambda text, url=None: {"type": "list_item", "value": text, "links": [{"url": url, "text": text}] if url else []}
+        listed = lambda name, *items: section(name, {"type": "list", "has_parts": list(items)})
+        page = article("Gordes", section("Abstract", paragraph("A village.")),
+                       listed("Ligações", item("Official page", "https://example.org/"), item("Tourism", "http://example.org/b")),
+                       listed("Książki", item("A. Author, A book, ISBN 978-2-07-028669-0")),
+                       listed("Hamlets", item("Les Imberts", SITE + "Les_Imberts"), item("Fontanille")),
+                       section("Today", paragraph("It has a page.", ), paragraph("It is old."), {"type": "paragraph", "value": "See this.", "links": [{"url": "https://example.org", "text": "this"}]}))
+        self.assertEqual([p["h"] for p in articles.text_of(page, "pl") if "h" in p], ["Hamlets", "Today"])
 
     def test_starts_after_a_poem(self):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
