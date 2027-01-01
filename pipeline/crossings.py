@@ -13,7 +13,6 @@ All points are in `places.sqlite`, and the main roads' also in the manifest, so 
 import base64
 import concurrent.futures
 import json
-import math
 import multiprocessing
 import os
 
@@ -80,15 +79,6 @@ def find(osm, area, every):
     return sorted(set(out))
 
 
-def main(points, apart=500):
-    """The main roads' points, for the manifest. Where a road goes back and forth across the border, one of its points is enough."""
-    found = []
-    for p in points:
-        if p[1] < MAIN and not any(q[:3] == p[:3] and abs(q[3] - p[3]) * 111_200 < apart and math.hypot((q[3] - p[3]) * 111_200, (q[4] - p[4]) * 111_200 * math.cos(math.radians(p[3]))) < apart for q in found):
-            found.append(p)
-    return found
-
-
 def minutes(tar, points):
     """How many minutes a car takes from each of the points to each other one, as one byte each, row by row. 255 is no way."""
     if not points:
@@ -147,5 +137,5 @@ def save(points, places):
 
 def summary(points, tar):
     """The part of the manifest: the main roads' points, and the minutes between them."""
-    points = main(points)
+    points = [p for p in points if p[1] < MAIN]
     return {"points": points, "minutes": base64.b64encode(minutes(tar, points)).decode()}

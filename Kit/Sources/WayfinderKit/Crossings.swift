@@ -59,10 +59,11 @@ public struct Crossings: Codable, Hashable, Sendable {
         return TimeInterval(minutes[minutes.startIndex + at]) * 60
     }
 
-    /// The point for one that another build of a map, or the map behind the border, has.
+    /// The point for one that another build of a map, or the map behind the border, has. Two motorways can cross close to each
+    /// other, so it's the closest one.
     func index(of p: Crossing, behind map: String, way: Crossing.Way) -> Int? {
         points.indices.filter { points[$0].map == map && points[$0].road == p.road && (points[$0].way == .both || points[$0].way == way) }
-            .map { ($0, points[$0].coordinate.distance(to: p.coordinate)) }.filter { $0.1 < 1000 }.min { $0.1 < $1.1 }?.0
+            .map { ($0, points[$0].coordinate.distance(to: p.coordinate)) }.filter { $0.1 < 200 }.min { $0.1 < $1.1 }?.0
     }
 }
 

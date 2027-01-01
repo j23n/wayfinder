@@ -46,11 +46,6 @@ class TestCrossings(unittest.TestCase):
         self.assertEqual(sorted(self.find(f, EAST)), sorted(("west", road, other[way], lat, lon) for _, road, way, lat, lon in west))
         self.assertEqual(self.find(f, {"id": "town", "bbox": [12.0, 41.0, 12.2, 41.1]}), [])
 
-    def test_manifest_has_main_roads_once(self):
-        at = lambda lat, road=PRIMARY, way=crossings.BOTH: ("east", road, way, lat, 12.1)
-        points = [at(41.01), at(41.011), at(41.012, way=crossings.OUT), at(41.05), at(41.05, PATH)]
-        self.assertEqual(crossings.main(points), [at(41.01), at(41.012, way=crossings.OUT), at(41.05)])
-
     def test_says_how_long_a_car_takes(self):
         tar = os.path.join(os.path.dirname(os.path.dirname(HERE)), "TestMaps/bologna/routing.tar")
         # Three places in Bologna, and one in the sea
@@ -60,7 +55,9 @@ class TestCrossings(unittest.TestCase):
         self.assertEqual(there, [[False, True, True, False], [False, True, True, False], [False] * 4, [False] * 4])
         self.assertTrue(2 < m[1] < 30)
         self.assertEqual(crossings.minutes(tar, []), b"")
-        self.assertEqual(len(base64.b64decode(crossings.summary(points, tar)["minutes"])), 16)
+        # The manifest has only the main roads
+        summary = crossings.summary(points + [("x", PATH, crossings.BOTH, 44.49, 11.34)], tar)
+        self.assertEqual((summary["points"], base64.b64decode(summary["minutes"])), (points, m))
 
     def test_saves_all_with_the_places(self):
         with tempfile.TemporaryDirectory() as folder:
