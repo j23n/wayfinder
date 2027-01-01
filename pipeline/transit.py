@@ -13,6 +13,8 @@ In Italy, netex.py adds what is only in the state's own catalog.
   country's. A file whose departures are nearly all in the ones before it is left out. That has to be so on a
   each day of a week, and for the metro, the trams and so on alone. versions.py finds the lines that
   the others still have twice.
+- `lacking` tells how many of a region's stops have no timetable on a day, and `worst` whether that is so many that the
+  region needs another source.
 """
 import collections
 import concurrent.futures
@@ -45,6 +47,8 @@ PAST = 28  # Days before today where a file's usual weeks may be
 ENDED = 14  # Days since a file's last day. Its operator is probably only late with the next one
 REPEAT = 60  # Days that a file has to last. One that ends before gets its last weeks again until then
 DOUBLE = 0.95  # Of a file's departures that are in others too. Of what is left, versions.py finds the lines that are there twice
+SECOND = "_nap-"  # In the names of files that aren't from Transitous
+LACKING = 0.2  # Of a region's stops. With more than that without a timetable on a day, it needs another source
 APART = 1_000_000  # More seconds than any day has, so that no departure is like one on another day
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
@@ -89,7 +93,7 @@ def refresh(folder, countries, today, say, anyway=()):
         if f.endswith(".json"):
             with open(os.path.join(folder, f)) as x:
                 last[f[:-5]] = None, json.load(x)["seen"]
-    mine = {name: x for name, x in last.items() if "_nap-" not in name and name.split("_")[0].split("-")[0] in countries}
+    mine = {name: x for name, x in last.items() if SECOND not in name and name.split("_")[0].split("-")[0] in countries}
     try:
         there = listed(countries)
     except Exception as e:
@@ -591,22 +595,53 @@ def like(folder):
     return out
 
 
+def lacking(folder, spots, second=True):
+    """The part of these stops, from check.stops, that no line calls at, on each day from Monday to Sunday. Without `second`, with Transitous's files alone."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    files = [np.load(os.path.join(folder, info["feed"] + ".npy")) for info in alive(folder, second=second) if info["trips"]]
+    calls = np.concatenate([np.zeros((0, 7)), *files])
+    at = np.array(spots, dtype=float)
+    scale = [111200, 111200 * math.cos(math.radians(at[0, 0]))]
+    out = []
+    for day in range(7):
+        there = calls[calls[:, 2] // APART == day]
+        there = np.unique(np.concatenate([there[:, 0:2], there[:, 3:5]]), axis=0)
+        out.append(float((cKDTree(there * scale).query(at[:, :2] * scale)[0] > at[:, 2]).mean()) if len(there) else 1.0)
+    return out
+
+
+def worst(parts):
+    """The day with the most stops without a timetable, and their part. None when the timetables are enough.
+    Sunday doesn't count, because many buses don't run then."""
+    day = max(range(6), key=lambda d: parts[d])
+    return (day, parts[day]) if parts[day] > LACKING else None
+
+
+def alive(folder, say=lambda text: None, second=True):
+    """What `split` wrote about each file that hasn't ended. `second` takes those that aren't from Transitous too."""
+    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if f.endswith(".json") and (second or SECOND not in f):
+            with open(os.path.join(folder, f)) as a:
+                info = json.load(a)
+            if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
+                say(f"{info['feed']} is left out: it ends on {info['last']}")
+            else:
+                yield info
+
+
 def choose(folder, say=print):
     """The files for a region, the one with the most departures first, as timetable.py wants them."""
     import numpy as np
     from scipy.spatial import cKDTree
     found = []
-    for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        if f.endswith(".json"):
-            info = json.load(open(os.path.join(folder, f)))
-            if (info["repeated"] or info["last"]) <= datetime.date.today().isoformat():
-                say(f"{info['feed']} is left out: it ends on {info['last']}")
-            elif info["trips"]:
-                for kind, last in info["ended"].items():
-                    say(f"{info['feed']}: the {kind} ends on {last}, before the rest. Its last weeks are repeated")
-                found.append((info, np.load(os.path.join(folder, f[:-5] + ".npy"))))
+    for info in alive(folder, say):
+        if info["trips"]:
+            for kind, last in info["ended"].items():
+                say(f"{info['feed']}: the {kind} ends on {last}, before the rest. Its last weeks are repeated")
+            found.append((info, np.load(os.path.join(folder, info["feed"] + ".npy"))))
     # Of the same file from Transitous and from Italy's catalog, the first has its mistakes mended
-    found.sort(key=lambda x: (-len(x[1]), "_nap-" in x[0]["feed"], -x[0]["trips"], x[0]["feed"]))
+    found.sort(key=lambda x: (-len(x[1]), SECOND in x[0]["feed"], -x[0]["trips"], x[0]["feed"]))
     out, there, lat, dice = [], [], 0, np.random.default_rng(7)
     for info, test in found:
         if len(test) >= 20 and there:
