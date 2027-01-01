@@ -20,6 +20,7 @@ import publish
 import weekly
 
 TODAY = datetime.date(2026, 12, 31)  # A Thursday
+publish.LOCK = os.path.join(tempfile.gettempdir(), "wayfinder-tests.lock")  # A real release may hold the other one
 DAY = datetime.timedelta(days=1)
 
 

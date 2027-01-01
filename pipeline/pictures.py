@@ -41,6 +41,7 @@ LEAST_SIGHTS, LEAST_TOWNS = 50, 20  # In a map, as far as it has them
 SIZE = 800  # Pixels at most, on the longer side
 THUMB = 960  # Commons makes pictures in a few widths, and this is the next one
 QUALITY = 60
+LONGEST = 120  # Letters in an author's name
 GROUPS = {"sight", "nature", "culture"}  # Of kinds.json
 MORE = {"cemetery", "place:square", "place:locality", "place:island", "place:islet"}
 LESS = {"library", "nightclub", "playground", "picnic", "swimming"}
@@ -178,10 +179,11 @@ def author_of(about):
     author = re.sub(r"^No machine-readable author provided\. (.*?)(?:~\w+)? assumed.*", r"\1", author)
     if re.match(r"(?:unknown|anonymous)\b", author, re.I):
         return ""
-    if len(author) > 60:  # "This photo was taken by … Feel free to use it, but", with a link to who it was
-        links = [plain(x) for x in re.findall(r"<a\b[^>]*>(.*?)</a>", about.get("Artist") or "", re.S)]
-        author = next((x for x in links if 2 < len(x) <= 60 and not re.search(r"https?:|@|^(?:talk|contribs?|licen[sc]e|e-?mail)$", x, re.I)), author)
-    return author if len(author) <= 100 else author[:99].rstrip() + "…"
+    author = re.sub(r" ?\( ?talk ?\)(?: \d\d:\d\d,.*)?", "", author)  # A signature
+    if len(author) > LONGEST:  # "This photo was taken by … Feel free to use it, but", with a link to who it was
+        links = re.findall(r"<a\b[^>]*[/=:](?:User|Creator|Utente|Benutzer|Utilisateur|Usuario):[^>]*>(.*?)</a>", about.get("Artist") or "", re.S)
+        author = next((x for x in map(plain, links) if x), author)
+    return author if len(author) <= LONGEST else author[:LONGEST - 1].rstrip() + "…"
 
 
 def details(files, get=load):

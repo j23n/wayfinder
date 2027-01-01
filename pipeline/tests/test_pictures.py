@@ -103,12 +103,14 @@ class PicturesTests(unittest.TestCase):
 
     def test_finds_the_author_in_a_long_text(self):
         name = lambda artist: pictures.author_of({"Artist": artist})
-        long = "This Photo was taken by <a href=\"//x\">Ada Lovelace</a>. Feel free to use my photos, but please mention me as the author and send me a message."
+        long = "<a href=\"//x/wiki/File:A.jpg\">This Photo</a> was taken by <a href=\"//x/wiki/User:Ada\" title=\"User:Ada\">Ada Lovelace</a>. Feel free to use my photos, but please mention me as the author and send me a message."
         self.assertEqual(name(long), "Ada Lovelace")
         self.assertEqual(name("No machine-readable author provided. Ada~commonswiki assumed (based on copyright claims)."), "Ada")
         self.assertEqual(name("<a>Ada</a> and <a>Bo</a>"), "Ada and Bo")
         self.assertEqual(name("<bdi>Unknown author</bdi>"), "")
-        self.assertEqual(len(name("Long " * 50)), 100)
+        self.assertEqual(name("Ada Lovelace <a>Ada</a> ( <a>talk</a> ) 11:07, 3 May 2008 (UTC)"), "Ada Lovelace Ada")
+        self.assertEqual(name("A 3D model by <a href='//x/wiki/User:Bo'>Bo</a>"), "A 3D model by Bo")
+        self.assertEqual(len(name("Long " * 50)), 120)
 
     def test_leaves_out_what_needs_a_name_and_has_none(self):
         def answer(license):
