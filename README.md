@@ -45,7 +45,7 @@ The timetables are the newest ones that the area's operators had where the pipel
 | `TestMaps` | Two maps that the tests use. They aren't in the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
 | `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download. Also collects everyone's reviews once a day ([pipeline/README.md](pipeline/README.md)) |
-| `docs` | The app's website, which signing in for reviews needs, [how sync works](docs/sync.md) and [how the watch app works](docs/watch.md) |
+| `docs` | [The app's website](https://j23n.github.io/wayfinder/), which GitHub Pages shows from `main` and signing in for reviews needs, [how sync works](docs/sync.md) and [how the watch app works](docs/watch.md) |
 
 `make test` tests the Kit on a Mac or on Linux. `make test-app` tests the app in the iOS Simulator and takes pictures of it.
 

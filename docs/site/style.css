@@ -1,0 +1,132 @@
+/* Wayfinder's website. Its colors are the app's (App/Sources/Theme.swift) and those of the app's icon. */
+@font-face { font-family: Overpass; src: url(overpass.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root {
+  color-scheme: light;
+  --ink: #14202b; --muted: #4d5863; --accent: #b3126b; --blue: #2b55a3;
+  --land: #f1f0eb; --green: #cfe2c3; --water: #b5d5e0;
+}
+
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { margin: 0; background: var(--land); color: var(--ink); font: 400 18px/1.55 Overpass, "Helvetica Neue", Arial, sans-serif; overflow-x: clip; }
+img { display: block; max-width: 100%; height: auto; }
+figure, h1, h2, h3, p, ul, dl, dd { margin: 0; }
+ul { padding: 0; list-style: none; }
+h1, h2 { font-weight: 800; letter-spacing: -.02em; line-height: 1.06; text-wrap: balance; }
+h1 { font-size: clamp(38px, 5.2vw, 68px); }
+h2 { font-size: clamp(32px, 4vw, 52px); }
+h3 { font-size: 21px; font-weight: 750; line-height: 1.25; }
+p { max-width: 34em; text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid #1769e0; outline-offset: 3px; border-radius: 4px; }
+
+.wrap { max-width: 1240px; margin-inline: auto; padding-inline: max(20px, 4vw); }
+.small { font-size: 16px; color: var(--muted); }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 16px; z-index: 9; background: #fff; padding: 12px 16px; }
+
+/* The bar on top */
+.top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px max(20px, 4vw); background: var(--land); }
+.top a { text-decoration: none; font-weight: 650; display: inline-flex; align-items: center; min-height: 44px; }
+.top a:hover { color: var(--accent); }
+.name { gap: 10px; font-size: 20px; }
+.name img { border-radius: 8px; }
+.top nav { display: flex; gap: clamp(20px, 3vw, 34px); font-size: 17px; }
+
+.button { display: inline-flex; align-items: center; min-height: 52px; padding: 2px 26px 0; border-radius: 26px; background: var(--accent); color: #fff; font-weight: 700; text-decoration: none; }
+.button:hover { background: #8f0c54; }
+.do { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
+
+/* Devices */
+.phone { border-radius: 13.5% / 6.4%; padding: 2.6%; background: #14181d; box-shadow: 0 0 0 1.5px #3b434c, 0 24px 48px -18px rgb(20 32 43 / .45); width: 100%; max-width: 300px; }
+.phone img { width: 100%; border-radius: 11.5% / 5.3%; background: #dfe5e1; }
+.watch { border-radius: 27% / 24%; padding: 5%; background: #000; box-shadow: 0 0 0 7px #3d454d, 0 0 0 9px #6c757e; }
+.watch img { width: 100%; border-radius: 22% / 19%; }
+
+/* The first screen */
+.hero { position: relative; overflow: hidden; }
+.land { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero .wrap { position: relative; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px; align-items: center; padding-block: 40px 88px; }
+.words { display: grid; gap: 24px; }
+.words p { font-size: 20px; max-width: 29em; }
+.words .small { font-size: 16px; }
+.stage { position: relative; display: grid; justify-items: center; }
+.stage .phone { max-width: 322px; position: relative; }
+.route { position: absolute; width: min(112%, 580px); left: 50%; top: 50%; transform: translate(-54.5%, -50%); overflow: visible; }
+
+section > .wrap { padding-block: clamp(72px, 9vw, 128px); }
+.intro { display: grid; gap: 20px; margin-bottom: clamp(40px, 5vw, 64px); }
+.intro p { font-size: 20px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(40px, 7vw, 104px); align-items: center; }
+.two > div:not(.pair, .watches) { display: grid; gap: 20px; }
+.two > .phone { justify-self: center; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+.pair .phone:last-child { margin-top: 56px; }
+
+.transit { background: var(--blue); color: #fff; }
+.phones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 28px; }
+.phones h3 { margin-top: 26px; }
+.phones p { margin-top: 6px; font-size: 17px; }
+
+.search { background: #fff; }
+.asks { display: flex; flex-wrap: wrap; gap: 10px; }
+.asks li { padding: 9px 18px 7px; border-radius: 22px; background: var(--land); font-weight: 600; }
+
+.wrist { background: var(--ink); color: #fff; }
+.watches { display: grid; grid-template-columns: 1fr 1fr; gap: 44px; max-width: 520px; width: 100%; justify-self: center; padding: 9px; }
+.watch:last-child { transform: translateY(44px); }
+
+.trails { background: var(--green); position: relative; }
+.edge { position: absolute; left: 0; bottom: calc(100% - 1px); width: 100%; height: clamp(36px, 7vw, 110px); }
+.wrist > .wrap { padding-bottom: calc(clamp(72px, 9vw, 128px) + 8vw); }
+
+.places { background: var(--land); }
+.places h3 { margin-top: 10px; }
+.places h3 + p { margin-top: -12px; }
+
+.privacy { background: var(--accent); color: #fff; }
+.privacy .intro p { max-width: 38em; }
+.privacy dl { margin-top: 16px; border-top: 1px solid rgb(255 255 255 / .45); }
+.privacy dl div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 40px; padding: 18px 0 15px; border-bottom: 1px solid rgb(255 255 255 / .45); }
+.privacy dt { font-weight: 750; }
+.privacy dd { max-width: 38em; }
+.check { margin-top: 32px; }
+.privacy :focus-visible, .transit :focus-visible { outline-color: #fff; }
+
+.more { background: #fff; }
+.more ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 48px; margin-top: 44px; }
+.more p { margin-top: 6px; }
+
+.get { background: var(--water); }
+.get .two { align-items: start; }
+.get h3 + p { margin-top: -12px; }
+
+footer { background: var(--ink); color: #dbe1e6; font-size: 16px; }
+footer .wrap { display: grid; gap: 12px; padding-block: 44px; }
+footer p { max-width: 60em; }
+
+@media (max-width: 860px) {
+  .hero .wrap, .two { grid-template-columns: minmax(0, 1fr); }
+  .hero .wrap { padding-block: 28px 64px; gap: 48px; }
+  .stage .phone { max-width: 244px; margin-right: 26px; }
+  .route { width: min(96%, 440px); transform: translate(-54%, -50%); }
+  .two > .phone { order: 2; }
+  .trails .pair { order: 2; }
+  .pair { max-width: 520px; justify-self: center; gap: 14px; }
+  .pair .phone:last-child { margin-top: 32px; }
+  .watches { max-width: 400px; gap: 34px; }
+  .more ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
+  /* The phones in a row that goes on past the edge */
+  .phones { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(66vw, 260px); gap: 22px; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: calc(-1 * max(20px, 4vw)); padding: 4px max(20px, 4vw) 20px; scroll-padding-inline: max(20px, 4vw); }
+  .phones > div { scroll-snap-align: start; }
+}
+@media (max-width: 560px) {
+  body { font-size: 17px; }
+  .words p, .intro p { font-size: 18px; }
+  .more ul { grid-template-columns: minmax(0, 1fr); }
+  .privacy dl div { grid-template-columns: minmax(0, 1fr); }
+  .top nav a:first-child { display: none; }
+}

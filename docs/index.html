@@ -1,10 +1,206 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Wayfinder</title>
-<style>body{font:17px/1.5 system-ui;max-width:36em;margin:4em auto;padding:0 1em;color:#14202b}a{color:#b3126b}</style>
-<h1>Wayfinder</h1>
-<p>Offline maps and directions for iPhone and iPad, made from OpenStreetMap.</p>
-<p><a href="https://github.com/j23n/wayfinder">Source code</a></p>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wayfinder: offline maps, timetables and directions</title>
+<meta name="description" content="Offline maps for iPhone, iPad and Apple Watch, with timetables for trains, trams and buses. Where you go and what you search for stays on your device.">
+<meta name="theme-color" content="#f1f0eb">
+<meta property="og:title" content="Wayfinder">
+<meta property="og:description" content="Offline maps that know when your tram leaves. For iPhone, iPad and Apple Watch.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://j23n.github.io/wayfinder/">
+<meta property="og:image" content="https://j23n.github.io/wayfinder/site/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://j23n.github.io/wayfinder/">
+<link rel="icon" href="site/icon.png">
+<link rel="apple-touch-icon" href="site/icon.png">
+<link rel="preload" href="site/overpass.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="top">
+  <a class="name" href="#main"><img src="site/icon.png" alt="" width="36" height="36">Wayfinder</a>
+  <nav aria-label="Page">
+    <a href="#transit">Features</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#get">Get the app</a>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <svg class="land" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <path fill="#cfe2c3" d="M700 0C760 120 900 190 1060 176C1260 158 1380 250 1600 214V0Z"/>
+    <path fill="#b5d5e0" d="M0 866C190 812 380 812 560 836C760 862 930 842 1120 770C1310 700 1450 716 1600 760V900H0Z"/>
+    <g fill="none" stroke-linecap="round">
+      <g stroke="#e2ddd0" stroke-width="58">
+        <path d="M-40 752C260 724 420 790 660 744C900 676 1010 470 1240 452C1400 440 1500 470 1660 440"/>
+        <path d="M1010 -40C1040 160 1130 330 1130 480C1130 640 1060 760 1020 940"/>
+      </g>
+      <g stroke="#fff" stroke-width="44">
+        <path d="M-40 752C260 724 420 790 660 744C900 676 1010 470 1240 452C1400 440 1500 470 1660 440"/>
+        <path d="M1010 -40C1040 160 1130 330 1130 480C1130 640 1060 760 1020 940"/>
+      </g>
+    </g>
+  </svg>
+  <div class="wrap">
+    <div class="words">
+      <h1>Offline maps that know when your tram leaves</h1>
+      <p>Wayfinder finds places, plans trips on foot, by bike, by car and by public transport, and guides you there. It does all of it on your iPhone, without a connection. So where you go and what you search for stays with you.</p>
+      <p class="do"><a class="button" href="#get">Get Wayfinder</a> <a href="#privacy">How it protects your privacy</a></p>
+      <p class="small">For iPhone, iPad and Apple Watch. Made from OpenStreetMap.</p>
+    </div>
+    <div class="stage">
+      <svg class="route" viewBox="0 0 520 640" aria-hidden="true">
+        <path d="M30 540C60 430 40 330 170 306C330 276 500 330 506 190" fill="none" stroke="#b3126b" stroke-width="26" stroke-linecap="round"/>
+        <circle cx="30" cy="540" r="34" fill="#fff"/><circle cx="30" cy="540" r="23" fill="#1769e0"/>
+        <path d="M506 210C454 150 426 116 426 78A80 80 0 0 1 586 78C586 116 558 150 506 210Z" fill="#b3126b"/>
+        <circle cx="506" cy="78" r="31" fill="#fff"/>
+      </svg>
+      <figure class="phone"><img src="site/map.webp" width="720" height="1558" alt="Rome in Wayfinder, with each metro and tram line in its own color" fetchpriority="high"></figure>
+    </div>
+  </div>
+</section>
+
+<section class="transit" id="transit">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Trains, trams and buses, with no signal</h2>
+      <p>The timetables are on your iPhone. Wayfinder searches them there and takes you from door to door: where to get on, how many stops to ride, where to change and where to walk.</p>
+    </div>
+    <div class="phones">
+      <div><figure class="phone"><img loading="lazy" src="site/ways.webp" width="720" height="1558" alt="Directions in Berlin: 16 minutes by subway, with its line and when it leaves"></figure><h3>See what leaves next</h3><p>Leave now, or pick a day and a time.</p></div>
+      <div><figure class="phone"><img loading="lazy" src="site/trip.webp" width="720" height="1558" alt="A trip through Rome with two metro lines, drawn on the map and step by step below"></figure><h3>Know the whole trip</h3><p>Every line, change and walk, on the map and step by step.</p></div>
+      <div><figure class="phone"><img loading="lazy" src="site/ride.webp" width="720" height="1558" alt="On the metro: ride 3 stops, get off at Termini"></figure><h3>Get off at the right stop</h3><p>Keep the phone in your pocket. A notification says when to get on and off.</p></div>
+      <div><figure class="phone"><img loading="lazy" src="site/station.webp" width="720" height="1558" alt="Termini station in Rome with its lines and next departures"></figure><h3>Look up any station</h3><p>Tap a stop for its lines and next departures.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="search">
+  <div class="wrap two">
+    <figure class="phone"><img loading="lazy" src="site/search.webp" width="720" height="1558" alt="Four results for “quiet café to work in”, in a list and on the map"></figure>
+    <div>
+      <h2>Search for what you have in mind</h2>
+      <p>You don’t need a name or a category. Describe the place, and Wayfinder looks for what fits in all places on the map. It understands you without sending your words to anyone.</p>
+      <ul class="asks" aria-label="Searches to try">
+        <li>Quiet café to work in</li>
+        <li>Restaurant by the river</li>
+        <li>Pharmacy open now</li>
+        <li>Free museum</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="wrist">
+  <div class="wrap two">
+    <div>
+      <h2>Feel each turn on your wrist</h2>
+      <p>Find a place on your Apple Watch and choose how to go. Your iPhone works out the way, and then the watch guides you on its own, with a small map and a tap for every turn and every stop.</p>
+      <p>With your wrist down, the taps still come, so you can look at the city instead of a screen.</p>
+    </div>
+    <div class="watches">
+      <figure class="watch"><img loading="lazy" src="site/watch-turn.webp" width="416" height="496" alt="The watch shows a left turn in 120 m on a small map"></figure>
+      <figure class="watch"><img loading="lazy" src="site/watch-getoff.webp" width="416" height="496" alt="The watch says to get off at the next stop"></figure>
+    </div>
+  </div>
+</section>
+
+<section class="trails">
+  <svg class="edge" viewBox="0 0 1600 120" preserveAspectRatio="none" aria-hidden="true"><path fill="#cfe2c3" d="M0 90C200 20 380 30 620 76C860 122 1020 20 1240 24C1400 27 1500 60 1600 84V121H0Z"/></svg>
+  <div class="wrap two">
+    <div class="pair">
+      <figure class="phone"><img loading="lazy" src="site/trail.webp" width="720" height="1558" alt="A hiking trail near Rocca di Papa on the map, with its length and heights"></figure>
+      <figure class="phone"><img loading="lazy" src="site/trail-details.webp" width="720" height="1558" alt="The same trail’s heights, what its ways are like and what is along it"></figure>
+    </div>
+    <div>
+      <h2>Trails for a day without signal</h2>
+      <p>Hiking, cycling and mountain bike routes come with the map. See how long a trail is, how much it climbs and what is on the way, and then follow it. If you leave it, Wayfinder shows the way back.</p>
+      <p>Have a GPX file? Share it with Wayfinder, and it becomes a trail too.</p>
+    </div>
+  </div>
+</section>
+
+<section class="places">
+  <div class="wrap two">
+    <div>
+      <h2>Get to know a place before you go</h2>
+      <h3>Whole Wikipedia articles</h3>
+      <p>Read about the sights around you without a connection, in the country’s languages and in English. Your iPhone translates what you can’t read.</p>
+      <h3>Reviews that belong to their authors</h3>
+      <p>Wayfinder shows open reviews from <a href="https://mangrove.reviews">Mangrove</a> and <a href="https://cartes.app">cartes.app</a>. Yours are posted under your own account there, so other apps can show them, and you can take them with you.</p>
+      <h3>A map you can fix</h3>
+      <p>Wrong opening hours? A bakery that’s missing? Fix it in Wayfinder, and OpenStreetMap has it for everyone.</p>
+    </div>
+    <div class="pair">
+      <figure class="phone"><img loading="lazy" src="site/article.webp" width="720" height="1558" alt="A Wikipedia article about a museum in Rome, translated from Italian on the iPhone"></figure>
+      <figure class="phone"><img loading="lazy" src="site/reviews.webp" width="720" height="1558" alt="A café’s page with its hours and a review"></figure>
+    </div>
+  </div>
+</section>
+
+<section class="privacy" id="privacy">
+  <div class="wrap">
+    <div class="intro">
+      <h2>What you do on the map stays on your device</h2>
+      <p>Search, directions, timetables and guidance all run on your iPhone. There is no server that could learn where you are, because Wayfinder never asks one. You don’t need an account, and there are no ads and no analytics.</p>
+    </div>
+    <h3 id="online">Every time Wayfinder goes online</h3>
+    <dl aria-labelledby="online">
+      <div><dt>You download a map</dt><dd>GitHub, which hosts the maps, sees which one. Downloads only start when you tap.</dd></div>
+      <div><dt>You need a map that isn’t there</dt><dd>Wayfinder gets the list of all maps, and your device finds the right one in it. By itself, it does so at most once a day.</dd></div>
+      <div><dt>You open a place’s page</dt><dd>Wayfinder gets everyone’s reviews of all places, at most once a day. So nobody learns which place you looked at.</dd></div>
+      <div><dt>You tap “Show pictures” in a review</dt><dd>The server that has the pictures sees which ones you open. Until you tap, they don’t load.</dd></div>
+      <div><dt>You translate an article or a review</dt><dd>If a language is missing, iOS asks you and then downloads it from Apple. The translation itself runs on your iPhone.</dd></div>
+      <div><dt>You post a review or fix the map</dt><dd>You sign in first, and what you post is public.</dd></div>
+      <div><dt>You turn on sync</dt><dd>Your saved places and lists go to your other devices, end-to-end encrypted. It’s off until you turn it on.</dd></div>
+    </dl>
+    <p class="check">As on any website, a server you connect to also sees your IP address. You don’t have to take our word for it. <a href="https://github.com/j23n/wayfinder">Read the source code</a>.</p>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap">
+    <h2>Also on board</h2>
+    <ul>
+      <li><h3>Stops on the way</h3><p>Add a café or a gas station along your route, and change the order as you like.</p></li>
+      <li><h3>Spoken guidance</h3><p>Wayfinder tells you each turn, and finds a new route when you leave the old one.</p></li>
+      <li><h3>Trips through many maps</h3><p>Go from one map into the next. For long trips, a whole country’s main roads and trains are one small download.</p></li>
+      <li><h3>Saved places</h3><p>Keep places and trails in lists with their own colors and names. Import what you have as GeoJSON, KML or GPX.</p></li>
+      <li><h3>Map layers</h3><p>Hiking, cycling, public transport, parking, and toilets and drinking water.</p></li>
+      <li><h3>139,000 cities and towns</h3><p>Search finds them all over the world, also where you don’t have a map yet.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="get" id="get">
+  <div class="wrap two">
+    <div>
+      <h2>Get Wayfinder</h2>
+      <p>Wayfinder is new and isn’t in the App Store yet. If you have a Mac, you can build it and put it on your iPhone today. You need Xcode 26 or later with its iOS and watchOS platforms, and <a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a>.</p>
+      <p class="do"><a class="button" href="https://github.com/j23n/wayfinder#getting-the-app">See how to build it</a></p>
+    </div>
+    <div>
+      <h3>Where there are maps</h3>
+      <p>Detailed maps cover all of Germany and Italy, and Gordes and the Luberon in France. Austria and Switzerland have their main roads and trains.</p>
+      <h3>What it runs on</h3>
+      <p>iPhone and iPad with iOS or iPadOS 26, Apple Watch with watchOS 26, and the iPad app on a Mac with Apple silicon.</p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL. Timetables from the areas’ operators, by way of <a href="https://transitous.org/sources/">Transitous</a>. Articles from <a href="https://www.wikipedia.org">Wikipedia</a>, CC BY-SA 4.0. Reviews by their authors, from <a href="https://mangrove.reviews">Mangrove</a>, CC BY 4.0.</p>
+    <p>This page has no cookies, no analytics and nothing from other sites. <a href="https://github.com/j23n/wayfinder">Source code</a></p>
+  </div>
+</footer>
+</body>
 </html>
