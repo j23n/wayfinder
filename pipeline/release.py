@@ -8,6 +8,7 @@
     pipeline/release.py --maps                   builds every map again, however new it is
     pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
+    pipeline/release.py --keep                   leaves the working files there, to build the same maps again sooner
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
 
 1. It looks at what is published. A map that is missing or older than 30 days is built again from OpenStreetMap.
@@ -18,7 +19,8 @@
 4. publish.py puts each good one up right away, and the app can download it.
 
 It can stop at any time: the next run carries on where it was. It works in .build/release, and report.txt there says
-what happened. It needs about 40 GB there, because a map is deleted once it's published.
+what happened. It needs about 40 GB there, because a map is deleted once it's published. At its end, only what the
+next run needs stays: maps that aren't published, and the operators' last good files in feeds.
 """
 import argparse
 import concurrent.futures
@@ -60,10 +62,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, keep=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
-        self.stored_articles = stored_articles
+        self.stored_articles, self.keep = stored_articles, keep
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -254,10 +256,14 @@ class Run:
                 args += ["--only", "timetable"]
             with open(self.at("logs", name + ".txt"), "a") as log:
                 if subprocess.run([sys.executable, *args], stdout=log, stderr=log).returncode:
+                    if os.path.exists(self.at("build", name, "valhalla.log")):
+                        shutil.copyfile(self.at("build", name, "valhalla.log"), self.at("logs", name + ".valhalla.txt"))
                     raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
             shutil.rmtree(self.at("build", name), ignore_errors=True)
             with open(ready, "w") as f:
                 json.dump(goal, f)
+            if not self.keep:
+                self.drop("cut", name + ".osm.pbf")
             self.say(f"{r['name']}: built in {(time.time() - began) / 60:.0f} minutes, with {len(feeds)} files of operators")
         if not whole:
             for folder in (new, old):
@@ -271,6 +277,8 @@ class Run:
         if lost > DROPPED * every:
             problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
         notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
+        if not self.keep:
+            self.drop("old", name)
         for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
@@ -368,6 +376,30 @@ class Run:
         ready = self.at("maps", r["id"] + ".json")
         return os.path.exists(ready) and json.load(open(ready))["whole"]
 
+    def drop(self, *names):
+        """Deletes a file or a folder, if it's there."""
+        path = self.at(*names)
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif os.path.exists(path):
+            os.remove(path)
+
+    def tidy(self, stopped=False):
+        """Deletes the working files at the end of a run, but for those that the next one needs to carry on."""
+        if self.keep:
+            return
+        # A map's own working files are made again with it. The heights are downloads that all maps share
+        for name in os.listdir(self.at("build")) if os.path.exists(self.at("build")) else []:
+            if name != "heights":
+                self.drop("build", name)
+        to_build = stopped or self.counts["failed"] or os.listdir(self.at("cut"))
+        to_publish = any(f.endswith(".json") for f in os.listdir(self.at("maps")))
+        if not to_build:
+            for name in ("build", "osm", "old"):
+                self.drop(name)
+        if not to_build and not to_publish:
+            self.drop("split")
+
     def end(self):
         if self.poor:
             self.say(f"These need another source of timetables, because too many stops have none: {', '.join(x for _, x in sorted(self.poor.items()))}")
@@ -406,6 +438,7 @@ def main():
     kind.add_argument("--maps", action="store_true", help="build every map again")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions or operators' files to take in spite of their problems")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
+    p.add_argument("--keep", action="store_true", help="leaves the working files of maps that aren't published, to build them again sooner")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help=f"how many cores to use. It builds as many maps at once, as long as there are {MEMORY // 10 ** 9} GB of memory for each")
     p.add_argument("--work", default=os.path.join(ROOT, ".build/release"))
@@ -425,17 +458,19 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles)
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, keep=a.keep)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
+    stopped = False
     try:
         run.all(chosen, a.maps, a.timetables)
     except Exception as e:
+        stopped = True
         traceback.print_exc()
         run.say(f"it stopped: {e}. Run it again to carry on.", look=True)
-        if not any(run.counts.values()):
-            sys.exit(run.look)
-    run.end()
+    if not stopped or any(run.counts.values()):
+        run.end()
+    run.tidy(stopped)
     sys.exit(run.look)
 
 
