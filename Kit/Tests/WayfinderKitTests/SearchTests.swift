@@ -45,6 +45,14 @@ import Testing
         #expect(bologna.places.search("Giardini Margherita", along: path).first?.place.name.contains("Margherita") == true)
     }
 
+    @Test func findsStopsInEveryMapOnTheWay() throws {
+        let gordes = try Packs.gordes.get(), a = bologna.info.start.coordinate, b = gordes.info.start.coordinate, all = MapSearch([bologna.places, gordes.places])
+        let hits = all.search("Cafés", along: Path([a, b]))
+        #expect(hits.contains { bologna.info.contains($0.place.coordinate) } && hits.contains { gordes.info.contains($0.place.coordinate) })
+        #expect(Timetables.packs(from: a, to: b, in: [bologna, gordes]).map(\.id) == ["bologna", "gordes"])
+        #expect(Timetables.packs(from: a, to: a.moved(500, bearing: 0), in: [bologna, gordes]).isEmpty && Timetables.packs(from: a, to: b, in: [bologna]).isEmpty)
+    }
+
     @Test func remembersTheLastSearches() throws {
         var r = Recents()
         for i in 0 ..< 12 { r.add(search: "Search \(i)") }

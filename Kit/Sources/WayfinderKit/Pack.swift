@@ -26,9 +26,11 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var timetables: [Timetable.Feed]
     /// The day the timetable was built, which is the first one it has.
     public var timetablesFrom: String?
+    /// Where main roads go on in the next maps. Older maps don't say.
+    public var crossings: Crossings?
 
     enum CodingKeys: String, CodingKey {
-        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from"
+        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from", crossings
     }
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }

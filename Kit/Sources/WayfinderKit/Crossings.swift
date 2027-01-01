@@ -1,0 +1,276 @@
+import Foundation
+
+/// A point where a road goes from one map into the next. pipeline/crossings.py finds them.
+public struct Crossing: Codable, Hashable, Sendable {
+    public enum Way: Int, Sendable { case both, out, `in` }
+
+    /// The ID of the map behind the border.
+    public var map: String
+    /// Its place in crossings.py's list of roads, from motorways on.
+    public var road: Int
+    /// Which way cars go there.
+    public var way: Way
+    public var coordinate: Coordinate
+
+    public init(map: String, road: Int, way: Way, coordinate: Coordinate) { (self.map, self.road, self.way, self.coordinate) = (map, road, way, coordinate) }
+
+    public init(from decoder: Decoder) throws {
+        var values = try decoder.unkeyedContainer()
+        map = try values.decode(String.self)
+        road = try values.decode(Int.self)
+        way = try Way(rawValue: values.decode(Int.self)) ?? .both
+        coordinate = try Coordinate(lat: values.decode(Double.self), lon: values.decode(Double.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.unkeyedContainer()
+        try values.encode(map)
+        try values.encode(road)
+        try values.encode(way.rawValue)
+        try values.encode(coordinate.lat)
+        try values.encode(coordinate.lon)
+    }
+
+    static let ferry = 12
+
+    /// Whether someone may go along such a road.
+    func allows(_ mode: TravelMode) -> Bool {
+        switch mode {
+        case .car: road <= 8 || road == Self.ferry
+        case .bike: road > 0
+        case .walk, .transit: road > 1
+        }
+    }
+}
+
+/// The main roads' crossings in a map's manifest, with how long a car takes from each to each other one. So the app can plan a
+/// drive through maps that it doesn't have.
+public struct Crossings: Codable, Hashable, Sendable {
+    public var points: [Crossing]
+    /// A byte for each way from a point to another, row by row. 255 is no way.
+    public var minutes: Data
+
+    public init(points: [Crossing], minutes: Data) { (self.points, self.minutes) = (points, minutes) }
+
+    /// Nil when there is no way.
+    func seconds(from a: Int, to b: Int) -> TimeInterval? {
+        let at = a * points.count + b
+        guard at < minutes.count, minutes[minutes.startIndex + at] < 255 else { return nil }
+        return TimeInterval(minutes[minutes.startIndex + at]) * 60
+    }
+
+    /// The point for one that another build of a map, or the map behind the border, has.
+    func index(of p: Crossing, behind map: String, way: Crossing.Way) -> Int? {
+        points.indices.filter { points[$0].map == map && points[$0].road == p.road && (points[$0].way == .both || points[$0].way == way) }
+            .map { ($0, points[$0].coordinate.distance(to: p.coordinate)) }.filter { $0.1 < 1000 }.min { $0.1 < $1.1 }?.0
+    }
+}
+
+/// A way from a place in one map to a place in another, as one piece in each map.
+public struct Itinerary: Hashable, Sendable {
+    public struct Piece: Hashable, Sendable {
+        /// The map's ID.
+        public var map: String
+        public var from: Coordinate
+        public var to: Coordinate
+    }
+
+    public var pieces: [Piece]
+    public var seconds: TimeInterval
+
+    /// The IDs of the maps that it goes through, each once.
+    public var maps: [String] {
+        var seen: Set<String> = []
+        return pieces.map(\.map).filter { seen.insert($0).inserted }
+    }
+}
+
+/// Finds where a walk, a ride or a drive goes from one map into the next. Each map has its own roads, so one search can't cross
+/// a border. This one knows the borders' crossings, and how long it takes from one to another.
+public final class Itineraries {
+    /// The seconds from each place to each other one in a map, nil where there is no way. Throws when the map can't say. The
+    /// answer to `Directions.timesRequest`.
+    public typealias Times = (_ map: String, _ from: [Coordinate], _ to: [Coordinate]) throws -> [[TimeInterval?]]
+
+    private struct Gate {
+        var from: String
+        var to: String
+        var crossing: Crossing
+        /// Its place in the manifests of both maps.
+        var out: Int?
+        var into: Int?
+        var point: Coordinate { crossing.coordinate }
+    }
+
+    /// An end of a piece: the start or the end of the trip, or a gate.
+    private struct Spot: Hashable {
+        /// -1 is the start, and -2 the end.
+        var gate: Int
+        static let start = Spot(gate: -1), end = Spot(gate: -2)
+    }
+
+    private let infos: [String: PackInfo]
+    /// The maps on the device, where `times` can ask.
+    private let here: Set<String>
+    private let crossings: [String: [Crossing]]
+    private let from: Coordinate
+    private let to: Coordinate
+    private let mode: TravelMode
+    private let times: Times
+    private var known: [String: [Spot: [Spot: TimeInterval]]] = [:]
+    private lazy var gates = findGates()
+
+    /// - Parameters:
+    ///   - packs: the maps on the device.
+    ///   - others: maps that could be downloaded.
+    public convenience init(from: Coordinate, to: Coordinate, mode: TravelMode, packs: [Pack], others: [PackInfo] = [], times: @escaping Times) {
+        self.init(from: from, to: to, mode: mode, here: packs.map(\.info), crossings: Dictionary(packs.map { ($0.id, $0.places.crossings()) }) { a, _ in a }, others: others, times: times)
+    }
+
+    init(from: Coordinate, to: Coordinate, mode: TravelMode, here: [PackInfo], crossings: [String: [Crossing]], others: [PackInfo], times: @escaping Times) {
+        (self.from, self.to, self.mode, self.times) = (from, to, mode, times)
+        self.here = Set(here.map(\.id))
+        infos = Dictionary((here + others).map { ($0.id, $0) }) { a, _ in a }
+        var all = infos.compactMapValues { $0.crossings?.points }
+        for (id, more) in crossings where !more.isEmpty { all[id] = more }
+        self.crossings = all
+    }
+
+    /// The fastest way. When it needs maps that aren't on the device, and one without them is there too, that comes second.
+    public func find() throws -> [Itinerary] {
+        let best = try search { _ in true }
+        guard let best, !best.maps.allSatisfy(here.contains) else { return best.map { [$0] } ?? [] }
+        guard let own = try search(here.contains) else { return [best] }
+        // Nobody wants to download a map to save a minute
+        return own.seconds < best.seconds * 1.05 + 120 ? [own] : [best, own]
+    }
+
+    private func search(_ isAllowed: (String) -> Bool) throws -> Itinerary? {
+        // A map on the device comes first, where two have a place
+        func home(_ p: Coordinate) -> [String] { infos.values.filter { isAllowed($0.id) && $0.contains(p) }.sorted { (here.contains($0.id) ? 0 : 1, $0.id) < (here.contains($1.id) ? 0 : 1, $1.id) }.prefix(1).map(\.id) }
+        guard let first = home(from).first, let last = home(to).first else { return nil }
+        var best: [Spot: TimeInterval] = [.start: 0], before: [Spot: Spot] = [:], done: Set<Spot> = [], open: [Spot: TimeInterval] = [.start: 0]
+        while let (spot, _) = open.min(by: { $0.value < $1.value }) {
+            try Task.checkCancellation()
+            open[spot] = nil
+            if spot == .end { break }
+            done.insert(spot)
+            let map = spot == .start ? first : gates[spot.gate].to
+            guard let sofar = best[spot] else { continue }
+            for (next, seconds) in try ways(in: map, first: first, last: last)[spot] ?? [:] where !done.contains(next) {
+                if next != .end, !isAllowed(gates[next.gate].to) { continue }
+                let total = sofar + seconds
+                if total < best[next] ?? .infinity {
+                    (best[next], before[next]) = (total, spot)
+                    open[next] = total + point(next).distance(to: to) / Self.fastest(mode)
+                }
+            }
+        }
+        guard let seconds = best[.end] else { return nil }
+        var pieces: [Itinerary.Piece] = [], at = Spot.end
+        while let a = before[at] {
+            pieces.append(Itinerary.Piece(map: a == .start ? first : gates[a.gate].to, from: point(a), to: point(at)))
+            at = a
+        }
+        return Itinerary(pieces: pieces.reversed(), seconds: seconds)
+    }
+
+    private func point(_ s: Spot) -> Coordinate { s == .start ? from : s == .end ? to : gates[s.gate].point }
+
+    /// Meters a second that nobody beats.
+    private static func fastest(_ mode: TravelMode) -> Double {
+        switch mode {
+        case .walk, .transit: 1.5
+        case .bike: 8
+        case .car: 36
+        }
+    }
+
+    /// How long a way probably takes, in a map that isn't on the device.
+    private func guess(_ a: Coordinate, _ b: Coordinate) -> TimeInterval {
+        let meters = a.distance(to: b) * 1.3
+        return switch mode {
+        case .walk, .transit: meters / 1.33
+        case .bike: meters / 4.7
+        case .car: min(meters, 20_000) / 11 + max(0, meters - 20_000) / 24
+        }
+    }
+
+    /// The crossings that could be on the way.
+    private func findGates() -> [Gate] {
+        let direct = from.distance(to: to)
+        let (longest, close): (Double, Double) = switch mode {
+        case .walk, .transit: (direct * 1.6 + 3000, .infinity)
+        case .bike: (direct * 1.5 + 8000, .infinity)
+        case .car: (direct * 1.5 + 50_000, 40_000)
+        }
+        var found: [Gate] = []
+        for (a, points) in crossings {
+            for (b, all) in Dictionary(grouping: points, by: \.map) {
+                // Both maps have their border's crossings. One is enough: that of a map on the device, which has the small roads too
+                guard infos[b] != nil else { continue }
+                let other = (crossings[b] ?? []).contains { $0.map == a }, rank = (here.contains(a) ? 0 : 1, a), otherRank = (here.contains(b) ? 0 : 1, b)
+                guard !other || rank < otherRank else { continue }
+                let near = all.filter { $0.allows(mode) }.compactMap { c -> (Crossing, Double)? in
+                    let x = from.distance(to: c.coordinate), y = c.coordinate.distance(to: to)
+                    return x + y > longest || c.road > 2 && min(x, y) > close ? nil : (c, x + y)
+                }.sorted { ($0.1, $0.0.road) < ($1.1, $1.0.road) }
+                // Of the small roads, some that are not all in one place
+                let apart = min(2000, max(100, direct / 100))
+                var used = [near.filter { mode == .car && $0.0.road <= 2 }.map(\.0), [], []]
+                for (c, _) in near {
+                    let group = mode == .car && c.road <= 2 ? 0 : c.road <= 5 || c.road == Crossing.ferry ? 1 : 2
+                    if group > 0, used[group].count < 16, !used[group].contains(where: { $0.way == c.way && $0.coordinate.distance(to: c.coordinate) < apart }) { used[group].append(c) }
+                }
+                for c in used.joined() {
+                    // Seen from the other map, the ways are the other way around
+                    if mode != .car || c.way != .in {
+                        found.append(Gate(from: a, to: b, crossing: c, out: infos[a]?.crossings?.index(of: c, behind: b, way: .out), into: infos[b]?.crossings?.index(of: c, behind: a, way: .in)))
+                    }
+                    if mode != .car || c.way != .out {
+                        found.append(Gate(from: b, to: a, crossing: c, out: infos[b]?.crossings?.index(of: c, behind: a, way: .out), into: infos[a]?.crossings?.index(of: c, behind: b, way: .in)))
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    /// The seconds from each place where the way comes into a map to each where it goes out.
+    private func ways(in map: String, first: String, last: String) throws -> [Spot: [Spot: TimeInterval]] {
+        if let known = known[map] { return known }
+        var come = gates.indices.filter { gates[$0].to == map }.map(Spot.init), go = gates.indices.filter { gates[$0].from == map }.map(Spot.init)
+        if map == first { come.append(.start) }
+        if map == last { go.append(.end) }
+        var out: [Spot: [Spot: TimeInterval]] = [:]
+        let stored = mode == .car ? infos[map]?.crossings : nil
+        func into(_ s: Spot) -> Int? { s.gate < 0 || stored == nil ? nil : gates[s.gate].into }
+        func outOf(_ s: Spot) -> Int? { s.gate < 0 || stored == nil ? nil : gates[s.gate].out }
+        for a in come {
+            guard let i = into(a) else { continue }
+            for b in go { if let j = outOf(b), let t = stored?.seconds(from: i, to: j) { out[a, default: [:]][b] = t } }
+        }
+        try ask(map, come.filter { into($0) == nil }, go, &out)
+        try ask(map, come.filter { into($0) != nil }, go.filter { outOf($0) == nil }, &out)
+        known[map] = out
+        return out
+    }
+
+    /// Meters between two places, and how many pairs of them, that Valhalla answers at once.
+    private var most: (meters: Double, pairs: Int) { (mode == .car ? 380_000 : 190_000, 2500) }
+
+    private func ask(_ map: String, _ sources: [Spot], _ targets: [Spot], _ out: inout [Spot: [Spot: TimeInterval]]) throws {
+        guard !sources.isEmpty, !targets.isEmpty else { return }
+        let rows = max(1, min(sources.count, most.pairs / targets.count))
+        for start in stride(from: 0, to: sources.count, by: rows) {
+            try Task.checkCancellation()
+            let some = Array(sources[start ..< min(start + rows, sources.count)])
+            let near = here.contains(map) ? targets.filter { t in some.allSatisfy { point($0).distance(to: point(t)) < most.meters } } : []
+            let answer = near.isEmpty ? nil : try? times(map, some.map(point), near.map(point))
+            for (i, a) in some.enumerated() {
+                if let answer { for (j, b) in near.enumerated() { out[a, default: [:]][b] = answer[i][j] } }
+                for b in targets where answer == nil || !near.contains(b) { out[a, default: [:]][b] = guess(point(a), point(b)) }
+            }
+        }
+    }
+}
