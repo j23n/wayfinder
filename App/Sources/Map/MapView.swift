@@ -270,9 +270,9 @@ struct MapView: UIViewRepresentable {
                 }
             }
             let c = Coordinate(map.convert(at, toCoordinateFrom: map)), close = CGRect(x: at.x - 12, y: at.y - 12, width: 24, height: 24)
-            func ids(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
+            func lineIDs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
             // The regional trains are below the others, where nobody sees them
-            let local = ids(in: "overlay-transit-line"), lines = local.isEmpty ? ids(in: "overlay-transit-regional") : local
+            let local = lineIDs(in: "overlay-transit-line"), lines = local.isEmpty ? lineIDs(in: "overlay-transit-regional") : local
             let buses = map.visibleFeatures(in: close, styleLayerIdentifiers: ["overlay-transit-bus"]).flatMap { ($0.attribute(forKey: "refs") as? String ?? "").split(separator: " ").map(String.init) }
             if !lines.isEmpty || !buses.isEmpty {
                 model.tapped(lines: lines, buses: buses, at: c)
