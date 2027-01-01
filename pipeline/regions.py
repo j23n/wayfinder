@@ -15,8 +15,10 @@ place is between two maps.
 
 A map should be about 100 MB to download. A larger region is split into parts, which have its name as their `region`, and
 the app lists them together. divide.py proposes the parts. Where CoMaps has no smaller borders, `provinces` names a part's provinces by their codes in
-ISO 3166-2, or Germany's districts as DE- and their official number. The osmium tool makes the file from a country's:
-`osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries.
+ISO 3166-2, or the districts of Germany, Austria and Switzerland as DE-, AT- or CH- and their official number. Each part
+has to be in one piece on land, or trips within it have no way. The osmium tool makes the file from a country's:
+`osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries. States and
+cantons are at admin_level=4, and Liechtenstein at 2.
 """
 import json
 import os
@@ -29,6 +31,7 @@ TOWNS = os.path.join(os.path.dirname(HERE), "Kit/Sources/WayfinderKit/Resources/
 STEP = 0.003  # How much a border may move, in degrees: about 300 m
 ROUND = 0.0001  # Borders have four decimals, which are 10 m
 TINY = 1e-9  # Square degrees: about 10 m²
+DISTRICTS = (("DE-", "de:amtlicher_gemeindeschluessel"), ("AT-", "ref:at:gkz"), ("CH-", "ref:CH:bezirksnum"), ("CH-", "swisstopo:BEZIRKSNUM"))
 SLIVER = 1e-5  # Square degrees: about 8 hectares
 
 
@@ -68,7 +71,10 @@ def read(path):
 
 def code_of(tags):
     """A province's or a district's code, or None."""
-    return tags.get("ISO3166-2") or ("DE-" + tags["de:amtlicher_gemeindeschluessel"] if "de:amtlicher_gemeindeschluessel" in tags else None)
+    for key in ("ISO3166-2", "ISO3166-1"):  # Liechtenstein is a part like a canton
+        if key in tags:
+            return tags[key]
+    return next((country + tags[key] for country, key in DISTRICTS if key in tags), None)
 
 
 def provinces(path, codes):

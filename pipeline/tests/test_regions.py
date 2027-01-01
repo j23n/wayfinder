@@ -51,6 +51,13 @@ class Whole(unittest.TestCase):
         self.assertTrue(regions.whole([west, box(1, 0, 2, 1).difference(sliver)], {0})[0].equals(west))
 
 
+class Codes(unittest.TestCase):
+    def test_knows_provinces_and_districts(self):
+        for tags, code in (({"ISO3166-2": "IT-BZ", "ref:at:gkz": "7"}, "IT-BZ"), ({"ISO3166-1": "LI"}, "LI"), ({"ref:at:gkz": "707"}, "AT-707"),
+                           ({"de:amtlicher_gemeindeschluessel": "09762000"}, "DE-09762000"), ({"swisstopo:BEZIRKSNUM": "1846"}, "CH-1846"), ({"name": "Lienz"}, None)):
+            self.assertEqual(regions.code_of(tags), code)
+
+
 class Main(unittest.TestCase):
     def run_it(self, features, comaps, *names):
         with tempfile.TemporaryDirectory() as work:
