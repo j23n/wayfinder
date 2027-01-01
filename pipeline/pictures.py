@@ -302,11 +302,15 @@ def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=
     def not_about():
         return {id for id, (claims, _) in known().items() if claims and not is_about(kinds[id], claims)}
 
+    def the_best():
+        wrong = not_about()
+        return popular({id: kind for id, kind in kinds.items() if id not in wrong}, views)
+
     with store(path) as db:
         try:
             if views is None:
                 views = read_ranks(kinds.keys(), ranks(today=today))
-            best = popular({id: kind for id, kind in kinds.items() if id not in not_about()}, views)
+            best = the_best()
             if fetches:
                 with turn(path):
                     # Wikidata takes longest, so it's first asked about the most read places only. An entry that isn't about its
@@ -315,7 +319,7 @@ def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=
                     while new := [id for id in best if id in has and id not in asked]:
                         asked.update(new)
                         look_up(db, new, today, ask)
-                        best = popular({id: kind for id, kind in kinds.items() if id not in not_about()}, views)
+                        best = the_best()
                     files = known()
                     fetch(db, {id: files[id][1] for id in best if id in has and id in files and files[id][1]}, today, load)
                     if rest:
