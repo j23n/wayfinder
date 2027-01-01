@@ -59,13 +59,13 @@ class Codes(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
-    def run_it(self, features, comaps, *names):
+    def run_it(self, features, comaps, *names, codes={}):
         with tempfile.TemporaryDirectory() as work:
             file = os.path.join(work, "regions.geojson")
             for name, b in comaps.items():
                 with open(os.path.join(work, name + ".poly"), "w") as f:
                     f.write(name + "\n1\n" + "".join(f"  {x} {y}\n" for x, y in b.exterior.coords) + "END\nEND\n")
-            with unittest.mock.patch.object(regions, "FILE", file), unittest.mock.patch.object(regions, "provinces", lambda path, codes: {}), \
+            with unittest.mock.patch.object(regions, "FILE", file), unittest.mock.patch.object(regions, "provinces", lambda path, wanted: {c: codes[c] for c in wanted}), \
                     unittest.mock.patch.object(sys, "argv", ["regions.py", work, "none", *names]), contextlib.redirect_stdout(io.StringIO()):
                 regions.save(features)
                 regions.main()
@@ -105,6 +105,21 @@ class Main(unittest.TestCase):
         whole = box(10, 44, 11, 45)
         every = [feature("a", "Italy", whole, "west"), feature("b", "Italy", whole, "west"), feature("south", "Italy", box(11, 44, 12, 45))]
         self.assertEqual(regions.chosen(every, []), {0, 1})
+
+    def test_keeps_neighbors_that_are_parts(self):
+        codes = {"A": box(10, 44, 11, 44.5), "B": box(10, 44.5, 11, 45)}
+        every = [feature("a", "Italy", codes["A"], "west"), feature("b", "Italy", codes["B"], "west"), feature("south", "Austria", None), feature("north", "Austria", None)]
+        for f, code in zip(every, "AB"):
+            f["properties"]["provinces"] = [code]
+        found = self.run_it(every, self.comaps)
+        self.assertEqual([found[i] for i in "ab"], json.loads(json.dumps(every[:2])))
+        self.assertAlmostEqual(shape(found["south"]["geometry"]).area, 0.5, places=3)
+
+    def test_gives_a_region_a_province_that_comaps_has_elsewhere(self):
+        south = feature("south", "Austria", None)
+        south["properties"]["takes"] = ["S"]
+        found = self.run_it([feature("west", "Italy", None), south, feature("north", "Austria", None)], self.comaps, codes={"S": box(10.8, 44, 12, 44.5)})
+        self.assertEqual([round(shape(found[i]["geometry"]).area, 2) for i in ("west", "south", "north")], [0.9, 0.6, 0.5])
 
 
 if __name__ == "__main__":

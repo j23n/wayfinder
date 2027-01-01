@@ -19,6 +19,9 @@ ISO 3166-2, or the districts of Germany, Austria and Switzerland as DE-, AT- or 
 has to be in one piece on land, or trips within it have no way. The osmium tool makes the file from a country's:
 `osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries. States and
 cantons are at admin_level=4, and Liechtenstein at 2.
+
+CoMaps' borders aren't always the countries'. `takes` names the provinces that a region gets whole, such as Zurich's canton,
+because CoMaps has its north in Germany, whose file has no roads there.
 """
 import json
 import os
@@ -194,8 +197,12 @@ def main():
     groups = {}
     for i, f in enumerate(features):
         groups.setdefault(tuple(f["properties"]["borders"]), []).append(i)
+    takes = {i: features[i]["properties"]["takes"] for i in new if "takes" in features[i]["properties"]}
+    codes = provinces(sys.argv[2], {c for i in new for k in groups[tuple(features[i]["properties"]["borders"])] for c in features[k]["properties"].get("provinces", [])} | {c for some in takes.values() for c in some})
+    for i, some in takes.items():
+        taken = unary_union([codes[c] for c in some])
+        from_comaps = [b.union(taken) if k == i else b.difference(taken) if b.intersects(taken) else b for k, b in enumerate(from_comaps)]
     borders = list(from_comaps)
-    codes = provinces(sys.argv[2], {c for i in new for k in groups[tuple(features[i]["properties"]["borders"])] for c in features[k]["properties"].get("provinces", [])})
     for same in groups.values():
         if set(same) & new and "provinces" in features[same[0]]["properties"]:
             for i, piece in zip(same, parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])):
