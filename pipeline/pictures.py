@@ -108,14 +108,19 @@ def popular(kinds, views):
 
 def is_about(kind, claims):
     """Whether an entry is about a place of this kind. Rue Molière has the writer's entry, and a clothes shop its company's.
-    `claims` has the properties that Wikidata knows of it."""
-    if kind in NO_TOWNS and "P1082" in claims or "P569" in claims:  # Population, date of birth
+    `claims` has the properties that Wikidata knows of it, and what it is, such as P31=Q5 for a person."""
+    if kind in NO_TOWNS and "P1082" in claims:  # Population
+        return False
+    if {"P569", "P225", "P31=Q5", "P31=Q4167410"} & claims:  # Born, a species, a person, a page that lists what a name means
         return False
     if "P625" in claims:  # Coordinates
         return True
-    if (kind in OFFICES or group_of(kind) in {"shop", "food", "service"}) and {"P452", "P1454", "P159"} & claims:  # Industry, legal form, head office
+    there = {"P131", "P276"} & claims  # Region, location
+    if (kind in OFFICES or group_of(kind) in {"shop", "food", "service", "transport"}) and not there and {"P452", "P1454", "P159"} & claims:  # Industry, legal form, head office
         return False
-    if {"P17", "P131", "P276"} & claims:  # Country, region, location
+    if kind == "memorial" and "P576" in claims:  # Something that ended, and has a memorial
+        return False
+    if there or "P17" in claims:  # Country
         return True
     # Nobody has filled in much about a small theater yet. But the sun's entry is long, and has no country
     return "P279" not in claims and len(claims) < SHORT  # Kind of something, such as water towers in general
@@ -134,7 +139,8 @@ def look_up(db, ids, today, ask=articles.wikidata):
     for i in range(0, len(new), 50):
         for key, entry in ask({"ids": "|".join(new[i:i + 50]), "props": "claims"}).items():
             claims = entry.get("claims") or {}
-            db.execute("INSERT OR REPLACE INTO entry VALUES(?,?,?,?)", (entry.get("redirects", {}).get("from", key), today.isoformat(), " ".join(claims), picture_of(claims)))
+            kinds = ["P31=" + c["mainsnak"]["datavalue"]["value"]["id"] for c in claims.get("P31", []) if c["mainsnak"].get("datavalue")]
+            db.execute("INSERT OR REPLACE INTO entry VALUES(?,?,?,?)", (entry.get("redirects", {}).get("from", key), today.isoformat(), " ".join([*claims, *kinds]), picture_of(claims)))
         db.commit()
 
 
@@ -181,8 +187,8 @@ def details(files, get=load):
             info = (page.get("imageinfo") or [{}])[0]
             about = {k: v.get("value") for k, v in info.get("extmetadata", {}).items()}
             license = plain(about.get("LicenseShortName"))
-            # A drawing or a map is rarely a JPEG, and a photo is nearly always one
-            if info.get("thumburl") and FREE.match(license) and page["title"].lower().endswith((".jpg", ".jpeg", ".jpe", ".tif", ".tiff", ".webp")):
+            # An SVG or a GIF is a map, a drawing or a logo
+            if info.get("thumburl") and FREE.match(license) and not page["title"].lower().endswith((".svg", ".gif")):
                 author = plain(about.get("Attribution")) or plain(about.get("Artist")) or "unknown author"
                 author = re.sub(r"^No machine-readable author provided\. (.*?)(?:~\w+)? assumed.*", r"\1", author)
                 url = about.get("LicenseUrl") or ""

@@ -77,6 +77,9 @@ class PicturesTests(unittest.TestCase):
         self.assertTrue(about("theatre", "P31", "P856"))  # A small theater whose entry says little
         self.assertFalse(about("building", "P31", "P279"))  # Water towers in general
         self.assertTrue(about("embassy", "P17", "P159"))
+        self.assertTrue(about("landmark", "P17", "P131", "P159"))  # A laboratory
+        self.assertFalse(about("river", "P31", "P31=Q4167410"))  # "Barrule may refer to"
+        self.assertFalse(about("memorial", "P17", "P131", "P576"))  # A gang
         self.assertFalse(about("street", "P625", "P17", "P1082"))  # The town it's named after
         self.assertTrue(about("place:town", "P625", "P1082"))
         self.assertFalse(about("clothes", "P17", "P159"))  # The company
