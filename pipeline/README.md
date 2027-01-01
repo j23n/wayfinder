@@ -227,6 +227,10 @@ The app frames the area of each map and grays out the world around it. For that,
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. It has to give out parts of files (`Range`). Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB, and has no limit on their sum.
 
+## The website
+
+`website.py` writes the list of maps on [the website](https://j23n.github.io/wayfinder/) and their picture, from the published list. Run it after a release brought new maps, and commit `docs/`. A country with only a network shows as main roads and trains. Once there are maps outside of the picture, widen its `VIEW`.
+
 ## Checks before publishing
 
 `publish.py` first compares each map with the published one, and publishes nothing when `check.py` finds a problem. When a change is meant, such as smaller tiles, `--anyway` publishes it. `pipeline/check.py rome` only checks.

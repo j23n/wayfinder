@@ -26,6 +26,7 @@
   <nav aria-label="Page">
     <a href="#transit">Features</a>
     <a href="#privacy">Privacy</a>
+    <a href="#maps">Maps</a>
     <a href="#get">Get the app</a>
   </nav>
 </header>
@@ -77,6 +78,20 @@
       <div><figure class="phone"><img loading="lazy" src="site/trip.webp" width="720" height="1558" alt="A trip through Rome with two metro lines, drawn on the map and step by step below"></figure><h3>Know the whole trip</h3><p>Every line, change and walk, on the map and step by step.</p></div>
       <div><figure class="phone"><img loading="lazy" src="site/ride.webp" width="720" height="1558" alt="On the metro: ride 3 stops, get off at Termini"></figure><h3>Get off at the right stop</h3><p>Keep the phone in your pocket. A notification says when to get on and off.</p></div>
       <div><figure class="phone"><img loading="lazy" src="site/station.webp" width="720" height="1558" alt="Termini station in Rome with its lines and next departures"></figure><h3>Look up any station</h3><p>Tap a stop for its lines and next departures.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="ways">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Turn by turn on foot, by bike or by car</h2>
+      <p>Your iPhone works out the way itself and tells you each turn out loud. Leave the way, and it finds a new one.</p>
+    </div>
+    <div class="phones">
+      <div><figure class="phone"><img loading="lazy" src="site/walk.webp" width="720" height="1558" alt="Walking through Berlin: continue onto Kottbusser Brücke in 150 m, then bear left"></figure><h3>On foot</h3><p>See the next turn and the one after it. Avoid stairs if you want to.</p></div>
+      <div><figure class="phone"><img loading="lazy" src="site/bike.webp" width="720" height="1558" alt="Cycling through Berlin: a cycle path for 110 m, then a quiet street"></figure><h3>By bike</h3><p>Choose quiet streets or the fastest way, and see where the cycle paths are.</p></div>
+      <div><figure class="phone"><img loading="lazy" src="site/car.webp" width="720" height="1558" alt="Driving through Berlin: a left turn in 100 m, which lane to take, and a speed limit of 50"></figure><h3>By car</h3><p>Know your lane and the speed limit. Avoid motorways, tolls and ferries.</p></div>
     </div>
   </div>
 </section>
@@ -138,7 +153,7 @@
       <p>Wrong opening hours? A bakery that’s missing? Fix it in Wayfinder, and OpenStreetMap has it for everyone.</p>
     </div>
     <div class="pair">
-      <figure class="phone"><img loading="lazy" src="site/article.webp" width="720" height="1558" alt="A Wikipedia article about a museum in Rome, translated from Italian on the iPhone"></figure>
+      <figure class="phone"><img loading="lazy" src="site/article.webp" width="720" height="1558" alt="The Wikipedia article about the Pantheon in Rome, with a photo of it"></figure>
       <figure class="phone"><img loading="lazy" src="site/reviews.webp" width="720" height="1558" alt="A café’s page with its hours and a review"></figure>
     </div>
   </div>
@@ -148,19 +163,37 @@
   <div class="wrap">
     <div class="intro">
       <h2>What you do on the map stays on your device</h2>
-      <p>Search, directions, timetables and guidance all run on your iPhone. There is no server that could learn where you are, because Wayfinder never asks one. You don’t need an account, and there are no ads and no analytics.</p>
+      <p>There is no Wayfinder server and no Wayfinder account. The app has no ads and no analytics.</p>
     </div>
-    <h3 id="online">Every time Wayfinder goes online</h3>
-    <dl aria-labelledby="online">
-      <div><dt>You download a map</dt><dd>GitHub, which hosts the maps, sees which one. Downloads only start when you tap.</dd></div>
-      <div><dt>You need a map that isn’t there</dt><dd>Wayfinder gets the list of all maps, and your device finds the right one in it. By itself, it does so at most once a day.</dd></div>
-      <div><dt>You open a place’s page</dt><dd>Wayfinder gets everyone’s reviews of all places, at most once a day. So nobody learns which place you looked at.</dd></div>
-      <div><dt>You tap “Show pictures” in a review</dt><dd>The server that has the pictures sees which ones you open. Until you tap, they don’t load.</dd></div>
-      <div><dt>You translate an article or a review</dt><dd>If a language is missing, iOS asks you and then downloads it from Apple. The translation itself runs on your iPhone.</dd></div>
-      <div><dt>You post a review or fix the map</dt><dd>You sign in first, and what you post is public.</dd></div>
-      <div><dt>You turn on sync</dt><dd>Your saved places and lists go to your other devices, end-to-end encrypted. It’s off until you turn it on.</dd></div>
-    </dl>
-    <p class="check">As on any website, a server you connect to also sees your IP address. You don’t have to take our word for it. <a href="https://github.com/j23n/wayfinder">Read the source code</a>.</p>
+    <div class="sides">
+      <div class="device">
+        <h3>Stays on your device</h3>
+        <ul>
+          <li>Where you are and where you go</li>
+          <li>What you search for</li>
+          <li>Which places and articles you open</li>
+          <li>Your saved places, unless you turn on sync</li>
+        </ul>
+        <p>Your device works out searches, directions, departures and guidance itself, from the maps on it.</p>
+      </div>
+      <div class="servers">
+        <h3>What other servers learn, and when</h3>
+        <table>
+          <thead><tr><th scope="col">When you</th><th scope="col">this server</th><th scope="col">learns this</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Download a map</th><td>GitHub</td><td>Which map it is</td></tr>
+            <tr><th scope="row">Look at an area without a map</th><td>GitHub</td><td>Not which area. Your device gets the list of all maps, once a day at most.</td></tr>
+            <tr><th scope="row">Open a place</th><td>GitHub</td><td>Not which place. Your device gets all reviews of all places, once a day at most.</td></tr>
+            <tr><th scope="row">Tap “Show pictures” in a review</th><td>The pictures’ host, mostly Mangrove</td><td>Which pictures they are</td></tr>
+            <tr><th scope="row">Post a review</th><td>Mangrove, or the host of your account</td><td>Your review, which is public</td></tr>
+            <tr><th scope="row">Fix the map</th><td>OpenStreetMap</td><td>Your change, which is public</td></tr>
+            <tr><th scope="row">Translate from a new language</th><td>Apple</td><td>Which language to download. The text stays on your device.</td></tr>
+            <tr><th scope="row">Turn on sync</th><td>iCloud, or where you choose</td><td>Nothing it can read. Your device encrypts it first.</td></tr>
+          </tbody>
+        </table>
+        <p>Each of these servers also sees your IP address. <a href="https://github.com/j23n/wayfinder">Check it in the source code</a>.</p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -169,12 +202,36 @@
     <h2>Also on board</h2>
     <ul>
       <li><h3>Stops on the way</h3><p>Add a café or a gas station along your route, and change the order as you like.</p></li>
-      <li><h3>Spoken guidance</h3><p>Wayfinder tells you each turn, and finds a new route when you leave the old one.</p></li>
+      <li><h3>Your app for directions</h3><p>In the EU, you can make Wayfinder the app that opens when you tap an address.</p></li>
       <li><h3>Trips through many maps</h3><p>Go from one map into the next. For long trips, a whole country’s main roads and trains are one small download.</p></li>
       <li><h3>Saved places</h3><p>Keep places and trails in lists with their own colors and names. Import what you have as GeoJSON, KML or GPX.</p></li>
       <li><h3>Map layers</h3><p>Hiking, cycling, public transport, parking, and toilets and drinking water.</p></li>
       <li><h3>139,000 cities and towns</h3><p>Search finds them all over the world, also where you don’t have a map yet.</p></li>
     </ul>
+  </div>
+</section>
+
+<section class="maps" id="maps">
+  <div class="wrap">
+    <div class="intro">
+      <h2>Where there are maps</h2>
+      <p>Download the ones you need, and they work without a connection. More are on the way.</p>
+    </div>
+    <div class="where">
+      <!-- maps: pipeline/website.py writes this -->
+      <img loading="lazy" src="site/maps.svg" width="620" height="704" alt="A map of Europe with the areas that have a map, in Austria, France, Germany, Italy, Switzerland">
+      <div>
+        <ul class="countries">
+          <li><h3>Germany</h3><p>The whole country, in 68 maps.</p><details><summary>See all 68</summary><ul><li>Aachen</li><li>Aalen and Göppingen</li><li>Allgäu</li><li>Arnsberg</li><li>Augsburg and Neu-Ulm</li><li>Berlin</li><li>Bielefeld and Minden</li><li>Bochum and Hagen</li><li>Bonn and Siegburg</li><li>Bremen</li><li>Brunswick</li><li>Chemnitz, Zwickau and Plauen</li><li>Cologne and Leverkusen</li><li>Cottbus and Luckenwalde</li><li>Darmstadt and Offenbach</li><li>Dortmund, Hamm and Soest</li><li>Dresden</li><li>Düsseldorf</li><li>Eastern Upper Bavaria</li><li>Erfurt, Jena and Gera</li><li>Flensburg</li><li>Frankfurt (Oder) and Fürstenwalde</li><li>Frankfurt and Wiesbaden</li><li>Freiburg, Offenburg and Lörrach</li><li>Fulda and Bad Hersfeld</li><li>Giessen</li><li>Halle</li><li>Hamburg</li><li>Hanover</li><li>Heilbronn</li><li>Ingolstadt</li><li>Kaiserslautern and Ludwigshafen</li><li>Karlsruhe and Baden-Baden</li><li>Kassel and Waldeck</li><li>Kiel</li><li>Koblenz and Neuwied</li><li>Konstanz and Villingen-Schwenningen</li><li>Leipzig and Freiberg</li><li>Lower Bavaria</li><li>Lüneburg</li><li>Magdeburg</li><li>Mainz, Worms and Bad Kreuznach</li><li>Mannheim and Heidelberg</li><li>Middle Franconia</li><li>Munich</li><li>Mülheim</li><li>Münster</li><li>Oldenburg and East Frisia</li><li>Oranienburg and Eberswalde</li><li>Osnabrück and Emsland</li><li>Paderborn and Detmold</li><li>Pforzheim and Freudenstadt</li><li>Potsdam and Neuruppin</li><li>Recklinghausen</li><li>Rostock and Schwerin</li><li>Saarland</li><li>Schweinfurt and Kitzingen</li><li>Southern Upper Bavaria</li><li>Stralsund, Greifswald and Neubrandenburg</li><li>Stuttgart and Ludwigsburg</li><li>Trier and Bitburg</li><li>Tübingen and Reutlingen</li><li>Ulm and Ravensburg</li><li>Upper Franconia</li><li>Upper Palatinate</li><li>Wesel</li><li>Western Thuringia</li><li>Würzburg and Aschaffenburg</li></ul></details></li>
+          <li><h3>Italy</h3><p>The whole country, in 44 maps.</p><details><summary>See all 44</summary><ul><li>Alessandria and Asti</li><li>Aosta Valley</li><li>Bari and Taranto</li><li>Basilicata</li><li>Belluno and Treviso</li><li>Bergamo</li><li>Bologna and Ferrara</li><li>Brescia</li><li>Calabria</li><li>Campania</li><li>Cremona, Lodi and Mantua</li><li>Cuneo</li><li>Florence, Prato and Pistoia</li><li>Foggia and Barletta</li><li>Friuli-Venezia Giulia</li><li>Frosinone and Latina</li><li>L&#x27;Aquila</li><li>Lecce and Brindisi</li><li>Liguria</li><li>Marche</li><li>Messina, Catania and Enna</li><li>Milan</li><li>Modena and Reggio Emilia</li><li>Molise</li><li>Monza, Lecco and Sondrio</li><li>Northern Sardinia</li><li>Novara, Vercelli, Biella and Verbania</li><li>Palermo, Trapani and Agrigento</li><li>Parma and Piacenza</li><li>Pavia</li><li>Pescara, Chieti and Teramo</li><li>Pisa, Livorno, Lucca and Massa</li><li>Romagna</li><li>Rome</li><li>Siena, Arezzo and Grosseto</li><li>South Tyrol and Trentino</li><li>Southern Sardinia</li><li>Syracuse, Ragusa and Caltanissetta</li><li>Turin</li><li>Umbria</li><li>Varese and Como</li><li>Venice, Padua and Rovigo</li><li>Verona and Vicenza</li><li>Viterbo and Rieti</li></ul></details></li>
+          <li><h3>France</h3><p>Gordes and the Luberon.</p></li>
+          <li class="main"><h3>Austria</h3><p>Main roads and trains, for long trips.</p></li>
+          <li class="main"><h3>Switzerland</h3><p>Main roads and trains, for long trips.</p></li>
+        </ul>
+        <p class="small">Most maps are 70 to 160 MB to download, with timetables, trails and articles.</p>
+      </div>
+      <!-- /maps -->
+    </div>
   </div>
 </section>
 
@@ -186,8 +243,6 @@
       <p class="do"><a class="button" href="https://github.com/j23n/wayfinder#getting-the-app">See how to build it</a></p>
     </div>
     <div>
-      <h3>Where there are maps</h3>
-      <p>Detailed maps cover all of Germany and Italy, and Gordes and the Luberon in France. Austria and Switzerland have their main roads and trains.</p>
       <h3>What it runs on</h3>
       <p>iPhone and iPad with iOS or iPadOS 26, Apple Watch with watchOS 26, and the iPad app on a Mac with Apple silicon.</p>
     </div>
@@ -198,7 +253,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL. Timetables from the areas’ operators, by way of <a href="https://transitous.org/sources/">Transitous</a>. Articles from <a href="https://www.wikipedia.org">Wikipedia</a>, CC BY-SA 4.0. Reviews by their authors, from <a href="https://mangrove.reviews">Mangrove</a>, CC BY 4.0.</p>
+    <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL. Timetables from the areas’ operators, by way of <a href="https://transitous.org/sources/">Transitous</a>. Articles from <a href="https://www.wikipedia.org">Wikipedia</a>, CC BY-SA 4.0. Reviews by their authors, from <a href="https://mangrove.reviews">Mangrove</a>, CC BY 4.0. <a href="https://commons.wikimedia.org/wiki/File:Pantheon_(Rome)_-_Right_side_and_front.jpg">Photo of the Pantheon</a> by NikonZ7II, <a href="https://creativecommons.org/licenses/by-sa/4.0">CC BY-SA 4.0</a>, cropped.</p>
     <p>This page has no cookies, no analytics and nothing from other sites. <a href="https://github.com/j23n/wayfinder">Source code</a></p>
   </div>
 </footer>

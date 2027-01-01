@@ -34,7 +34,7 @@ a:hover { text-decoration-thickness: 2px; }
 .top a:hover { color: var(--accent); }
 .name { gap: 10px; font-size: 20px; }
 .name img { border-radius: 8px; }
-.top nav { display: flex; gap: clamp(20px, 3vw, 34px); font-size: 17px; }
+.top nav { white-space: nowrap; display: flex; gap: clamp(20px, 3vw, 34px); font-size: 17px; }
 
 .button { display: inline-flex; align-items: center; min-height: 52px; padding: 2px 26px 0; border-radius: 26px; background: var(--accent); color: #fff; font-weight: 700; text-decoration: none; }
 .button:hover { background: #8f0c54; }
@@ -89,18 +89,37 @@ section > .wrap { padding-block: clamp(72px, 9vw, 128px); }
 
 .privacy { background: var(--accent); color: #fff; }
 .privacy .intro p { max-width: 38em; }
-.privacy dl { margin-top: 16px; border-top: 1px solid rgb(255 255 255 / .45); }
-.privacy dl div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 40px; padding: 18px 0 15px; border-bottom: 1px solid rgb(255 255 255 / .45); }
-.privacy dt { font-weight: 750; }
-.privacy dd { max-width: 38em; }
-.check { margin-top: 32px; }
-.privacy :focus-visible, .transit :focus-visible { outline-color: #fff; }
+.sides { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: clamp(28px, 4vw, 56px); align-items: start; }
+.sides h3 { font-size: 24px; }
+.device { background: #fff; color: var(--ink); border-radius: 28px; padding: 32px 30px 28px; display: grid; gap: 18px; }
+.device ul { display: grid; gap: 12px; font-size: 19px; font-weight: 650; line-height: 1.35; }
+.device li { padding-left: 30px; position: relative; text-wrap: balance; }
+.device li::before { content: ""; position: absolute; left: 0; top: 4px; width: 16px; height: 16px; border-radius: 50%; background: #1769e0; box-shadow: inset 0 0 0 3px #fff, 0 0 0 1.5px #1769e0; }
+.servers { display: grid; gap: 18px; padding-top: 32px; }
+table { border-collapse: collapse; width: 100%; font-size: 17px; line-height: 1.4; }
+th, td { text-align: left; vertical-align: top; padding: 13px 20px 10px 0; border-bottom: 1px solid rgb(255 255 255 / .4); font-weight: 400; }
+tbody th { font-weight: 700; width: 32%; }
+td:nth-child(2) { width: 25%; }
+thead th { padding-top: 0; }
+.servers :focus-visible, .transit :focus-visible { outline-color: #fff; }
 
 .more { background: #fff; }
 .more ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px 48px; margin-top: 44px; }
 .more p { margin-top: 6px; }
 
-.get { background: var(--water); }
+.maps { background: var(--water); }
+.where { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(32px, 6vw, 88px); align-items: start; }
+.where img { width: 100%; border-radius: 28px; }
+.where .small { color: var(--ink); margin-top: 22px; }
+.countries > li { position: relative; padding: 14px 0 12px 38px; border-bottom: 1px solid rgb(20 32 43 / .25); }
+.countries > li::before { content: ""; position: absolute; left: 2px; top: 16px; width: 20px; height: 20px; border-radius: 6px; background: var(--accent); }
+.countries > li.main::before { background: #dd9dc0; }
+summary { cursor: pointer; padding: 9px 0 7px; font-weight: 650; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+details ul { columns: 2; column-gap: 28px; font-size: 16px; line-height: 1.4; padding-bottom: 8px; }
+details li { break-inside: avoid; padding-bottom: 7px; }
+
+.ways .phones { grid-template-columns: repeat(3, minmax(0, 270px)); gap: 32px clamp(32px, 8vw, 110px); justify-content: center; }
+.get { background: var(--land); }
 .get .two { align-items: start; }
 .get h3 + p { margin-top: -12px; }
 
@@ -118,15 +137,27 @@ footer p { max-width: 60em; }
   .pair { max-width: 520px; justify-self: center; gap: 14px; }
   .pair .phone:last-child { margin-top: 32px; }
   .watches { max-width: 400px; gap: 34px; }
+  .sides, .where { grid-template-columns: minmax(0, 1fr); }
   .more ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; }
   /* The phones in a row that goes on past the edge */
-  .phones { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(66vw, 260px); gap: 22px; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: calc(-1 * max(20px, 4vw)); padding: 4px max(20px, 4vw) 20px; scroll-padding-inline: max(20px, 4vw); }
+  .phones, .ways .phones { justify-content: start; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(66vw, 260px); gap: 22px; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: calc(-1 * max(20px, 4vw)); padding: 4px max(20px, 4vw) 20px; scroll-padding-inline: max(20px, 4vw); }
   .phones > div { scroll-snap-align: start; }
 }
 @media (max-width: 560px) {
   body { font-size: 17px; }
   .words p, .intro p { font-size: 18px; }
   .more ul { grid-template-columns: minmax(0, 1fr); }
-  .privacy dl div { grid-template-columns: minmax(0, 1fr); }
+  .device { padding: 26px 22px 22px; }
+  .servers { padding-top: 12px; }
+  details ul { columns: 1; }
+  /* Each row of the table below the other */
+  thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  tr { display: block; padding: 13px 0 10px; border-bottom: 1px solid rgb(255 255 255 / .4); }
+  tbody th, td, td:nth-child(2) { display: block; width: auto; padding: 0; border: 0; }
+  td:nth-child(2)::before { content: "Server: "; }
+  td:nth-child(3)::before { content: "Learns: "; }
   .top nav a:first-child { display: none; }
+  .top { gap: 10px; }
+  .top nav { gap: 15px; font-size: 16px; }
+  .name { gap: 7px; font-size: 18px; }
 }
