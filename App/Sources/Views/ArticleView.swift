@@ -29,9 +29,14 @@ struct About: View {
                     }
                 }
                 if canTranslate, !isTranslated {
-                    Button { translator.translate([article.lead], from: article.language) } label: { Label("Translate to \(Language.name(own))", systemImage: "translate") }
-                        .buttonStyle(BoxButton()).padding(.top, 10).disabled(translator.isBusy && !translator.isWaiting)
-                    TranslationNote(translator: translator).padding(.top, 8)
+                    Button {
+                        // Not disabled, as that would dim the progress
+                        if !translator.isBusy || translator.isWaiting { translator.translate([article.lead], from: article.language) }
+                    } label: {
+                        if let progress = translator.progress { HStack { ProgressView(); Text(progress) } } else { Label("Translate to \(Language.name(own))", systemImage: "translate") }
+                    }
+                    .buttonStyle(BoxButton()).padding(.top, 10)
+                    if translator.progress == nil { TranslationNote(translator: translator).padding(.top, 8) }
                 }
                 HStack {
                     Button("Read more") { model.read(place, translates: isTranslated) }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect)
@@ -332,6 +337,16 @@ struct ArticleView: View {
         }
     }
 
+    /// What to show while it's busy.
+    var progress: String? {
+        switch state {
+        case .idle, .failed: nil
+        case .starting: "Translating…"
+        case .waiting: "Waiting for the languages…"
+        case .translating(let done, let all): all > 1 ? "Translating… \(done) of \(all)" : "Translating…"
+        }
+    }
+
     /// The system may never answer, so the person can ask it again.
     var isWaiting: Bool { state == .waiting }
 
@@ -396,17 +411,11 @@ private struct TranslationNote: View {
     let translator: Translator
 
     var body: some View {
-        switch translator.state {
-        case .idle: EmptyView()
-        case .starting: busy("Translating…")
-        case .waiting: busy("Waiting for the languages…")
-        case .translating(let done, let all): busy(all > 1 ? "Translating… \(done) of \(all)" : "Translating…")
-        case .failed(let why): Text(why).font(.footnote).foregroundStyle(Theme.red).frame(maxWidth: .infinity, alignment: .leading)
+        if let progress = translator.progress {
+            HStack { ProgressView(); Text(progress).monospacedDigit() }.font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+        } else if case .failed(let why) = translator.state {
+            Text(why).font(.footnote).foregroundStyle(Theme.red).frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func busy(_ text: String) -> some View {
-        HStack { ProgressView(); Text(text).monospacedDigit() }.font(.footnote).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
