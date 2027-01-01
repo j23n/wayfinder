@@ -50,7 +50,6 @@ struct TripChips: View {
         Flow(gap: CGSize(width: 5, height: 5)) {
             ForEach(Array(chips.enumerated()), id: \.offset) { i, chip in
                 HStack(spacing: 5) {
-                    if i > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(hex: "8A9199")).accessibilityHidden(true) }
                     switch chip {
                     case .walk(let seconds):
                         HStack(spacing: 2) {
@@ -62,6 +61,7 @@ struct TripChips: View {
                         .accessibilityLabel("Walk " + Units.duration(seconds))
                     case .ride(let line): RideBadge(line: line)
                     }
+                    if i < chips.count - 1 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(hex: "8A9199")).accessibilityHidden(true) }
                 }
             }
         }

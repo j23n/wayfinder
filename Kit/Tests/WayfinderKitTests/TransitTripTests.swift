@@ -49,6 +49,29 @@ import Testing
         #expect(parts.count == 3 && parts[1].kind == .change(to: parts[2].ride ?? a) && parts[1].seconds == 0)
     }
 
+    /// Two bus stops with one name can be streets apart. In a station, it's one way below.
+    @Test func walksBetweenStopsThatAreFarApart() {
+        func kind(_ meters: Double, _ mode: String) -> TripPart.Kind? {
+            func line(_ r: Ride) -> Journey.Line { .init(ref: r.line.ref, name: "", mode: mode, color: "") }
+            let second = a.stops.map { Journey.Stop(name: $0.name, coordinate: $0.coordinate.moved(meters, bearing: 90), time: $0.time) }
+            let journey = Journey(leave: at(30), arrive: at(52), legs: [
+                .ride(line: line(b), headsign: "", stops: b.stops, path: []),
+                .walk(from: east(4800), to: east(4900 + meters), toName: "Termini", meters: meters + 100, seconds: 240),
+                .ride(line: line(a), headsign: "", stops: second, path: []),
+            ])
+            return Trip(journey, to: "Ottaviano").parts.dropFirst().first?.kind
+        }
+        guard case .change = kind(50, "bus"), case .walk("Termini", _) = kind(300, "bus"), case .change = kind(300, "subway") else { Issue.record("wrong walk"); return }
+    }
+
+    /// The line goes west around a corner before it goes east.
+    @Test func pointsToTheNextStopWhileWaiting() {
+        let leg = Journey.Leg.ride(line: b.line, headsign: "", stops: b.stops, path: [east(600), east(540), east(540).moved(20, bearing: 0), east(1800), east(4800)])
+        var g = Guide(Trip(Journey(leave: at(30), arrive: at(40), legs: [leg]), to: "Termini"))
+        _ = g.update(east(600), time: at(29))
+        #expect(abs(g.progress.heading - 90) < 2)
+    }
+
     @Test func saysItInChips() {
         #expect(trip().chips == [.walk(480), .ride(b.line), .ride(a.line), .walk(480)])
     }

@@ -233,6 +233,9 @@ public struct Guide: Sendable {
         }
         p.heading = trip.path.bearing(at: at)
         p.place = trip.path.point(at: at)
+        // At a stop, the line may first go around a corner. Toward the next stop says more
+        let ride = steps.indices.contains(p.step) ? steps[p.step].ride.flatMap { at - steps[p.step].at < 30 ? $0 : nil } ?? (p.toNext < 30 && steps.indices.contains(p.step + 1) ? steps[p.step + 1].ride : nil) : nil
+        if let ride, ride.stops.count > 1 { p.heading = p.place.bearing(to: ride.stops[1].coordinate) }
         if let l = trip.limits.last(where: { $0.from <= at }), l.value > 0 { p.limit = l.value }
         if let i = trip.ways.lastIndex(where: { $0.from <= at }) {
             p.way = trip.ways[i].value
@@ -261,7 +264,7 @@ public struct Guide: Sendable {
             guard progress.stopsLeft == 1, said.insert(n * 2 + 1).inserted, let last = current.stops.last else { return nil }
             return "Get off at the next stop, " + last.name
         }
-        if let turn = nextTurn(current?.turns ?? []) {
+        if !trip.isChange(progress.step), let turn = nextTurn(current?.turns ?? []) {
             let meters = turn.at - progress.at
             if meters <= 14, saidTurns.insert(turn.at).inserted { return turn.now.isEmpty ? turn.text : turn.now }
             if meters <= 60, meters > 25, !turn.early.isEmpty, !saidTurns.contains(turn.at), saidTurns.insert(-turn.at).inserted { return ahead(turn, meters) }

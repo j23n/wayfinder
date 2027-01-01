@@ -60,6 +60,14 @@ extension Trip {
     /// Meters between two rides that are no walk worth a mention, even when the stops' names differ.
     private static let changing = 80.0
 
+    /// Whether a walk between two rides stays in one station. Between two bus stops with the same name can be a few streets.
+    func isChange(_ i: Int) -> Bool {
+        guard i > 0, steps.indices.contains(i + 1), steps[i].ride == nil, let before = steps[i - 1].ride, let next = steps[i + 1].ride else { return false }
+        if steps[i].meters < Self.changing { return true }
+        let isUnderground = [before, next].allSatisfy { ["subway", "train"].contains($0.line.mode) }
+        return before.stops.last?.name == next.stops.first?.name && (isUnderground || steps[i].meters < 200)
+    }
+
     /// What someone does one after another on a trip by public transport, each with its times. Empty for other trips.
     public var parts: [TripPart] {
         guard mode == .transit, var clock = leave else { return [] }
@@ -77,7 +85,7 @@ extension Trip {
                 add(.stop(n, name: step.text), i, step, from: clock, to: clock.addingTimeInterval(step.seconds))
             } else if step.sign != .arrive {
                 let next = steps.indices.contains(i + 1) ? steps[i + 1].ride : nil, end = clock.addingTimeInterval(step.seconds)
-                if let before, let next, before.stops.last?.name == next.stops.first?.name || step.meters < Self.changing { add(.change(to: next), i, step, from: clock, to: end) } else {
+                if let next, isChange(i) { add(.change(to: next), i, step, from: clock, to: end) } else {
                     add(.walk(to: step.text.hasPrefix(Self.walkTo) ? String(step.text.dropFirst(Self.walkTo.count)) : step.text, turns: step.turns), i, step, from: clock, to: end)
                 }
             }

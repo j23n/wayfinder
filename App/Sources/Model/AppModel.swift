@@ -310,7 +310,13 @@ final class AppModel {
                 // The person's arrow would cover the name of the stop where they wait, and the banner has it
                 let here: Coordinate? = if case .wait(let ride) = guide?.moment(at: clock) { ride.stops.first?.coordinate } else { nil }
                 // Where there is no room for all names, the first ones stay
-                for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.coordinate == here ? "" : s.name, isPin: false)) } }
+                var named: [Journey.Stop] = []
+                for s in trip.steps.flatMap({ [$0.stops.first, $0.stops.last].compactMap { $0 } }) {
+                    // Where someone changes, both stops often have the same name
+                    let hasName = named.contains { $0.name == s.name && $0.coordinate.distance(to: s.coordinate) < 200 }
+                    out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: hasName || s.coordinate == here ? "" : s.name, isPin: false))
+                    named.append(s)
+                }
                 for s in guide?.current?.stops.dropFirst().dropLast() ?? [] { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "between", name: s.name, isPin: false)) }
             }
         }
