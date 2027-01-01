@@ -36,7 +36,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(t.limits.contains { $0.value == 30 || $0.value == 50 })
         #expect(t.steps.contains { !$0.lanes.isEmpty && $0.lanes.contains(where: \.isGood) })
         #expect(Set(t.steps.map(\.id)).count == t.steps.count)
-        #expect((t.climb ?? 0) < 60)
+        #expect((t.ascent ?? 0) < 60)
     }
 
     @Test func noRouteIsAnError() {
@@ -112,7 +112,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let out = try trip("walk", .walk)
         var back = Trip(mode: .walk, path: Path(out.path.points.reversed()), seconds: out.seconds, steps: [
             Step(sign: .start, text: "Walk back", at: 0, meters: out.meters, seconds: out.seconds), Step(sign: .arrive, text: "Arrive at Home", at: out.meters, meters: 0, seconds: 0)])
-        back.climb = 10
+        back.ascent = 10
         return try #require(Trip([out, back, out], stops: ["Giardini Margherita", "Home"]))
     }
 
@@ -130,7 +130,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     @Test func joinsWhatTheWayIsLike() throws {
         let one = try trip("bike", .bike), t = try #require(Trip([one, one], stops: ["A"]))
         #expect(t.ways.count == one.ways.count * 2 && abs((t.ways.last?.to ?? 0) - t.meters) < 1)
-        #expect(abs((t.climb ?? 0) - (one.climb ?? 0) * 2) < 0.1)
+        #expect(abs((t.ascent ?? 0) - (one.ascent ?? 0) * 2) < 0.1)
     }
 
     /// The way back is on the same streets, so the stop is all that keeps the guide on the way there.

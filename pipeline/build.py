@@ -24,8 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 FORMAT = 4  # Pack.swift has the newest that the app can read
-PARTS = ["map", "directions", "places", "timetable"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
+PARTS = ["map", "directions", "places", "trails", "timetable"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable"}
 
 
 def run(*cmd, **kw):
@@ -123,19 +123,24 @@ def kinds_lua(path):
         f.write("KIND_KEYS={" + ",".join(f'"{k}"' for k in keys) + "}\nKIND_RULES={" + ",\n".join(lines) + "}\n")
 
 
+def height(lat, lon, work):
+    """The file with the heights of one degree. All areas share the folder."""
+    row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
+    name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
+    path = os.path.join(os.path.dirname(work), "heights", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", path)
+
+
 def heights(area, work):
-    """The heights around an area, as files of one degree each. All areas share the folder."""
-    folder = os.path.join(os.path.dirname(work), "heights")
+    """The heights around an area, as files of one degree each."""
     w, s, e, n = area["bbox"]
     m = 0.1
     files = []
     for lat in range(math.floor(s - m), math.floor(n + m) + 1):
         for lon in range(math.floor(w - m), math.floor(e + m) + 1):
-            row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
-            name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
-            os.makedirs(os.path.join(folder, row), exist_ok=True)
-            files.append(fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(folder, name)))
-    return folder, files
+            files.append(height(lat, lon, work))
+    return os.path.join(os.path.dirname(work), "heights"), files
 
 
 def contours(area, work):
@@ -277,6 +282,9 @@ def main():
         points = crossings.find(osm, area, areas())
         crossings.save(points, path("places"))
         crossed = crossings.summary(points, path("directions"))
+    if "trails" in a.only:
+        import trails
+        trails.build(osm, area, path("trails"), lambda lat, lon: height(lat, lon, work))
     ends = None
     if "timetable" in a.only:
         import timetable

@@ -14,6 +14,17 @@ final class AppModel {
         case choose(Spot), pickOnMap(Spot)
         /// A list of saved places, by its ID, and its name and color. Without an ID it's a new one.
         case list(String), editList(String?)
+        /// A trail, the ones under the person's finger, and those of a file that they opened.
+        case trail(Trail), trails([Trail]), addTrails([Trail], file: String)
+
+        /// The trails that are on the map with it.
+        var trails: [Trail] {
+            switch self {
+            case .trail(let t): [t]
+            case .trails(let all), .addTrails(let all, _): all
+            default: []
+            }
+        }
 
         var place: Place? {
             switch self {
@@ -27,7 +38,7 @@ final class AppModel {
             switch self {
             case .home: [.bar, .middle, .large]
             case .pickOnMap: [.button]
-            case .choose: [.middle, .large]
+            case .choose, .addTrails: [.middle, .large]
             default: [.small, .middle, .large]
             }
         }
@@ -81,8 +92,8 @@ final class AppModel {
     var showsSettings = false
     /// Settings opens at the page with the maps.
     var opensMaps = false
-    /// The saved place whose name and list the person is changing.
-    var editsSaved: Place?
+    /// The saved place or trail whose name and list the person is changing.
+    var editsSaved: SavedItem?
     private(set) var notice: Notice?
     private var noticeEnds: Task<Void, Never>?
     private var undo: (() -> Void)?
@@ -251,13 +262,22 @@ final class AppModel {
         var out: [MapMark] = []
         switch screen {
         case .home where !query.isEmpty:
-            for (i, hit) in shown.prefix(25).enumerated().reversed() { out.append(MapMark(hit.place, icon: "pin-\(i + 1)", order: 100 - i)) }
+            let found = asksForTrails ? trailHits.map(\.trail.place) : shown.map(\.place)
+            for (i, place) in found.prefix(25).enumerated().reversed() { out.append(MapMark(place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
             out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .review(let p), .edit(let p):
             out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+        case .trails: break
+        case .trail(let t): out = marks(of: t)
+        case .addTrails(let all, _): out = all.flatMap(marks(of:))
+        case .navigation where guide?.trip.isTrail == true:
+            if let path = guide?.trip.path, let first = path.points.first, let last = path.points.last {
+                if first.distance(to: last) > 100 { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
+                out.append(MapMark(.point(last), icon: "target", order: 1))
+            }
         case .directions, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
                 guard let p = place(of: end) else { continue }
@@ -273,21 +293,91 @@ final class AppModel {
 
     private func marks(of list: SavedList) -> [MapMark] {
         store.saved.places(in: list).map { MapMark($0.place, icon: "saved-" + list.pin.rawValue, name: $0.title) }
+            + store.saved.trails(in: list).map { MapMark($0.trail.place, icon: "saved-" + list.pin.rawValue, name: $0.title) }
     }
 
-    var lines: [MapLine] {
-        guard let trip else { return [] }
+    /// Where a trail starts and ends, and what its file names.
+    private func marks(of trail: Trail) -> [MapMark] {
+        let list = store.saved.list(of: trail.id)
+        var out = (trail.points ?? []).map { MapMark(.point($0.coordinate, name: $0.name), icon: "stop", name: $0.name, isPin: false) }
+        if let end = trail.line.end, !trail.isLoop { out.append(MapMark(.point(end), icon: "stop", isPin: false)) }
+        out.append(list.map { MapMark(trail.place, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: trail)) } ?? MapMark(trail.place, icon: "start", isPin: false, order: 1))
+        return out
+    }
+
+    /// The trails on the map besides the layers, each in the color of its list or of its kind.
+    private var drawnTrails: [(trail: Trail, color: String)] {
+        func inList(_ list: SavedList) -> [(trail: Trail, color: String)] { store.saved.trails(in: list).map { (trail: $0.trail, color: list.pin.hex) } }
         switch screen {
-        case .directions, .navigation, .choose, .pickOnMap: return MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
-        default: return []
+        case .home where !query.isEmpty: return asksForTrails ? trailHits.prefix(10).map { (trail: $0.trail, color: Theme.trailHex($0.trail.kind)) } : []
+        case .home, .layers: return store.saved.lists.filter(settings.shownLists.shows).flatMap(inList)
+        case .list(let id), .editList(let id?): return store.saved.lists.first { $0.id == id }.map(inList) ?? []
+        default: return screen.trails.map { (trail: $0, color: store.saved.list(of: $0.id)?.pin.hex ?? Theme.trailHex($0.kind)) }
         }
+    }
+
+    /// Whether the way on screen is on the map.
+    private var showsWay: Bool {
+        switch screen {
+        case .directions, .navigation, .choose, .pickOnMap: trip != nil
+        default: false
+        }
+    }
+
+    /// Whether the map has nothing on it that isn't about the way. Along a trail, water and views are.
+    var isPlain: Bool { showsWay && trip?.isTrail == false }
+
+    var lines: [MapLine] {
+        guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
+        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
+        // The way back to a trail
+        if let p = guide?.progress, p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
+        return out
     }
 
     func tapped(_ place: Place) {
         switch screen {
-        case .home, .place, .layers, .list: open(place)
+        case .home, .place, .layers, .list, .trail, .trails:
+            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
         default: break
         }
+    }
+
+    /// A trail by its ID, from the saved ones or the offline maps.
+    func trail(_ id: String) -> Trail? { store.saved.trails[id]?.trail ?? TrailSearch(library.packs.compactMap(\.trails)).trail(id) }
+
+    private func knownTrail(_ id: String) -> Trail? {
+        store.saved.trails[id]?.trail ?? trailHits.first { $0.id == id }?.trail ?? screen.trails.first { $0.id == id }
+    }
+
+    /// The person tapped where there is no place: maybe on a trail.
+    func tapped(at c: Coordinate, within meters: Double, zoom: Double) {
+        switch screen {
+        case .home, .place, .layers, .list, .trail, .trails: break
+        default: return
+        }
+        let drawn = drawnTrails.map(\.trail), overlays = settings.overlays, maps = TrailSearch(library.packs.compactMap(\.trails)), before = screen
+        Task {
+            let found = await Self.off { Self.trails(at: c, within: meters, zoom: zoom, drawn: drawn, overlays: overlays, maps: maps) }
+            guard let first = found.first, screen == before else { return }
+            if found.count == 1 { if screen != .trail(first) { open(first) } } else {
+                if case .trails = screen { stack[stack.count - 1] = .trails(found) } else { stack.append(.trails(found)) }
+                size = .middle
+            }
+        }
+    }
+
+    /// Only the trails that the map shows at a zoom count: those that it draws, and those of the layers that are on.
+    nonisolated private static func trails(at c: Coordinate, within meters: Double, zoom: Double, drawn: [Trail], overlays: Set<Overlay>, maps: TrailSearch) -> [Trail] {
+        var out = drawn.filter { ($0.line.nearest(to: c)?.off ?? .infinity) <= meters }
+        guard overlays.contains(.hiking) || overlays.contains(.cycling), zoom >= 9 else { return out }
+        let filter = TrailFilter(isBike: overlays.contains(.hiking) ? overlays.contains(.cycling) ? nil : false : true)
+        for trail in maps.trails(at: c, within: meters, filter) where !out.contains(where: { $0.id == trail.id }) {
+            // As in pipeline/tiles/process.lua
+            let from: Double = switch trail.kind { case .hiking: [9, 9, 10, 12][max(1, min(4, trail.rank ?? 4)) - 1]; case .biking: 9; case .mountainBiking: 11 }
+            if zoom >= from { out.append(trail) }
+        }
+        return out
     }
 
     /// The place behind something on the map.
@@ -327,6 +417,19 @@ final class AppModel {
         move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
     }
 
+    /// A trail's page. A stage's comes on top of the long trail's.
+    func open(_ trail: Trail, onTop: Bool = false) {
+        if let pack = trail.line.start.flatMap({ library.pack(at: $0) }) { change(to: pack) }
+        if case .trail = screen, !onTop { stack[stack.count - 1] = .trail(trail) } else { stack.append(.trail(trail)) }
+        if size != .middle { size = .middle }
+        show([trail])
+    }
+
+    private func show(_ trails: [Trail]) {
+        let points = trails.flatMap { $0.line.parts.flatMap(\.points) }
+        if !points.isEmpty { move(.show(points, maxZoom: 16)) }
+    }
+
     func openLayers() {
         guard screen != .layers else { return }
         stack.append(.layers)
@@ -353,6 +456,8 @@ final class AppModel {
             switch was {
             // To the lists, which are below the search field
             case .list, .editList: size = .large; return
+            // The map stays where the trail was
+            case .trail, .trails, .addTrails: if query.isEmpty { return }
             default: break
             }
             if was != .layers {
@@ -366,6 +471,9 @@ final class AppModel {
             size = .middle
             move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
+        case .trail, .trails:
+            size = .middle
+            show(screen.trails)
         case .list(let id):
             size = .middle
             show(listWithID: id)
@@ -402,6 +510,14 @@ final class AppModel {
 
     var query = "" { didSet { if query != oldValue { search() } } }
     private(set) var hits: [Hit] = []
+    private(set) var trailHits: [TrailHit] = []
+    /// Whether the search is for trails, such as "hikes", and not for a place.
+    private(set) var asksForTrails = false
+    /// What the person wants of trails: what they typed says it first, and then the buttons.
+    var trailFilter = TrailFilter() { didSet { if trailFilter != oldValue, asksForTrails, !isReading { search(keepsFilter: true) } } }
+    /// Whether the filter is changing to what the person typed.
+    private var isReading = false
+    var hasTrails: Bool { library.packs.contains { $0.trails != nil } }
     private(set) var isSearching = false
     var openOnly = false { didSet { if openOnly != oldValue { showResults() } } }
     private var searching: Task<Void, Never>?
@@ -419,21 +535,41 @@ final class AppModel {
         open(place)
     }
 
-    private func search() {
+    /// Opens a trail that search found, and remembers the search.
+    func openResult(_ trail: Trail) {
+        if query != Self.allTrails { settings.recents.add(search: query) }
+        open(trail)
+    }
+
+    /// The search that lists the trails around here.
+    static let allTrails = "Trails"
+
+    private func search(keepsFilter: Bool = false) {
         searching?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { hits = []; openOnly = false; isSearching = false; return }
+        guard !text.isEmpty else { hits = []; trailHits = []; asksForTrails = false; openOnly = false; isSearching = false; return }
         isSearching = true
+        let question = TrailQuestion(text), trails = TrailSearch(library.packs.compactMap(\.trails)), asks = question.isAbout && !trails.isEmpty
+        if !keepsFilter {
+            isReading = true
+            trailFilter = asks ? TrailFilter(isBike: question.isBike, onlyLoops: question.onlyLoops) : TrailFilter()
+            isReading = false
+        }
+        let filter = trailFilter, own = store.saved.trails(matching: question.words.joined(separator: " ")).map(\.trail).filter(filter.allows)
         let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info), waits = isTyping
         searching = Task {
-            let found = await Self.off {
+            let foundTrails = await Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
+            guard !Task.isCancelled else { return }
+            let found: [Hit] = asks ? [] : await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
                 if Task.isCancelled { return [] }
                 return Towns.world?.add(to: found, asked: text, reading: places.read(text, from: origin), from: origin, outside: maps) ?? found
             }
             guard !Task.isCancelled else { return }
-            hits = withOwnNames(found, asked: text)
+            asksForTrails = asks
+            trailHits = foundTrails
+            hits = asks ? [] : withOwnNames(found, asked: text)
             findWalks(to: hits.map(\.place))
             isSearching = false
             // The list keeps up with each letter. The map would only stutter, so it waits for a pause.
@@ -443,7 +579,30 @@ final class AppModel {
     }
 
     /// Searches off the main thread. Unlike in a detached task, a search for what's no longer in the field stops.
-    @concurrent private static func off(_ work: @Sendable () -> [Hit]) async -> [Hit] { work() }
+    @concurrent private static func off<Found: Sendable>(_ work: @Sendable () -> Found) async -> Found { work() }
+
+    /// The person's own trails first. A question for trails gets those with the words in their name, and those around a
+    /// town that the words name. Any other search gets the few trails that are called like that.
+    nonisolated private static func trails(_ question: TrailQuestion, _ filter: TrailFilter, in maps: TrailSearch, own: [Trail], places: MapSearch, from origin: Coordinate?) -> [TrailHit] {
+        let origin = origin ?? own.first?.line.start
+        guard let origin else { return [] }
+        var out = own.map { TrailHit(trail: $0, distance: $0.line.nearest(to: origin)?.off ?? 0) }
+        func add(_ more: [TrailHit]) { for hit in more where !out.contains(where: { $0.id == hit.id }) { out.append(hit) } }
+        if question.isAbout, question.words.isEmpty { add(maps.trails(near: origin, filter)) } else {
+            add(maps.search(question.words, from: origin, filter, limit: question.isAbout ? 40 : 3))
+            if question.isAbout, let town = places.search(question.words.joined(separator: " "), from: origin, limit: 5).first(where: { $0.place.kind.group == "place" })?.place {
+                add(maps.trails(near: town.coordinate, filter, limit: 20).filter { $0.distance < 15_000 })
+            }
+        }
+        return question.isAbout ? out : Array(out.prefix(3))
+    }
+
+    /// Whether the trails come before the places: when the search is for them, or when it's how one begins or its number.
+    var showsTrailsFirst: Bool {
+        guard !asksForTrails, let trail = trailHits.first?.trail else { return true }
+        let asked = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hits.isEmpty || trail.ref?.caseInsensitiveCompare(asked) == .orderedSame || (asked.count > 3 && title(of: trail).range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
+    }
 
     /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, onMaps: Bool = false) -> [Hit] {
@@ -459,6 +618,13 @@ final class AppModel {
     }
 
     private func showResults() {
+        if screen == .home, asksForTrails, !trailHits.isEmpty {
+            // The first few, and only what is around here of one that crosses the country
+            let few = trailHits.prefix(5), reach = (few.map(\.distance).max() ?? 0) + 20_000
+            let points = few.flatMap { $0.trail.line.parts.flatMap(\.points) }, here = origin.map { c in points.filter { c.distance(to: $0) < reach } } ?? points
+            move(.show(here.isEmpty ? points : here, maxZoom: 16))
+            return
+        }
         guard screen == .home, !shown.isEmpty else { return }
         // The first few: one far away shouldn't zoom the map out
         if let one = shown.first, one.distance > 50000 || !hasMap(at: one.place.coordinate) { move(.go(one.place.coordinate, zoom: zoom(at: one.place.coordinate) ?? 13)); return }
@@ -476,33 +642,109 @@ final class AppModel {
     // MARK: Saved places
 
     func toggleSaved(_ place: Place) {
-        if store.saved.list(of: place.id) != nil { editsSaved = place; return }
+        if store.saved.list(of: place.id) != nil { editsSaved = .place(place); return }
         store.saved.save(place)
-        say("Saved to " + (store.saved.list(of: place.id)?.name ?? ""), button: "Change") { [weak self] in self?.editsSaved = place }
+        saySaved(.place(place))
+    }
+
+    func toggleSaved(_ trail: Trail) {
+        if store.saved.list(of: trail.id) != nil { editsSaved = .trail(trail); return }
+        store.saved.save(trail)
+        saySaved(.trail(trail))
+    }
+
+    private func saySaved(_ item: SavedItem) {
+        say("Saved to " + (store.saved.list(of: item.id)?.name ?? ""), button: "Change") { [weak self] in self?.editsSaved = item }
+    }
+
+    /// Puts a place or a trail into a list, whether it's saved already or not.
+    func save(_ item: SavedItem, to list: SavedList) {
+        if store.saved.list(of: item.id) != nil { store.saved.move(item.id, to: list); return }
+        switch item {
+        case .place(let p): store.saved.save(p, to: list)
+        case .trail(let t): store.saved.save(t, to: list)
+        }
     }
 
     /// What the person calls a place, or its name on the map.
     func title(of place: Place) -> String { store.saved.title(of: place) }
+    func title(of trail: Trail) -> String { store.saved.title(of: trail) }
 
     func unsave(_ ids: [String]) {
-        let old = ids.compactMap { store.saved.places[$0] }
-        guard !old.isEmpty else { return }
+        let old = ids.compactMap { store.saved.places[$0] }, oldTrails = ids.compactMap { store.saved.trails[$0] }
+        guard !old.isEmpty || !oldTrails.isEmpty else { return }
         var saved = store.saved
         for id in ids { saved.remove(id) }
         store.saved = saved
-        say(old.count == 1 ? "Removed" : "Removed \(old.count) places", button: "Undo") { [weak self] in
+        say(old.count + oldTrails.count == 1 ? "Removed" : "Removed " + Saved.count(places: old.count, trails: oldTrails.count), button: "Undo") { [weak self] in
             guard let self else { return }
             var saved = store.saved
             for place in old { saved.put(back: place) }
+            for trail in oldTrails { saved.put(back: trail) }
             store.saved = saved
         }
     }
 
     func move(_ ids: [String], to list: SavedList) {
         var saved = store.saved
-        for place in ids.compactMap({ saved.places[$0]?.place }) { saved.save(place, to: list) }
+        for id in ids { saved.move(id, to: list) }
         store.saved = saved
-        say("Moved \(ids.count == 1 ? "1 place" : "\(ids.count) places") to \(list.name)")
+        let trails = ids.count(where: { saved.trails[$0] != nil })
+        say("Moved " + Saved.count(places: ids.count - trails, trails: trails) + " to " + list.name)
+    }
+
+    // MARK: Files with trails
+
+    /// Shows the trails of a GPX file that the person opened or shared with the app. They save them from there.
+    func open(file url: URL) async {
+        let isOpen = url.startAccessingSecurityScopedResource(), name = url.deletingPathExtension().lastPathComponent
+        let read = await Self.off { () -> GPX? in
+            defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? GPX(data, name: name)
+        }
+        // The system copies what another app shares into the app's folder, and leaves it there
+        if url.deletingLastPathComponent().lastPathComponent == "Inbox" { try? FileManager.default.removeItem(at: url) }
+        showsSettings = false
+        editsSaved = nil
+        guard let read else { say("There’s no trail in this file"); return }
+        goHome()
+        if read.trails.isEmpty { save(read.places); return }
+        if read.trails.count == 1, let known = store.saved.trails[read.trails[0].id] {
+            open(known.trail)
+            say("You already have this trail, in " + (store.saved.list(of: known.id)?.name ?? ""))
+            return
+        }
+        stack.append(.addTrails(read.trails, file: url.lastPathComponent))
+        size = .middle
+        show(read.trails)
+    }
+
+    /// A file can also have only points, such as huts.
+    private func save(_ places: [Place]) {
+        var saved = store.saved
+        let new = places.filter { saved.places[$0.id] == nil }
+        for place in new { saved.save(place) }
+        store.saved = saved
+        guard let first = new.first else { say("You already have the places in this file"); return }
+        move(.show(new.map(\.coordinate), maxZoom: 16))
+        say("Saved \(Saved.count(places: new.count, trails: 0)) to " + (saved.list(of: first.id)?.name ?? ""), button: "Undo") { [weak self] in
+            guard let self else { return }
+            var saved = store.saved
+            for place in new { saved.remove(place.id) }
+            store.saved = saved
+        }
+    }
+
+    /// Saves the trails of a file, as the person named them.
+    func add(_ trails: [Trail], to list: SavedList) {
+        guard let first = trails.first else { return }
+        var saved = store.saved
+        for trail in trails { saved.save(trail, to: list) }
+        store.saved = saved
+        stack = [.home]
+        if trails.count == 1 { open(first) } else { open(list) }
+        say("Saved to " + list.name)
     }
 
     // MARK: Lists
@@ -515,7 +757,7 @@ final class AppModel {
 
     private func show(listWithID id: String) {
         guard let list = store.saved.lists.first(where: { $0.id == id }) else { return }
-        let points = store.saved.places(in: list).map(\.place.coordinate)
+        let points = store.saved.places(in: list).map(\.place.coordinate) + store.saved.trails(in: list).flatMap { $0.trail.line.parts.flatMap(\.points) }
         if !points.isEmpty { move(.show(points, maxZoom: 16)) }
     }
 
@@ -547,7 +789,7 @@ final class AppModel {
         stack = [.home]
         size = .large
         // Its pins go from the map when the other list is hidden
-        if let other, !settings.shownLists.shows(other) { say("Its places are now in \(other.name), which is hidden on the map") } else { say("Deleted " + list.name) }
+        if let other, !settings.shownLists.shows(other) { say("Everything in it is now in \(other.name), which is hidden on the map") } else { say("Deleted " + list.name) }
     }
 
     // MARK: Directions
@@ -824,7 +1066,33 @@ final class AppModel {
     func startGuiding() {
         guard let trip, screen == .directions else { return }
         passedBefore = 0
-        isPreview = !startsHere
+        lead(along: trip, isPreview: !startsHere)
+    }
+
+    /// What is along the trail that the person follows, with how many meters it is from the start.
+    private(set) var alongTrail: [(place: Place, at: Double)] = []
+
+    /// Whether the person is close enough to a trail to follow it. If not, the app shows a preview.
+    func isNear(_ trail: Trail) -> Bool { location.coordinate.flatMap { trail.line.nearest(to: $0) }.map { $0.off < 200 } ?? false }
+
+    /// Leads along a trail, from where the person is.
+    func follow(_ trail: Trail) {
+        let isNear = isNear(trail)
+        guard guide == nil, let trip = trail.trip(from: isNear ? location.coordinate : nil) else { return }
+        let line = TrailLine([trip.path.points])
+        let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200) ?? []
+        alongTrail = places.map { (place: $0.place, at: $0.at) }
+        lead(along: trip, isPreview: !isNear)
+    }
+
+    /// The next thing to see or use along the trail.
+    var nextOnTrail: (place: Place, meters: Double)? {
+        guard let at = guide?.progress.at, let next = alongTrail.first(where: { $0.at > at + 20 }) else { return nil }
+        return (next.place, next.at - at)
+    }
+
+    private func lead(along trip: Trip, isPreview: Bool) {
+        self.isPreview = isPreview
         guide = Guide(trip, units: settings.units)
         stack.append(.navigation)
         size = .small
@@ -832,7 +1100,8 @@ final class AppModel {
         isOverview = false
         speed = 0
         lastAt = 0
-        UIApplication.shared.isIdleTimerDisabled = true
+        // A hike takes hours, and the voice says when the person leaves the trail. So the screen may turn off
+        UIApplication.shared.isIdleTimerDisabled = !trip.isTrail
         if isPreview {
             location.isPreview = true
             runPreview()
@@ -842,6 +1111,8 @@ final class AppModel {
     }
 
     private func stopGuiding() {
+        let wasTrail = guide?.trip.isTrail == true
+        alongTrail = []
         preview?.cancel()
         preview = nil
         guide = nil
@@ -851,7 +1122,7 @@ final class AppModel {
         location.setNavigating(false)
         voice.stop()
         UIApplication.shared.isIdleTimerDisabled = false
-        findWays(only: settings.mode)
+        if !wasTrail { findWays(only: settings.mode) }
     }
 
     func endGuiding() { back() }
@@ -921,7 +1192,7 @@ final class AppModel {
     }
 
     private func newRoute(from c: Coordinate? = nil, heading: Double? = nil) {
-        guard let g = guide, g.trip.mode != .transit || g.progress.stop != nil else { return }
+        guard let g = guide, !g.trip.isTrail, g.trip.mode != .transit || g.progress.stop != nil else { return }
         let passed = passedBefore + (g.trip.mode == .transit ? 0 : g.passed)
         guard let question = question(from: c ?? g.progress.place, after: passed, mode: g.trip.mode, heading: heading ?? g.progress.heading) else { return }
         isAskingAgain = true
@@ -953,7 +1224,7 @@ final class AppModel {
         let center: Coordinate, heading: Double
         if p.isOff, let c = location.coordinate { (center, heading) = (c, location.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? p.heading) } else { (center, heading) = (g.trip.path.point(at: at), g.trip.path.bearing(at: at, over: mode == .car ? 25 : 12)) }
         let isNear = p.toNext < (mode == .car ? 160 : 60)
-        let zoom = isRiding ? 14.5 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
+        let zoom = isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
         move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, seconds: seconds))
     }
 
@@ -967,6 +1238,8 @@ final class AppModel {
         case .car: (11, 1.6)
         case .transit: (2, 6)
         }
+        // A look at a whole trail takes three minutes at most
+        let least = trip.isTrail ? trip.path.length / 180 : 0
         preview = Task { [weak self] in
             var at = self?.guide?.progress.at ?? 0
             while !Task.isCancelled {
@@ -974,7 +1247,7 @@ final class AppModel {
                 guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
                 let limit = Double(g.progress.limit ?? 50) / 3.6
                 let speed = trip.mode == .car ? min(limit * 0.94, g.progress.toNext < 60 ? 6 : g.progress.toNext < 140 ? 10 : 40) : pace
-                at = min(trip.path.length, at + speed * hurry * (g.current?.line != nil ? 6 : 1))
+                at = min(trip.path.length, at + max(least, speed * hurry * (g.current?.line != nil ? 6 : 1)))
                 let p = trip.path.point(at: at)
                 self.location.pretend(CLLocation(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
                                                  course: trip.path.bearing(at: at), speed: speed, timestamp: Date()))

@@ -7,6 +7,13 @@ public struct Units: Hashable, Sendable {
     public init(miles: Bool = false) { self.miles = miles }
 
     /// "80 m", "1.2 km", "250 ft", "0.8 mi"
+    /// "285 m" or "935 ft", for heights, ascent and descent.
+    public func height(_ m: Double) -> String {
+        let digits = String(Int((miles ? m * 3.28084 : m).rounded())), unit = miles ? " ft" : " m"
+        guard digits.count > 3, digits.allSatisfy(\.isNumber) else { return digits + unit }
+        return digits.dropLast(3) + "," + digits.suffix(3) + unit
+    }
+
     public func distance(_ m: Double) -> String {
         let m = max(0, m)
         if miles {

@@ -90,6 +90,8 @@ public final class Pack: Sendable, Identifiable {
     public let folder: URL
     public let places: PlaceIndex
     public let timetable: Timetable?
+    /// Nil in a map from before there were trails.
+    public let trails: TrailIndex?
     private let tiles: Database
 
     public var id: String { info.id }
@@ -101,6 +103,7 @@ public final class Pack: Sendable, Identifiable {
         do {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
+            trails = info.sizes["trails"] == nil ? nil : try TrailIndex(file: folder.appendingPathComponent("trails.sqlite"))
         } catch { throw Problem.damaged("\(error)") }
         timetable = Self.timetable(info, in: folder)
     }
@@ -132,7 +135,7 @@ public final class Pack: Sendable, Identifiable {
         }
     }
 
-    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"]
+    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable"]
 
     /// A map tile, unpacked, or nil when the area has nothing there.
     public func tile(z: Int, x: Int, y: Int) -> Data? {
