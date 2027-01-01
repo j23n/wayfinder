@@ -14,6 +14,7 @@ import os
 import sqlite3
 
 import articles
+import data
 import pictures
 
 ZOOMS = (10, 11, 12, 13)  # On 13, the app also has the others, by their kinds
@@ -85,14 +86,15 @@ def find(path, metro=(), views=None, store=None, ask=None):
                   if id not in closed}
     if views is None:
         views = pictures.read_ranks(places.keys(), pictures.ranks())
-    with pictures.store(store or pictures.STORE) as db:
+    store = store or data.at("pictures.sqlite")
+    with pictures.store(store) as db:
         kinds = {id: p[2] for id, p in places.items()}
         if ask:
             least = min(n for _, levels, _ in SORTS for n in levels.values())
             new = {id for id, kind in kinds.items() if views.get(id, 0) >= least and any(belongs(kind) for *_, belongs in SORTS)} - pictures.known(db, kinds).keys()
             try:
                 if new:
-                    with pictures.turn(store or pictures.STORE):
+                    with pictures.turn(store):
                         pictures.look_up(db, new, datetime.date.today(), ask)
             except (OSError, ValueError, articles.Failed) as e:
                 print(f"  LOOK: some main places may be organizations. {e}", flush=True)
