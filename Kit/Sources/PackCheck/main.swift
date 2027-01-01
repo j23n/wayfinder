@@ -24,6 +24,10 @@ struct Questions: Decodable {
     var like: [[Double]]?
     /// Points where no departure may be there twice.
     var once: [[Double]]?
+    /// IDs of the map's metro and tram lines.
+    var rails: [String]?
+    /// Stops to collect the signs of the timetable's metros and trams at.
+    var signs: [[Double]]?
 }
 
 let rails: Set = ["tram", "subway", "funicular", "train"]
@@ -46,6 +50,10 @@ struct Answers: Encodable {
     var departed = 0, twice = 0
     /// Some of those that are there twice.
     var again: [String] = []
+    /// Whether the app has times for each of the `rails` on some day of the week after the first time.
+    var rails: [Bool] = []
+    /// The signs of the timetable's metros and trams at the points of `signs`.
+    var signs: [String] = []
 }
 
 /// One operator's tram is another's train, such as the one to Bologna's airport. But none is a bus or a ferry.
@@ -109,6 +117,18 @@ do {
             return mode == "train" ? leaves(within: 600, 300) { alike($0, mode) }
                 : leaves(within: 150, 1800) { e[3] == 0 || alike($0, mode) } || rails.contains(mode) && leaves(within: 600, 300) { $0 == "train" }
         }
+    }
+    if let timetable = pack.timetable, let now = questions.times.first.map(Date.init(timeIntervalSince1970:)) {
+        let zone = TimeZone(identifier: pack.info.timezone) ?? .current
+        answers.rails = (questions.rails ?? []).map { id in
+            guard let line = pack.railways?.line(id), let start = line.ways.first?.stops.first else { return false }
+            // What its page shows
+            let shown = timetable.current(line, near: start.coordinate, at: now, in: zone) ?? line
+            return (0 ..< 7).contains { day in shown.ways.indices.contains { timetable.service(of: shown, way: $0, at: now.addingTimeInterval(Double(day) * 86400), in: zone) != nil } }
+        }
+        answers.signs = Set((questions.signs ?? []).flatMap { s in
+            timetable.lines(near: Coordinate(lat: s[0], lon: s[1]), within: 60).filter { ["tram", "subway"].contains($0.line.mode) }.map(\.line.sign)
+        }).sorted()
     }
     answers.searches = questions.searches.map { !pack.places.search($0, from: pack.info.start.coordinate).isEmpty }
     FileHandle.standardOutput.write(try JSONEncoder().encode(answers))

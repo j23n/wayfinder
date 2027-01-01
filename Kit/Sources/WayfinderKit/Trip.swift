@@ -147,6 +147,9 @@ public enum DirectionsProblem: Error, Equatable, Sendable {
 
 /// Questions to Valhalla and its answers, both JSON. The engine itself is in the app: it has no build for Linux.
 public enum Directions {
+    /// Meters a second on foot.
+    static let pace = 1.25
+
     public static func costing(_ mode: TravelMode, _ o: RouteOptions) -> (name: String, options: [String: Any]) {
         switch mode {
         case .walk, .transit:
@@ -170,11 +173,14 @@ public enum Directions {
     /// - Parameters:
     ///   - heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
     ///   - meters: see `place`.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
+    ///   - atStart, atEnd: which of the two places may be on another street within those meters. With both, a walk could begin on the
+    ///     other side of a river, next to its end.
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil,
+                               atStart: Bool = true, atEnd: Bool = true) -> String {
         let cost = costing(mode, options)
-        var start = place(a, mode, trip, meters)
+        var start = place(a, mode, trip, atStart ? meters : nil)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, place(b, mode, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, mode, trip, atEnd ? meters : nil)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -190,7 +196,7 @@ public enum Directions {
     /// - Parameters:
     ///   - trip: the ends of a trip through several maps. Any other place is a crossing.
     ///   - meters: takes any street so close to an end, for when the closest one can't be reached. In an old town, a car may
-    ///     only leave some.
+    ///     only leave some, and a palace's garden has paths of its own behind its walls.
     private static func place(_ c: Coordinate, _ mode: TravelMode, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
         var out: [String: Any] = ["lat": c.lat, "lon": c.lon]
         if trip?.contains(c) == false { out["minimum_reachability"] = 0; return out }
@@ -206,22 +212,35 @@ public enum Directions {
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
+    private struct Matrix: Decodable {
+        struct Cell: Decodable {
+            var time: Double?
+            /// Kilometers.
+            var distance: Double?
+            /// Valhalla sometimes subtracts too much at the ends of a short way, and then writes a number of billions of years.
+            var isBroken: Bool { time.map { $0 > 1e9 || $0 < 0 } ?? false }
+        }
+        var sources_to_targets: [[Cell]]
+
+        init(_ answer: String) throws { self = try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)) }
+    }
+
     /// The seconds from each place to each other one in the answer. Nil where there is no way.
     public static func times(from answer: String) throws -> [[TimeInterval?]] {
-        struct Matrix: Decodable {
-            struct Cell: Decodable { var time: Double? }
-            var sources_to_targets: [[Cell]]
-        }
-        return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.map { $0.map(\.time) }
+        try Matrix(answer).sources_to_targets.map { $0.map { $0.isBroken ? nil : $0.time } }
     }
 
     /// The question for how long the walks from one place to many take, or back from each of them. They stay on land.
-    public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
-        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .transit, options: options)
+    /// - Parameter meters: takes any street so close to the one place, for when the closest one can't be reached.
+    public static func walksRequest(_ one: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions(), within meters: Int? = nil) -> String {
+        let cost = costing(.transit, options), one = [place(one, .transit, nil, meters)], others = others.map { place($0, .transit, nil, nil) }
+        return json(["sources": back ? others : one, "targets": back ? one : others, "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.
-    public static func walks(from answer: String) throws -> [TimeInterval?] { try times(from: answer).flatMap { $0 } }
+    public static func walks(from answer: String) throws -> [TimeInterval?] {
+        try Matrix(answer).sources_to_targets.joined().map { $0.isBroken ? $0.distance.map { $0 * 1000 / pace } : $0.time }
+    }
 
     private struct Answer: Decodable {
         struct Trip: Decodable {

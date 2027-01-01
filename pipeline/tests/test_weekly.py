@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -49,6 +50,9 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder)
+        elsewhere = unittest.mock.patch.dict(os.environ, WAYFINDER_DATA=self.at("data"))
+        elsewhere.start()
+        self.addCleanup(elsewhere.stop)
 
     def at(self, *names):
         return os.path.join(self.folder, *names)

@@ -112,9 +112,13 @@ actor DirectionsEngine {
         let engines = (try engine(for: first), try engine(for: last))
         func walks(_ engine: Valhalla) -> Timetable.Walks {
             { place, others, back in
-                guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options)),
-                      let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
-                return times
+                var found: [TimeInterval?]?
+                for meters in [nil] + Self.around where found?.contains(where: { $0 != nil }) != true {
+                    guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options, within: meters)),
+                          let times = try? Directions.walks(from: answer), times.count == others.count else { continue }
+                    found = times
+                }
+                return found ?? Timetable.estimate(place, others, back)
             }
         }
         var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving, times: [Ride: [Date]] = [:]
@@ -131,11 +135,15 @@ actor DirectionsEngine {
             times[ride] = next
             return next
         }
-        // When none works out with its walks along the streets, the ones after them may
-        for _ in 0 ..< 4 where found.isEmpty {
+        // Operators think that people change faster than they do along the streets. When none works out or only a late one does, look for
+        // those with more time to change, and then for the ones after them. Once without it, because it also counts where a train that
+        // the timetable has in two parts goes on
+        var missed = Date.distantFuture, tried: Set<Journey> = []
+        for (i, changing) in [0, 4, 10, 0, 10, 10].enumerated() {
+            if let first = found.compactMap(\.arrive).min(), i > 2 || first < missed.addingTimeInterval(1800) { break }
             try Task.checkCancellation()
             let journeys = together?.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0), walksThere: walks(engines.1))
-                ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0))
+                ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, changing: changing, walks: walks(engines.0))
             guard let last = journeys.map(\.leave).max() else { break }
             for j in journeys.prefix(60) where isWanted(j) {
                 try Task.checkCancellation()
@@ -145,14 +153,15 @@ actor DirectionsEngine {
                     walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, staysOnLand: true, options: q.options), in: pack))
                     known[[a, b]] = walks[i]
                 }
-                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { continue }
+                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { missed = min(missed, j.arrive); continue }
+                guard tried.insert(timed).inserted else { continue }
                 var next: [Int: [Date]] = [:]
                 for (i, leg) in timed.legs.enumerated() {
                     if case .ride(let line, let sign, let stops, _) = leg { next[i] = later(than: Ride(line: line, headsign: sign, stops: stops)) }
                 }
                 found.append(Trip(timed, to: q.name, walks: walks, later: next))
             }
-            leaving = last.addingTimeInterval(60)
+            if together != nil || changing == 10 { leaving = last.addingTimeInterval(60) }
         }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
@@ -276,19 +285,21 @@ actor DirectionsEngine {
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
         let engine = try engine(for: roads), mode = q.staysOnLand ? .transit : q.mode
-        func ask(within meters: Int?) throws -> String {
-            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
+        func ask(within meters: Int?, atStart: Bool = true, atEnd: Bool = true) throws -> String {
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters, atStart: atStart, atEnd: atEnd))
         }
+        // On foot and by bike, only one end moves, or the way could begin across a river, next to its end
+        let wider: [(Int?, Bool, Bool)] = Self.around.flatMap { q.mode == .car ? [($0, true, true)] : [($0, true, false), ($0, false, true)] }
         var found: String?
-        for meters in [nil] + (q.mode == .car ? Self.around : []) where found == nil {
-            do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
+        for (meters, atStart, atEnd) in [(nil, true, true)] + wider where found == nil {
+            do { found = try ask(within: meters, atStart: atStart, atEnd: atEnd) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
         }
         guard let answer = found else { throw DirectionsProblem.noWay }
         let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: mode, options: q.options))
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
 
-    /// The meters around an end where a car may take another street, one after the other. Valhalla takes the quickest in them,
+    /// The meters around an end that may start on another street, one after the other, when the closest one leads nowhere. Valhalla takes the quickest in them,
     /// and not the closest.
     private static let around: [Int?] = [100, 200]
 

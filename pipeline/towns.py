@@ -15,6 +15,8 @@ import urllib.request
 
 import duckdb
 
+import data
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUCKET = "https://overturemaps-us-west-2.s3.amazonaws.com/"
 # The languages that a town can be searched in, besides its own.
@@ -91,4 +93,4 @@ if __name__ == "__main__":
     p.add_argument("--divisions", nargs="+")
     p.add_argument("--out", default=os.path.join(ROOT, "Kit/Sources/WayfinderKit/Resources/towns.sqlite"))
     a = p.parse_args()
-    build(a.divisions or fetch(os.path.join(ROOT, ".build/divisions")), a.out)
+    build(a.divisions or fetch(data.at("divisions")), a.out)

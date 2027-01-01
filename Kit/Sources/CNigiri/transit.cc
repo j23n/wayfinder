@@ -235,7 +235,7 @@ std::int32_t wt_walks_to(wt_timetable const* t, std::uint32_t const stop, wt_wal
 
 wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t const starts_count, wt_walk const* ends, std::int32_t const ends_count,
                      std::int64_t const from, std::int64_t const to, std::int64_t const latest, std::int32_t const wanted,
-                     std::int32_t const on_foot) {
+                     std::int32_t const on_foot, std::int32_t const change) {
   try {
     auto const& tt = *t->tt_;
     auto q = r::query{};
@@ -252,6 +252,10 @@ wt_result* wt_search(wt_timetable const* t, wt_walk const* starts, std::int32_t 
     q.fastest_direct_ = on_foot > 0 ? n::duration_t{on_foot} : r::kUnreachableDirect;
     q.min_connection_count_ = static_cast<unsigned>(wanted);
     q.extend_interval_later_ = true;
+    if (change > 0) {
+      q.transfer_time_settings_.default_ = false;
+      q.transfer_time_settings_.additional_time_ = n::duration_t{change};
+    }
 
     auto search = r::search_state{};
     auto raptor = r::raptor_state{};

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,7 +21,7 @@ class Site:
 
     def add(self, name, data, release=1, state="uploaded"):
         id = 100 + len(self.asked) + len(self.files)
-        self.files[id] = {"id": id, "name": name, "data": data, "size": len(data), "state": state, "release": release, "created_at": "2027-01-01T00:00:00Z"}
+        self.files[id] = {"id": id, "name": name, "data": data, "size": len(data), "state": state, "release": release}
         return self.files[id]
 
     def names(self):
@@ -128,10 +130,25 @@ class GitHub(unittest.TestCase):
                 self.assertEqual(self.site.releases, {"maps": 1, "maps-italy": 2, "maps-italy-2": 3, "maps-italy-3": 4})
                 self.assertEqual([f["release"] for f in self.site.files.values()], [2, 2, 3, 3, 4])
                 self.assertEqual([place.url(name + ".gz").split("/")[-2] for name in "abcde"], ["maps-italy", "maps-italy", "maps-italy-2", "maps-italy-2", "maps-italy-3"])
-            for file in self.site.files.values():
-                file["created_at"] = "2026-01-01T00:00:00Z"
+            # GitHub may refuse to delete so many at once. The next run goes on
+            with unittest.mock.patch.object(publish.GitHub, "delete", side_effect=RuntimeError("HTTP 403")), contextlib.redirect_stdout(io.StringIO()):
+                publish.GitHub().of("Italy").clean({"a.gz", "d.gz"})
+            self.assertEqual(len(self.site.names()), 5)
             publish.GitHub().of("Italy").clean({"a.gz", "d.gz"})
             self.assertEqual(self.site.names(), ["a.gz", "d.gz"])
+
+    def test_deletes_the_old_files_when_the_new_ones_are_up(self):
+        self.site.releases["maps-italy"] = 2
+        self.site.add(publish.LIST, b'{"maps": []}')
+        at, there = os.path.join(os.path.dirname(self.file), "map"), []
+        os.makedirs(at)
+        for date in "123":
+            with open(os.path.join(at, "manifest.json"), "w") as f:
+                json.dump({"id": "x", "name": "X", "format": 4, "country": "Italy", "date": date, "sizes": {}}, f)
+            there.append(publish.publish([at], publish.GitHub(), lambda _: None)["maps"][0]["files"][0]["sha256"] + ".gz")
+            self.assertEqual(self.site.names(), sorted([publish.LIST, there[-1]]))
+        publish.retire({"x"}, publish.GitHub())
+        self.assertEqual(self.site.names(), [publish.LIST])
 
     def test_the_list_names_the_release_that_has_the_file(self):
         self.site.releases["maps-italy"] = 2
