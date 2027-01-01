@@ -153,6 +153,9 @@ class Articles(unittest.TestCase):
                 raise articles.Failed(401, "no account")
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
+        later = Account(BATHS, PANTHEON)
+        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False)
+        self.assertEqual(later.asked, [])
 
     def test_leaves_out_an_entry_that_is_gone(self):
         def answer(request, timeout):

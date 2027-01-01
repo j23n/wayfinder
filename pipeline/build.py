@@ -251,6 +251,7 @@ def main():
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
+    p.add_argument("--stored-articles", action="store_true", help="takes the articles that were fetched before, and doesn't sign in for more")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
@@ -276,7 +277,7 @@ def main():
         places.build(osm, area, path("places"))
     if "articles" in a.only:
         import articles
-        articles.build(path("places"), area["country"], path("articles"))
+        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles)
     ends = None
     if "timetable" in a.only:
         import timetable

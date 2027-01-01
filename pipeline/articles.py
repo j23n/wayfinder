@@ -536,8 +536,8 @@ def languages(country):
     return list(dict.fromkeys([*LANGUAGES.get(country, []), "en"]))
 
 
-def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata):
-    """Without an account, a map gets what the store has."""
+def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True):
+    """Without an account, or with `fetches` off, a map gets what the store has."""
     ids, pages = wanted(places)
     langs = languages(country)
     with Store(path) as store:
@@ -547,7 +547,8 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
             store.db.executemany("INSERT OR REPLACE INTO page VALUES(?,?)", new.items())
             store.db.commit()
             known.update(new)
-            refresh(store, ids | {known[p] for p in pages if p in known}, langs, today, account, lambda text: print("  " + text, flush=True), ask)
+            if fetches:
+                refresh(store, ids | {known[p] for p in pages if p in known}, langs, today, account, lambda text: print("  " + text, flush=True), ask)
         except Failed as e:
             print(f"  LOOK: some articles are missing or old. {e}", flush=True)
         count = write(store, ids, {p: known[p] for p in pages if p in known}, langs, out)
