@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import re
@@ -19,7 +21,7 @@ class Site:
 
     def add(self, name, data, release=1, state="uploaded"):
         id = 100 + len(self.asked) + len(self.files)
-        self.files[id] = {"id": id, "name": name, "data": data, "size": len(data), "state": state, "release": release, "created_at": "2027-01-01T00:00:00Z"}
+        self.files[id] = {"id": id, "name": name, "data": data, "size": len(data), "state": state, "release": release}
         return self.files[id]
 
     def names(self):
@@ -50,6 +52,9 @@ class Site:
                 raise AssertionError("already_exists")
             with open(args[args.index("--input") + 1], "rb") as f:
                 return {k: v for k, v in self.add(found[2], f.read(), int(found[1])).items() if k != "data"}
+        if found := re.search(r"tag_name=(\S+)", line):
+            self.releases[found[1]] = len(self.releases) + 1
+            return {"id": self.releases[found[1]]}
         if found := re.search(r"releases/(\d+)/assets\?", line):
             return [{k: v for k, v in f.items() if k != "data"} for f in self.files.values() if f["release"] == int(found[1])]
         if found := re.search(r"assets/(\d+)", line):
@@ -114,6 +119,46 @@ class GitHub(unittest.TestCase):
         self.site.releases["maps-italy"] = 2
         with self.assertRaises(RuntimeError):
             publish.GitHub().read_list()
+
+    def test_goes_on_in_another_release_when_one_is_full(self):
+        with unittest.mock.patch.object(publish, "FULL", 2):
+            for _ in range(2):  # Also a run that finds the second release there
+                place = publish.GitHub().of("Italy")
+                for name in "abcde":
+                    if not place.has(name + ".gz"):
+                        place.put(self.file, name + ".gz")
+                self.assertEqual(self.site.releases, {"maps": 1, "maps-italy": 2, "maps-italy-2": 3, "maps-italy-3": 4})
+                self.assertEqual([f["release"] for f in self.site.files.values()], [2, 2, 3, 3, 4])
+                self.assertEqual([place.url(name + ".gz").split("/")[-2] for name in "abcde"], ["maps-italy", "maps-italy", "maps-italy-2", "maps-italy-2", "maps-italy-3"])
+            # GitHub may refuse to delete so many at once. The next run goes on
+            with unittest.mock.patch.object(publish.GitHub, "delete", side_effect=RuntimeError("HTTP 403")), contextlib.redirect_stdout(io.StringIO()):
+                publish.GitHub().of("Italy").clean({"a.gz", "d.gz"})
+            self.assertEqual(len(self.site.names()), 5)
+            publish.GitHub().of("Italy").clean({"a.gz", "d.gz"})
+            self.assertEqual(self.site.names(), ["a.gz", "d.gz"])
+
+    def test_keeps_the_files_of_this_list_and_the_last_one(self):
+        self.site.releases["maps-italy"] = 2
+        self.site.add(publish.LIST, b'{"maps": []}')
+        at, there = os.path.join(os.path.dirname(self.file), "map"), []
+        os.makedirs(at)
+        for date in "123":
+            with open(os.path.join(at, "manifest.json"), "w") as f:
+                json.dump({"id": "x", "name": "X", "format": 4, "country": "Italy", "date": date, "sizes": {}}, f)
+            there.append(publish.publish([at], publish.GitHub(), lambda _: None)["maps"][0]["files"][0]["sha256"] + ".gz")
+        self.assertEqual(self.site.names(), sorted([publish.LIST, *there[1:]]))
+
+    def test_the_list_names_the_release_that_has_the_file(self):
+        self.site.releases["maps-italy"] = 2
+        self.site.add(publish.LIST, b'{"maps": []}')
+        self.site.add("old.gz", b"1", 2)
+        at = os.path.join(os.path.dirname(self.file), "map")
+        os.makedirs(at)
+        with open(os.path.join(at, "manifest.json"), "w") as f:
+            json.dump({"id": "x", "name": "X", "format": 4, "country": "Italy", "sizes": {}}, f)
+        with unittest.mock.patch.object(publish, "FULL", 1):
+            file = publish.publish([at], publish.GitHub(), lambda _: None)["maps"][0]["files"][0]
+        self.assertIn("/maps-italy-2/", file["url"])
 
 
 class Publish(unittest.TestCase):

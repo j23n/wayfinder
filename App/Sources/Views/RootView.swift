@@ -18,7 +18,7 @@ struct RootView: View {
             let insets = insets(in: g)
             ZStack(alignment: .topLeading) {
                 MapView(model: model, marks: model.marks, lines: model.lines, overlays: model.settings.overlays, maps: model.library.version, camera: model.camera, insets: insets,
-                        follows: model.follows, isGuiding: model.guide != nil, isPlain: model.isPlain, isFaded: model.isFaded, showsBusLines: model.settings.showsBusLines)
+                        cardInsets: self.insets(in: g, under: .small), follows: model.follows, isGuiding: model.guide != nil, isPlain: model.isPlain, isFaded: model.isFaded, showsBusLines: model.settings.showsBusLines)
                     .ignoresSafeArea()
                     .accessibilityLabel("Map")
                 if model.follows, model.guide != nil {
@@ -62,7 +62,8 @@ struct RootView: View {
                 get: { detent(model.size) },
                 set: { new in if let size = model.screen.sizes.first(where: { detent($0) == new }) { model.size = size } }))
             .presentationBackgroundInteraction(.enabled)
-            .presentationDragIndicator(.visible)
+            // The bar has no room for it, and a tap on the search field opens it
+            .presentationDragIndicator(model.size == .bar ? .hidden : .visible)
             .presentationBackground(.white)
             .presentationContentInteraction(.resizes)
             .interactiveDismissDisabled()
@@ -71,13 +72,16 @@ struct RootView: View {
             .tint(Theme.accent)
     }
 
-    /// Nothing for the sizes that depend on the screen's. The directions are as high as their part above the fold.
+    private var isPlace: Bool { if case .place = model.screen { true } else { false } }
+
+    /// Nothing for the sizes that depend on the screen's. The directions and a place's card are as high as their part above the fold.
     private func fixed(_ size: AppModel.Size, in total: CGFloat) -> CGFloat? {
         switch size {
         case .bar: 70
         case .button: 126
+        case .small where isPlace: min(model.cardHeight, total * 0.56) - below
         case .small:
-            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else if model.guide?.trip.mode == .transit { 112 } else { model.guide?.trip.ways.isEmpty == false ? 142 : 128 }
+            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else if model.guide?.trip.mode == .transit { 112 } else { 128 }
         // The ways by public transport may be more than fit, and the route needs its place on the map too
         case .middle: model.screen == .directions ? min(model.headHeight, total * (model.settings.mode == .transit ? 0.7 : 0.8)) - below : nil
         case .large: nil
@@ -91,25 +95,25 @@ struct RootView: View {
 
     private func side(_ g: GeometryProxy) -> some View {
         // Where only the search bar or a button shows, the rest is map
-        let short: CGFloat? = model.size == .bar ? 82 : model.size == .button ? 146 : nil
+        let short: CGFloat? = model.size == .bar ? 70 : model.size == .button ? 146 : nil, corner: CGFloat = model.size == .bar ? 35 : 20
         return PanelView()
             .frame(width: min(Self.sidebar, g.size.width * 0.44))
             .frame(height: short)
-            .background(.white, in: .rect(cornerRadius: 20))
-            .clipShape(.rect(cornerRadius: 20))
+            .background(.white, in: .rect(cornerRadius: corner))
+            .clipShape(.rect(cornerRadius: corner))
             .shadow(color: .black.opacity(0.16), radius: 12, y: 2)
             .padding(12)
     }
 
-    private func insets(in g: GeometryProxy) -> UIEdgeInsets {
+    private func insets(in g: GeometryProxy, under size: AppModel.Size? = nil) -> UIEdgeInsets {
         let top = g.safeAreaInsets.top + (model.guide.map { $0.trip.mode == .transit ? 150 : 110 } ?? 20)
         if isWide { return UIEdgeInsets(top: top, left: min(Self.sidebar, g.size.width * 0.44) + 24 + g.safeAreaInsets.leading, bottom: 24, right: g.safeAreaInsets.trailing) }
-        return UIEdgeInsets(top: top, left: 0, bottom: panel(g.size.height) + g.safeAreaInsets.bottom, right: 0)
+        return UIEdgeInsets(top: top, left: 0, bottom: panel(size ?? model.size, in: g.size.height) + g.safeAreaInsets.bottom, right: 0)
     }
 
     /// About how high the panel is, for the map to keep clear of it.
-    private func panel(_ total: CGFloat) -> CGFloat {
-        fixed(model.size == .large ? .middle : model.size, in: total) ?? total * 0.56
+    private func panel(_ size: AppModel.Size, in total: CGFloat) -> CGFloat {
+        fixed(size == .large ? .middle : size, in: total) ?? total * 0.56
     }
 
     // MARK: Over the map
@@ -145,7 +149,7 @@ struct RootView: View {
                 }
                 .padding(.leading, 10)
                 .padding(.trailing, 12)
-                if let c = model.areaWithoutMap, !model.offersFirstMap { NoMapBar(at: c).padding(.horizontal, 12) }
+                if let c = model.areaWithoutMap, !model.offersFirstMap, !cardOffersMap { NoMapBar(at: c).padding(.horizontal, 12) }
                 if model.size.isLow { NoticeBar() }
             }
             .padding(.leading, left)
@@ -153,6 +157,9 @@ struct RootView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
+
+    /// A place's page offers the map that it needs.
+    private var cardOffersMap: Bool { if case .place(let p) = model.screen { !model.hasMap(at: p.coordinate) } else { false } }
 
     @ViewBuilder private func mapButtons(roomy: Bool) -> some View {
         MapButton(symbol: "square.3.layers.3d", label: "Map layers", ink: model.settings.overlays.isEmpty ? Theme.ink : Theme.accent) { model.openLayers() }

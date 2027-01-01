@@ -19,10 +19,10 @@ struct ChooseView: View {
                             .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 4)
+                .padding(.leading, 16)
+                .padding(.trailing, 6)
                 .frame(minHeight: 46)
-                .background(Theme.soft, in: .rect(cornerRadius: 12))
+                .background(Theme.soft, in: .capsule)
             }
             .padding(.horizontal, 20)
             .padding(.top, 20)
