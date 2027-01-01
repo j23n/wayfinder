@@ -87,6 +87,9 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         picture("80-nothing-found")
         add.tap()
+        // Away from the dot for where the person is
+        let map = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        map.press(forDuration: 0.1, thenDragTo: map.withOffset(CGVector(dx: 60, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
         picture("81-put-the-pin", after: 3)
         tap("Next")
         picture("82-what-is-it")
@@ -100,7 +103,6 @@ final class TourTests: XCTestCase {
         tap("How to write opening hours")
         picture("85-opening-hours")
         button(startingWith: "Mo-Fr 08:00-12:00").tap()
-        tap("Hide help for opening hours")
         app.swipeUp()
         picture("86-new-bakery-end")
         tap("Add place")

@@ -260,16 +260,16 @@ struct PlaceFields: View {
             Text(canUse ? "Tap an example to start with it" : "Examples").fontWeight(.semibold).padding(.bottom, 6)
             ForEach(OpeningHours.examples, id: \.text) { example in
                 Line()
-                Button { values["opening_hours"] = example.text } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(example.text).fontWeight(.medium).foregroundStyle(Theme.ink)
-                        Text(example.meaning).foregroundStyle(Theme.muted)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-                    .contentShape(.rect)
+                let row = VStack(alignment: .leading, spacing: 1) {
+                    Text(example.text).fontWeight(.medium).foregroundStyle(Theme.ink)
+                    Text(example.meaning).foregroundStyle(Theme.muted)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canUse)
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .contentShape(.rect)
+                if canUse {
+                    // The field is right there then, with the week below it
+                    Button { values["opening_hours"] = example.text; withAnimation(.snappy) { explainsHours = false } } label: { row }.buttonStyle(.plain)
+                } else { row.accessibilityElement(children: .combine) }
             }
         }
         .font(.footnote)
