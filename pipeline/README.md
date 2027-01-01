@@ -108,6 +108,8 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 
 Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
 
+Transitous comes first. A region needs another source when more than 20% of its stops have no timetable on some day from Monday to Saturday. The report names these regions at its end. In Italy, Transitous alone is enough in only 6 of 20 regions, so the build also reads the state's catalog. It takes from it only what Transitous doesn't have, in every region: South Tyrol has enough stops with Transitous alone, but would lose buses from Brescia on weekends.
+
 ## Hiking
 
 The hiking layer uses two of the tiles' layers. An older app ignores them, and the app shows less with a map that lacks them.

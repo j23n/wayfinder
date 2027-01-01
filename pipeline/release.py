@@ -67,6 +67,7 @@ class Run:
         self.place = publish.Folder(to) if to else None
         self.source = self.place.url(publish.LIST) if to else check.LIST
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
+        self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
         for folder in ("osm", "cut", "feeds", "split", "maps", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
@@ -189,6 +190,21 @@ class Run:
         except Exception as e:
             self.say(f"{country}: some articles are missing or old. {e}", look=True)
 
+    def sources(self, r, spots):
+        """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
+        folder, notes = self.at("split", r["id"]), []
+        if spots and os.path.isdir(folder):
+            found = transit.worst(transit.lacking(folder, spots))
+            if found:
+                day, part = found
+                self.poor[r["name"]] = f"{r['name']} ({part:.0%})"
+                notes.append(f"on a {transit.WEEKDAYS[day].title()}, {part:.0%} of the stops have no timetable. It needs another source")
+            if any(transit.SECOND in f for f in os.listdir(folder)):
+                found = transit.worst(transit.lacking(folder, spots, second=False))
+                self.alone[r["name"]] = not found
+                notes.append("Transitous alone would do" if not found else f"with Transitous alone, {found[1]:.0%} of the stops would have no timetable on a {transit.WEEKDAYS[found[0]].title()}")
+        return notes
+
     @contextlib.contextmanager
     def space(self, r):
         """Waits until the disk has room for a region's map besides those that are being built. With none of them, it goes ahead."""
@@ -251,7 +267,7 @@ class Run:
         if lost > DROPPED * every:
             problems.append(f"public transport: {lost:,} of {every:,} trips are dropped, because their stops and times don't fit together")
         notes += [f"{who}: {n:,} of {all_:,} trips are dropped, because their stops and times don't fit together" for who, n, all_ in dropped if n > 0.1 * all_]
-        for n in notes:
+        for n in notes + self.sources(r, check.stops(new)):
             self.say(f"{r['name']}: {n}")
         for p in problems:
             self.say(f"{r['name']}: {p}", look=True)
@@ -348,6 +364,10 @@ class Run:
         return os.path.exists(ready) and json.load(open(ready))["whole"]
 
     def end(self):
+        if self.poor:
+            self.say(f"These need another source of timetables, because too many stops have none: {', '.join(x for _, x in sorted(self.poor.items()))}")
+        if self.alone:
+            self.say(f"Without the second source, {len(self.alone) - sum(self.alone.values())} of {len(self.alone)} regions would need one")
         self.say("; ".join(f"{len(names)} {what}" + (f" ({', '.join(sorted(names))})" if what != "published" else "") for what, names in self.counts.items() if names) or "nothing to do")
 
 

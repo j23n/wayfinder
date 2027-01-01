@@ -366,27 +366,38 @@ class Border(unittest.TestCase):
 
 
 class Files(Case):
-    def test_cuts_up_a_file_without_stops_in_any_region(self):
-        far = gtfs(self.at("far.zip"), [("1", [5, 6], [8])])
-        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: {"far": (far, "1")})):
+    def files(self, there, r=WEST):
+        """The names of a region's files, when the operators have `there`."""
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: dict(there))):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
         with contextlib.redirect_stdout(io.StringIO()):
-            found = release.Run(self.at("work"), to=self.at("web"), today=TODAY).timetables([WEST])
-        self.assertEqual(found, {"west": []})
+            return [os.path.basename(f["path"]) for f in run.timetables([r])[r["id"]]]
+
+    def test_cuts_up_a_file_without_stops_in_any_region(self):
+        self.assertEqual(self.files({"far": (gtfs(self.at("far.zip"), [("1", [5, 6], [8])]), "1")}), [])
         with open(self.at("work", "split", "split.json")) as f:
             self.assertEqual(json.load(f)["files"], {"far": "1"})
 
     def test_forgets_a_file_that_is_no_longer_listed(self):
         near = {name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))}
-        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (transit, "refresh", lambda *a: dict(near))):
-            self.addCleanup(setattr, module, name, getattr(module, name))
-            setattr(module, name, other)
-        files = lambda: [os.path.basename(f["path"]) for f in release.Run(self.at("work"), to=self.at("web"), today=TODAY).timetables([WEST])["west"]]
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(files(), ["it_a.zip", "it_b.zip"])
-            del near["it_a"]
-            self.assertEqual(files(), ["it_b.zip"])
+        self.assertEqual(self.files(near), ["it_a.zip", "it_b.zip"])
+        del near["it_a"]
+        self.assertEqual(self.files(near), ["it_b.zip"])
+
+    def test_tells_where_another_source_is_needed(self):
+        """At six stops the bus of a file from Transitous calls, and at two one from a second source."""
+        at = [x / 10 for x in range(1, 10)]
+        self.files({name: (gtfs(self.at(name + ".zip"), [(name, lons, [8])]), "1") for name, lons in (("it_a", at[:6]), ("it_nap-b", at[6:8]))})
+        for stops, poor, alone in ((at[:7], {}, True), (at[:8], {}, False), (at + [0.01, 0.05], {"West": "West (27%)"}, False)):
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            notes = run.sources(WEST, [(0.5, x, 150) for x in stops])
+            self.assertEqual((len(notes), run.poor, run.alone), (1 + len(poor), poor, {"West": alone}), notes)
+
+    def test_looks_at_each_day(self):
+        self.assertIsNone(transit.worst([0.2] * 6 + [0.6]))  # Many buses don't run on a Sunday
+        self.assertEqual(transit.worst([0.1, 0.1, 0.8, 0.1, 0.1, 0.3, 0.5]), (2, 0.8))
 
 
 class Release(Case):
@@ -396,7 +407,7 @@ class Release(Case):
         super().setUp()
         self.version, self.bad, self.built, self.date = "1", set(), [], "2026-12-30"
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
-                                    (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}),
+                                    (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
