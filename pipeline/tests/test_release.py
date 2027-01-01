@@ -692,6 +692,20 @@ class Release(Case):
         there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
         self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
 
+    def test_a_map_whose_region_is_gone_goes_off_the_list(self):
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (release.Run, "network", lambda *a: None)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        self.run_it()
+        self.assertEqual(sorted(self.web()), ["east", "west"])
+        # Not while the map of a region is missing
+        for dry, others, left in ((False, [dict(WEST, id="north")], ["east", "west"]), (True, [], ["east", "west"]), (False, [], ["west"])):
+            run = release.Run(self.at("work"), dry, to=self.at("web"), today=TODAY)
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.listed = check.list_of(run.source)
+                run.retire("Italy", [WEST, *others])
+            self.assertEqual(sorted(self.web()), left)
+
     def test_gives_published_maps_only_new_articles(self):
         self.run_it()
         first, text = self.web(), "one"

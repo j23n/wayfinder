@@ -543,11 +543,22 @@ class Run:
             here = [r for r in every if r["country"] == country]
             if {r["id"] for r in here} <= {r["id"] for r in chosen}:
                 try:
+                    self.retire(country, here)
                     self.network(here, feeds, only_timetables)
                 except Exception as e:
                     traceback.print_exc()
                     self.counts["failed"].append(f"{country}'s network")
                     self.say(f"{country}'s network: it failed. {e}", look=True)
+
+    def retire(self, country, here):
+        """Takes maps of regions that are gone off the list, such as one that was split, once all others of the country are there."""
+        there = {m["info"]["id"] for m in (self.lists["maps"] if self.lists else self.listed) if m["info"]["country"] == country and m["info"]["format"] == build.FORMAT}
+        ids = {r["id"] for r in here}
+        if not there - ids or not ids <= there or self.dry:
+            return
+        with self.publishing, publish.lock(waits=True):
+            self.lists = publish.retire(there - ids, self.place or publish.GitHub())
+        self.say(f"{country}: {', '.join(sorted(there - ids))} went off the list, because regions.geojson doesn't have it any more")
 
     def maps(self, whole, rest, feeds):
         # What tilemaker and Valhalla may use for one map, while the other maps take a core each

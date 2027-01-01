@@ -282,6 +282,18 @@ def publish(folders, place, say=print):
     return lists
 
 
+def retire(ids, place):
+    """Takes maps off the list, such as one that was split. Their files go after a while, as `clean` says."""
+    lists = {"maps": [], "networks": [], **place.read_list()}
+    lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, LIST)
+        with open(path, "w") as f:
+            json.dump(lists, f, ensure_ascii=False, separators=(",", ":"))
+        place.write_list(path)
+    return lists
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("areas", nargs="*")
