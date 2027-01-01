@@ -157,13 +157,25 @@ def only_notable(places, towns, notable, lines, streets, kx, ky):
     return [p for article, p in best.items() if article not in known]
 
 
+def at_terminals(airports, terminals, kx, ky):
+    """Moves each airport to its largest terminal. Its own middle is on a runway, and the way there would end at the back of the field."""
+    def off(a, t):
+        return math.hypot((a["lat"] - t["lat"]) * ky, (a["lon"] - t["lon"]) * kx)
+    for a in airports:
+        reach = max(1000, 1.2 * math.sqrt(a["size"]))
+        own = [t for t in terminals if off(a, t) < reach and min(airports, key=lambda b: (off(b, t) / max(500, math.sqrt(b["size"])), b["osm"])) is a]
+        if own:
+            main = max(own, key=lambda t: (t["size"], t["osm"]))
+            a["lat"], a["lon"] = main["lat"], main["lon"]
+
+
 def build(osm_path, area, out_path):
     w, s, e, n = area["bbox"]
     lat0 = (s + n) / 2
     kx, ky = 111320 * math.cos(math.radians(lat0)), 110574
 
     places, streets, numbers, towns, notable = [], {}, [], [], []
-    lines = []
+    lines, terminals = [], []
     for row in read(osm_path, (w, s, e, n, kx, ky), area.get("border")):
         what, *x = row.split("\x1f")
         if what == "P":
@@ -177,6 +189,8 @@ def build(osm_path, area, out_path):
                 if k:
                     notable.append(place)
                 continue
+            if tags.get("aeroway") == "terminal":
+                terminals.append({**place})
             if k["id"] == "water" and place["size"] < 5000 and not article_of(tags):
                 continue
             if not name and (k["id"] not in NAMELESS_OK or k["id"] == "swimming"):  # Garden pools
@@ -200,6 +214,8 @@ def build(osm_path, area, out_path):
     print(f"  read: {len(places)} places, {len(numbers)} addresses, {len(streets)} street names", flush=True)
 
     same_articles([p["tags"] for p in places + notable + lines + towns] + [t for ps in streets.values() for *_, t in ps])
+
+    at_terminals([p for p in places if p["tags"].get("aeroway") == "aerodrome"], terminals, kx, ky)
 
     # The same place is often both a node and an outline. Keep the one that says more.
     seen, unique = {}, []
