@@ -25,6 +25,9 @@ final class Position: NSObject, CLLocationManagerDelegate {
 
     var coordinate: Coordinate? { fix.map { Coordinate(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude) } }
 
+    /// Where the person looks: what the compass says, or the way they move.
+    var direction: Double { heading ?? fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? 0 }
+
     func start() {
         guard isLive else { return }
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }

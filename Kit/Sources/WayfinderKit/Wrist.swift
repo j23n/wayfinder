@@ -31,6 +31,12 @@ public enum Wrist {
         case search(String, near: Coordinate?)
         /// - Parameter heading: the direction of travel, when the person is on their way already.
         case way(to: Spot, from: Coordinate, mode: TravelMode, heading: Double?)
+        /// What to draw around a part of a way.
+        case streets(along: Path, mode: TravelMode)
+        /// The trip that the iPhone follows now.
+        case led
+        /// The person ended that trip on the watch.
+        case end(UUID)
         /// Another piece of an answer.
         case more(answer: UUID, piece: Int)
     }
@@ -58,10 +64,39 @@ public enum Wrist {
         }
     }
 
+    /// A trip that started on the iPhone, which tells the watch about it before anyone asks.
+    public struct Leading: Codable, Hashable, Sendable {
+        /// Another one with each new route.
+        public var id: UUID
+        /// Where it leads.
+        public var name: String
+        /// Whether the iPhone shows notifications with this trip's prompts. The system sends those to the watch.
+        public var notifies: Bool
+
+        public init(id: UUID, name: String, notifies: Bool) { (self.id, self.name, self.notifies) = (id, name, notifies) }
+    }
+
+    /// All that the watch needs to follow that trip too.
+    public struct Led: Codable, Hashable, Sendable {
+        public var id: UUID
+        public var spot: Spot
+        public var trip: Trip
+        public var zone: String
+        /// How many of the chosen stops on the way the person has left behind.
+        public var passed: Int
+
+        public init(id: UUID, spot: Spot, trip: Trip, zone: String, passed: Int) {
+            (self.id, self.spot, self.trip, self.zone, self.passed) = (id, spot, trip.forWrist, zone, passed)
+        }
+    }
+
     public enum Answer: Codable, Hashable, Sendable {
         case spots([Spot])
         case way(Trip)
         case departures(Departures)
+        case streets(Sketch)
+        /// Nil when the iPhone follows no trip any more.
+        case led(Led?)
         case problem(Problem)
     }
 

@@ -53,4 +53,27 @@ import Testing
         let back = try #require(guide.wayBack(from: away))
         #expect(guide.needsNewRoute && away.distance(to: back) <= 151)
     }
+
+    /// A trip from the iPhone comes with everything that the watch needs to go on with it.
+    @Test func followsTheTripOfTheIPhone() async throws {
+        let trip = try trip("walk", .walk), here = try #require(trip.path.points.last)
+        let spot = Wrist.Spot(id: "n1", name: "Giardini Margherita", symbol: "tree.fill", group: "nature", coordinate: here, note: "")
+        let led = Wrist.Led(id: UUID(), spot: spot, trip: trip, zone: "Europe/Rome", passed: 1)
+        var box = Wrist.Outbox()
+        #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(led), from: &box) } == .led(led))
+        #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(nil), from: &box) } == .led(nil))
+        let leading = Wrist.Leading(id: led.id, name: spot.name, notifies: true)
+        #expect(try Wrist.read(Wrist.Leading.self, from: try Wrist.data(leading)) == leading)
+    }
+
+    @Test func saysAtAGlanceWhatComesNext() throws {
+        let trip = try trip("walk", .walk)
+        var guide = Guide(trip)
+        let next = try #require(guide.next), glance = guide.glance(to: "Giardini Margherita")
+        #expect(glance.symbol == next.sign.symbol && glance.title == (next.street.isEmpty ? next.text : next.street) && glance.arrive.hasPrefix("Arrive "))
+        for _ in 0 ..< 3 { _ = guide.update(trip.path.point(at: 0).moved(500, bearing: 0)) }
+        #expect(guide.glance(to: "").main == "Off the route")
+        for at in stride(from: 0, through: trip.meters, by: 10) { _ = guide.update(trip.path.point(at: at)) }
+        #expect(guide.glance(to: "Giardini Margherita") == Glance(symbol: "flag.fill", main: "Arrived", title: "Giardini Margherita"))
+    }
 }

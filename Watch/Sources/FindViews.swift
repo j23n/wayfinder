@@ -7,6 +7,9 @@ struct HomeView: View {
 
     var body: some View {
         List {
+            if let trip = model.onPhone {
+                Button { model.join() } label: { SpotRow(symbol: "iphone", color: Theme.accent, title: trip.name, note: model.isJoining ? "Getting it from your iPhone…" : "On your iPhone") }
+            }
             TextField("Search", text: $text)
                 .submitLabel(.search)
                 .onSubmit {

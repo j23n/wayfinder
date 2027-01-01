@@ -4,19 +4,29 @@ import SwiftUI
 struct GuidanceView: View {
     let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
+    @State private var page = Page.next
+
+    enum Page { case next, map, steps }
 
     /// The screen has the accent behind it then, and pink can't be read on that.
-    private var isGettingOff: Bool { if !going.guide.progress.isOff, case .getOff = going.guide.moment() { true } else { false } }
+    private var isGettingOff: Bool { page == .next && getsOff }
+    private var getsOff: Bool { if !going.guide.progress.isOff, case .getOff = going.guide.moment() { true } else { false } }
 
     var body: some View {
         if let turn = model.turn { TurnView(step: turn) } else {
             NavigationStack {
-                TabView {
-                    if going.guide.progress.isOff { OffView(mode: going.guide.trip.mode) } else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide) }
-                    StepsView(going: going)
+                TabView(selection: $page) {
+                    Group {
+                        if going.guide.progress.isOff { OffView(going: going) } else if going.guide.progress.stop != nil { StopView(going: going) }
+                        else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide) }
+                    }
+                    .tag(Page.next)
+                    MapPage(going: going).tag(Page.map)
+                    StepsView(going: going).tag(Page.steps)
                 }
                 .tabViewStyle(.verticalPage)
-                .navigationTitle { Text(going.spot.name).foregroundStyle(isGettingOff ? .white : Theme.pink) }
+                // On the map, the streets need the room
+                .navigationTitle { Text(page == .map ? "" : going.spot.name).foregroundStyle(isGettingOff ? .white : Theme.pink) }
             }
         }
     }
@@ -91,14 +101,14 @@ private struct TurnView: View {
 
 /// Off the route: which way it is, and whether a new one comes.
 private struct OffView: View {
-    let mode: TravelMode
+    let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let back = model.back, let here = model.position.coordinate {
                 HStack(spacing: 10) {
-                    Image(systemName: "arrow.up").font(.system(size: 34, weight: .bold)).rotationEffect(.degrees(turn(from: direction, to: here.bearing(to: back)))).frame(width: 40, height: 40)
+                    Image(systemName: "arrow.up").font(.system(size: 34, weight: .bold)).rotationEffect(.degrees(turn(from: model.position.direction, to: here.bearing(to: back)))).frame(width: 40, height: 40)
                     Text(model.units.distance(here.distance(to: back))).font(.system(size: 32, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
@@ -112,12 +122,29 @@ private struct OffView: View {
     }
 
     private var text: String {
-        if mode == .transit { return "Go back to it, or end the trip and choose another." }
+        if going.guide.trip.isTrail { return "Go back to the trail." }
+        if going.guide.trip.mode == .transit { return "Go back to it, or end the trip and choose another." }
+        if going.led != nil, model.isPhoneNear { return "Your iPhone looks for a new route." }
         return model.isAskingAgain ? "Looking for a new route…" : "Turn back. A new route needs your iPhone."
     }
+}
 
-    /// Where the person looks: what the compass says, or the way they move.
-    private var direction: Double { model.position.heading ?? model.position.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? 0 }
+/// At a stop that the person chose on the iPhone.
+private struct StopView: View {
+    let going: WatchModel.Going
+    @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: "mappin").font(.system(size: 30, weight: .bold)).accessibilityHidden(true)
+            Text(going.guide.next?.text ?? "").font(.headline).lineLimit(3).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            // From here, the iPhone looks for the next bus or train
+            if going.guide.trip.mode == .transit { Text("Go on from your iPhone").font(.footnote).foregroundStyle(Theme.muted) } else { Button("Go on") { model.skip() }.buttonStyle(MainButton()) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+    }
 }
 
 private struct StepsView: View {

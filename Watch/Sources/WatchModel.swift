@@ -27,6 +27,8 @@ final class WatchModel {
         let spot: Wrist.Spot
         /// For the times by public transport, which are those of the place.
         var zone = TimeZone.current
+        /// The iPhone's trip, when it started there.
+        var led: UUID?
     }
 
     /// What the iPhone found for one way to travel. By public transport, it's the next trips.
@@ -62,6 +64,7 @@ final class WatchModel {
         taps.start()
         position.onFix = { [weak self] in self?.moved($0) }
         phone?.onKnown = { [weak self] in self?.known = $0 }
+        phone?.onLeading = { [weak self] in self?.heard($0) }
         phone?.start()
     }
 
@@ -74,6 +77,9 @@ final class WatchModel {
                 position.goOn()
                 // With the wrist down, the iPhone may be out of reach although it's near
                 askedAgainAt = nil
+                streetsFailedAt = nil
+                join()
+                getStreets()
             } else if going == nil { position.stop() }
         }
     }
@@ -113,7 +119,7 @@ final class WatchModel {
             results = switch answer {
             case .spots(let all): .here(all)
             case .problem(let problem): .problem(problem)
-            case .way, .departures: .problem(.broken)
+            case .way, .departures, .streets, .led: .problem(.broken)
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -168,7 +174,7 @@ final class WatchModel {
             case .way(let trip): .here(Way(trips: [trip]))
             case .departures(let next): next.trips.isEmpty ? .problem(.noWay) : .here(Way(trips: next.trips, zone: TimeZone(identifier: next.zone) ?? .current, ended: next.ended))
             case .problem(let problem): .problem(problem)
-            case .spots: .problem(.broken)
+            case .spots, .streets, .led: .problem(.broken)
             }
         } catch { return (error as? Wrist.Problem).map { .problem($0) } ?? .noPhone }
     }
@@ -190,8 +196,9 @@ final class WatchModel {
     /// When the system shows the prompts to get off, if the app can't.
     private var planned: [Date] = []
 
-    func go(_ trip: Trip, to spot: Wrist.Spot, zone: TimeZone = .current) async {
-        let next = Going(guide: Guide(trip, units: units), spot: spot, zone: zone)
+    func go(_ trip: Trip, to spot: Wrist.Spot, zone: TimeZone = .current) async { await go(Going(guide: Guide(trip, units: units), spot: spot, zone: zone)) }
+
+    private func go(_ next: Going) async {
         // Once. Whoever says "Not now" can still turn notifications on in the watch's settings
         if !defaults.bool(forKey: "askedForNotifications"), await taps.canAsk() { waiting = next } else { begin(next) }
     }
@@ -205,16 +212,27 @@ final class WatchModel {
     }
 
     private func begin(_ next: Going) {
-        remember(next.spot)
+        if next.led == nil { remember(next.spot) }
         forgetOff()
         position.start()
         position.setGuiding(next.guide.trip.mode)
         going = next
+        startStreets(keepsOld: false)
         if next.guide.trip.mode == .transit { keepTime() }
     }
 
+    /// The person ends the trip. One from the iPhone ends there too.
     func end() {
+        if let going, let id = going.led {
+            left = id
+            if !going.guide.progress.hasArrived { Task { _ = try? await ask(.end(id)) } }
+        }
+        stop()
+    }
+
+    private func stop() {
         going = nil
+        startStreets(keepsOld: false)
         plan()
         turn = nil
         forgetOff()
@@ -244,12 +262,18 @@ final class WatchModel {
         let here = Coordinate(lat: fix.coordinate.latitude, lon: fix.coordinate.longitude)
         _ = going.guide.update(here, accuracy: fix.horizontalAccuracy, speed: max(0, fix.speed))
         self.going = going
+        getStreets()
         let guide = going.guide
         if let cue = guide.cue { tap(cue, in: going) }
         plan()
         guard guide.progress.isOff else { forgetOff(); return }
         back = guide.wayBack(from: here)
-        if guide.needsNewRoute { newRoute(from: here, heading: fix.course >= 0 ? fix.course : nil) }
+        if going.led != nil {
+            // The iPhone finds the new route, and nobody needs one on a trail
+            guard guide.needsNewRoute || guide.trip.isTrail, !saidOff else { return }
+            saidOff = true
+            tap(.failure, .offRoute)
+        } else if guide.needsNewRoute { newRoute(from: here, heading: fix.course >= 0 ? fix.course : nil) }
     }
 
     /// Goes on by the timetable where no position comes, as in a tunnel.
@@ -272,7 +296,7 @@ final class WatchModel {
     /// Without a position, the system may stop the app. So it gets the prompts to get off ahead, and shows each unless the app
     /// has tapped by then.
     private func plan() {
-        let next = going?.guide.getOffPrompts ?? []
+        let next = isPhonePrompting ? [] : going?.guide.getOffPrompts ?? []
         guard next.count != planned.count || zip(next, planned).contains(where: { abs($0.time.timeIntervalSince($1)) > 15 }) else { return }
         planned = next.map(\.time)
         taps.plan(going.map { going in
@@ -288,11 +312,11 @@ final class WatchModel {
             show(step)
         case .getOn:
             turn = nil
-            tap(.navigationGenericManeuver, prompt)
+            tap(.navigationGenericManeuver, prompt, alsoOnPhone: true)
         case .getOff:
             turn = nil
-            tap(.notification, prompt)
-        case .offRoute: tap(.failure, prompt)
+            tap(.notification, prompt, alsoOnPhone: true)
+        case .offRoute: tap(.failure, prompt, alsoOnPhone: true)
         case .arrived:
             turn = nil
             tap(.success, prompt)
@@ -300,8 +324,9 @@ final class WatchModel {
         }
     }
 
-    private func tap(_ haptic: WKHapticType, _ prompt: Guide.Prompt) {
-        if isActive { taps.play(haptic) } else { taps.notify(prompt) }
+    /// - Parameter alsoOnPhone: whether the iPhone has a notification for it too, on a trip that it follows.
+    private func tap(_ haptic: WKHapticType, _ prompt: Guide.Prompt, alsoOnPhone: Bool = false) {
+        if isActive { taps.play(haptic) } else if !(alsoOnPhone && isPhonePrompting) { taps.notify(prompt) }
     }
 
     private func show(_ step: Step?) {
@@ -326,12 +351,106 @@ final class WatchModel {
             if case .here(let way) = found, let trip = way.trips.first {
                 let guide = Guide(trip, units: units)
                 going = Going(guide: guide, spot: old.spot)
+                startStreets(keepsOld: true)
                 forgetOff()
                 tap(.navigationGenericManeuver, Guide.Prompt(newRoute: guide))
             } else if !saidOff {
                 saidOff = true
                 tap(.failure, .offRoute)
             }
+        }
+    }
+
+    // MARK: A trip from the iPhone
+
+    /// The trip that the iPhone follows. The watch gets the whole of it once someone looks at the app.
+    private var leading: Wrist.Leading?
+    private(set) var isJoining = false
+    /// The iPhone's trip that the person ended here.
+    private var left: UUID?
+
+    var isPhoneNear: Bool { phone?.isNear ?? false }
+
+    /// The iPhone's trip, while the watch doesn't follow it.
+    var onPhone: Wrist.Leading? { leading.flatMap { $0.id == left || $0.id == going?.led ? nil : $0 } }
+
+    /// The iPhone shows notifications for this trip, and the system sends those to the watch while nobody uses the iPhone.
+    private var isPhonePrompting: Bool { going?.led != nil && going?.led == leading?.id && leading?.notifies == true && isPhoneNear }
+
+    func heard(_ new: Wrist.Leading?) {
+        leading = new
+        if new == nil {
+            if waiting?.led != nil { waiting = nil }
+            // At the end, the watch says so until the person has seen it
+            if let going, going.led != nil, !going.guide.progress.hasArrived { stop() }
+        } else if isActive || going?.led != nil { join() }
+        plan()
+    }
+
+    /// Follows the iPhone's trip here too, or its new route. A trip that started on the watch goes on.
+    func join() {
+        guard let wanted = onPhone, !isJoining, waiting == nil, going == nil || going?.led != nil else { return }
+        isJoining = true
+        Task {
+            let answer = try? await ask(.led)
+            isJoining = false
+            guard case .led(let found)? = answer else { return }
+            guard let led = found else { if leading == wanted { left = wanted.id }; return }
+            // Meanwhile, the person may have started or ended one here
+            guard led.id != left, waiting == nil, going == nil || going?.led != nil else { return }
+            var guide = Guide(led.trip, units: units)
+            for _ in 0 ..< led.passed { _ = guide.goOn() }
+            let next = Going(guide: guide, spot: led.spot, zone: TimeZone(identifier: led.zone) ?? .current, led: led.id)
+            guard let old = going else { await go(next); return }
+            going = next
+            startStreets(keepsOld: true)
+            if old.guide.progress.isOff { tap(.navigationGenericManeuver, Guide.Prompt(newRoute: guide)) }
+            forgetOff()
+            if led.id != leading?.id { join() }
+        }
+    }
+
+    // MARK: The map
+
+    /// The streets along the way, as far as they're here.
+    private(set) var streets: [Sketch.Shape] = []
+    /// The parts of the way whose streets are still missing.
+    private var missing: [ClosedRange<Double>] = []
+    private var gettingStreets: Task<Void, Never>?
+    private var streetsFailedAt: Date?
+    /// Whether the streets are still those of the last route.
+    private var hasOldStreets = false
+
+    /// Whether the iPhone would have to send the streets here, and can't.
+    var lacksStreets: Bool {
+        guard let at = going?.guide.progress.at, streetsFailedAt != nil else { return false }
+        return missing.contains { $0.contains(at) }
+    }
+
+    private func startStreets(keepsOld: Bool) {
+        gettingStreets?.cancel()
+        (gettingStreets, streetsFailedAt) = (nil, nil)
+        hasOldStreets = keepsOld
+        if !keepsOld { streets = [] }
+        missing = going?.guide.trip.sketched ?? []
+        getStreets()
+    }
+
+    /// Gets the streets for the next 50 km, part after part. Without the iPhone, it tries again every half a minute.
+    private func getStreets() {
+        guard let going, gettingStreets == nil, streetsFailedAt.map({ $0.timeIntervalSinceNow < -30 }) ?? true else { return }
+        let at = going.guide.progress.at, trip = going.guide.trip
+        guard let part = missing.first(where: { $0.upperBound > at && $0.lowerBound < at + 50_000 }) else { return }
+        gettingStreets = Task {
+            let answer = try? await ask(.streets(along: Path(trip.path.slice(from: part.lowerBound, to: part.upperBound)), mode: trip.mode))
+            guard !Task.isCancelled else { return }
+            gettingStreets = nil
+            guard case .streets(let found)? = answer else { streetsFailedAt = Date(); return }
+            if hasOldStreets { (streets, hasOldStreets) = ([], false) }
+            streets += found.shapes
+            missing.removeAll { $0 == part }
+            streetsFailedAt = nil
+            getStreets()
         }
     }
 }

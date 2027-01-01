@@ -3,7 +3,7 @@
 Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https://www.openstreetmap.org).
 
 - **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance. A trip can go through several maps, and the app names the ones that are missing. By public transport, you can leave now or at a later time, and always see what leaves next, also when that's tomorrow. Each way shows its lines, where to get on and off, how many stops are in between and where to walk. On the way, notifications tell you when to get on and off while your iPhone is in your pocket.
-- **On Apple Watch:** find a place, choose how to go, and feel each turn and each stop on your wrist. Your iPhone finds the way, and then the watch guides you alone.
+- **On Apple Watch:** find a place, choose how to go, and feel each turn and each stop on your wrist. Your iPhone finds the way, and then the watch guides you alone, with a small map of its own. A trip that starts on the iPhone shows there too.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download, and so does the map where you move it.
 - **Trails:** hiking, cycling and mountain bike routes with their length, ascent, descent and what is on the way. Tap one on the map or search for "hikes", and follow it with a way back when you leave it. A GPX file that you share with Wayfinder becomes a trail too.
@@ -32,7 +32,6 @@ Choose your iPhone and press Run. The first time on a Mac, set your team once wi
 
 - Dark mode.
 - Add places to OpenStreetMap, or move the ones on it.
-- A map on Apple Watch.
 
 The timetables are the newest ones that the area's operators had where the pipeline looks. After a timetable's last day, the app shows the times of its last week and says so.
 
@@ -42,6 +41,7 @@ The timetables are the newest ones that the area's operators had where the pipel
 | --- | --- |
 | `App` | The screens, the drawn map ([MapLibre](https://maplibre.org)) and the directions engine ([Valhalla](https://github.com/valhalla/valhalla)) |
 | `Watch` | The watch app ([docs/watch.md](docs/watch.md)) |
+| `Widgets` | The trip on the lock screen and in the watch's Smart Stack |
 | `TestMaps` | Two maps that the tests use. They aren't in the app |
 | `Kit` | Everything else: search, timetables, guidance, opening hours, saved places. It has no Apple-only frameworks |
 | `pipeline` | Makes a map from OpenStreetMap and timetables, and publishes it for download. Also collects everyone's reviews once a day ([pipeline/README.md](pipeline/README.md)) |

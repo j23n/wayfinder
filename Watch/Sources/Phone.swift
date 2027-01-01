@@ -10,6 +10,9 @@ final class Phone: NSObject, WCSessionDelegate {
     struct NotNear: Error {}
 
     var onKnown: ((Wrist.Known) -> Void)?
+    /// The trip that the iPhone follows, or nil when it doesn't.
+    var onLeading: ((Wrist.Leading?) -> Void)?
+    var isNear: Bool { WCSession.default.isReachable }
     private var starting: [CheckedContinuation<Void, Never>] = []
     private var isStarted = false
     private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "phone")
@@ -58,26 +61,35 @@ final class Phone: NSObject, WCSessionDelegate {
         }
     }
 
-    private func started(with context: Data?) {
+    /// What the iPhone sends before anyone asks.
+    private struct Context: Sendable {
+        let known: Data?
+        let leading: Data?
+
+        init(_ all: [String: Any]) { (known, leading) = (all["known"] as? Data, all["leading"] as? Data) }
+    }
+
+    private func started(with context: Context) {
         isStarted = true
         for waiting in starting { waiting.resume() }
         starting = []
         received(context)
     }
 
-    private func received(_ context: Data?) {
-        if let context, let known = try? Wrist.read(Wrist.Known.self, from: context) { onKnown?(known) }
+    private func received(_ context: Context) {
+        if let data = context.known, let known = try? Wrist.read(Wrist.Known.self, from: data) { onKnown?(known) }
+        onLeading?(context.leading.flatMap { try? Wrist.read(Wrist.Leading.self, from: $0) })
     }
 
     // MARK: The system calls these away from the main thread
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
-        let context = session.receivedApplicationContext["known"] as? Data
+        let context = Context(session.receivedApplicationContext)
         Task { @MainActor in started(with: context) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
-        let context = applicationContext["known"] as? Data
+        let context = Context(applicationContext)
         Task { @MainActor in received(context) }
     }
 }

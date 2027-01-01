@@ -34,6 +34,7 @@ struct WayfinderApp: App {
                 .onChange(of: phase, initial: true) {
                     model.sync.setActive(phase == .active)
                     model.downloads.setActive(phase == .active)
+                    model.setActive(phase == .active)
                 }
         }
     }

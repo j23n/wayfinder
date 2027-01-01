@@ -51,6 +51,7 @@ targets:
     platform: iOS
     sources:
       - path: App/Sources
+      - path: App/Shared
       - path: App/Resources/Assets.xcassets
       - path: App/Resources/Style
         type: folder
@@ -70,6 +71,7 @@ targets:
         product: Valhalla
       # Goes into the app, and onto the watch with it.
       - target: WayfinderWatch
+      - target: WayfinderWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_IDENTIFIER)
@@ -93,12 +95,45 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "Scans the code on your other device, to sync with it."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Confirms changes to your devices and your recovery code."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Shows where you are and gives you directions. Your location stays on this device."
+        # The trip on the lock screen and in the watch's Smart Stack.
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         # The map and the panel have one look, light, for now.
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
+    postBuildScripts:
+      - name: Build number
+        script: '"$SRCROOT/.apple-ci/build-number.sh"'
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        basedOnDependencyAnalysis: false
+
+  # The trip on the lock screen, in the Dynamic Island and in the watch's Smart Stack.
+  WayfinderWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets/Sources
+      - path: App/Shared
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_IDENTIFIER).widgets
+        # The same as the app's, or the system doesn't take it.
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        SKIP_INSTALL: "YES"
+        INFOPLIST_FILE: Widgets/Config/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Wayfinder
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"]
     postBuildScripts:
       - name: Build number
         script: '"$SRCROOT/.apple-ci/build-number.sh"'
@@ -118,11 +153,15 @@ targets:
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Geo.swift
         group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Glance.swift
+        group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Guide.swift
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Journey.swift
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Prompt.swift
+        group: Watch/Kit
+      - path: Kit/Sources/WayfinderKit/Sketch.swift
         group: Watch/Kit
       - path: Kit/Sources/WayfinderKit/Symbols.swift
         group: Watch/Kit

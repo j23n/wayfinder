@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Testing
 import WayfinderKit
@@ -46,5 +47,37 @@ import WayfinderKit
         m.store.saved.save(other)
         #expect(m.known.spots.map(\.name) == ["Last", "Saved", "Other"])
         #expect(m.known.spots.map(\.note) == ["Recent", "Recent", "Want to go"])
+    }
+
+    @Test func sendsTheStreetsAlongAWay() async throws {
+        let m = try model(), here = try #require(m.library.pack("bologna")).info.start.coordinate
+        guard case .streets(let found) = await m.answer(.streets(along: Path([here, here.moved(500, bearing: 90)]), mode: .walk)) else { Issue.record("no streets"); return }
+        #expect(found.shapes.count { $0.kind == .street } > 20)
+    }
+
+    /// The watch hears about a trip on the iPhone, gets it, and can end it. It hears nothing about a preview.
+    @Test func handsATripToTheWatch() async throws {
+        let m = try model(), here = try #require(m.library.pack("bologna")).info.start.coordinate
+        #expect(await m.answer(.led) == .led(nil))
+        m.location.received(CLLocation(latitude: here.lat, longitude: here.lon))
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.settings.mode = .walk
+        m.directions(to: .point(here.moved(600, bearing: 45), name: "Goal"))
+        for _ in 0 ..< 200 where m.trip == nil { try await Task.sleep(for: .milliseconds(100)) }
+        m.startGuiding()
+        let leading = try #require(m.leading)
+        guard case .led(let led?) = await m.answer(.led) else { Issue.record("no trip"); return }
+        #expect(led.id == leading.id && led.spot.name == "Goal" && leading.name == "Goal" && led.trip.path == m.guide?.trip.path && led.passed == 0)
+        // An old trip doesn't end the one that came after it
+        _ = await m.answer(.end(UUID()))
+        #expect(m.guide != nil)
+        #expect(await m.answer(.end(led.id)) == .led(nil))
+        #expect(m.guide == nil && m.leading == nil)
+
+        m.directions(to: .point(here.moved(600, bearing: 45), name: "Goal"))
+        m.set(.from, to: .place(.point(here.moved(900, bearing: 180), name: "Elsewhere")))
+        for _ in 0 ..< 200 where m.trip == nil { try await Task.sleep(for: .milliseconds(100)) }
+        m.startGuiding()
+        #expect(m.isPreview && m.leading == nil)
     }
 }
