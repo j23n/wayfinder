@@ -112,7 +112,13 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10, piers="landmark", count=20):
+def tile(**layers):
+    """A vector tile with layers of some bytes, as tilemaker writes them."""
+    field = lambda n, data: bytes([n << 3 | 2, len(data) & 127 | 128, len(data) >> 7]) + data
+    return gzip.compress(b"".join(field(3, b"\x78\x02" + field(1, name.encode()) + field(2, bytes(size))) for name, size in layers.items()))
+
+
+def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10, piers="landmark", count=20, roads=1000, lines=1000):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, osm TEXT, kind TEXT, name TEXT, lat, lon, weight)")
@@ -134,7 +140,7 @@ def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one
         db.close()
     db = sqlite3.connect(os.path.join(folder, "map.mbtiles"))
     db.execute("CREATE TABLE tiles(zoom_level, tile_data)")
-    db.executemany("INSERT INTO tiles VALUES (14, 'x')", [()] * tiles)
+    db.executemany("INSERT INTO tiles VALUES (14, ?)", [(tile(road=roads, contour=lines),)] * tiles)
     db.commit()
     db.close()
     if articles:
@@ -184,6 +190,14 @@ class Maps(Case):
 
     def test_tiles_gone(self):
         self.assertIn("50 drawn tiles at zoom 14, and 100 before", self.problems(tiles=50))
+
+    def test_thinner_contour_lines_are_no_loss(self):
+        self.assertEqual(self.problems(lines=130), [])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(lines=10), ["0.0 MB of contour lines, and 0.1 MB before"])
+
+    def test_contour_lines_hide_no_other_loss(self):
+        self.assertEqual(self.problems(roads=900, lines=1100), ["0.1 MB in the drawn map besides the contour lines, and 0.1 MB before"])
 
     def test_articles_gone(self):
         self.assertIn("80 articles in it, and 100 before", self.problems(articles=80))

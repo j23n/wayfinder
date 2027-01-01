@@ -43,6 +43,7 @@ LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
 FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
 NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "railways": "the metro, tram, train and boat lines", "timetable": "the timetable", "articles": "the articles"}
 SHRINK, GROW = 0.95, 1.15
+CONTOUR = 0.04  # Of the bytes of its contour lines that a map has to keep. Thinner ones took 40% off, and the lines under the sea are gone: a flat coast such as East Frisia's keeps 8%
 TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
@@ -195,12 +196,50 @@ def compare_railways(new, old):
     return [f"{b.get(mode, 0)} {mode} lines, and {n} before" for mode, n in sorted(a.items()) if b.get(mode, 0) < 0.8 * n]
 
 
+def fields(data):
+    """The fields of a message in a vector tile, as their numbers and values. Only those with a length have a value."""
+    def number(i):
+        value = shift = 0
+        while True:
+            value, shift, i = value | (data[i] & 127) << shift, shift + 7, i + 1
+            if data[i - 1] < 128:
+                return value, i
+    i = 0
+    while i < len(data):
+        key, i = number(i)
+        if key & 7 == 2:
+            size, i = number(i)
+            yield key >> 3, data[i:i + size]
+            i += size
+        else:
+            _, i = number(i) if key & 7 == 0 else (0, i + (4 if key & 7 == 5 else 8))
+
+
+def drawn(path):
+    """The bytes of a drawn map's contour lines, and of all the rest. Lines are drawn from heights and not from OpenStreetMap, so
+    thinner ones are no loss, and they would hide that something else is."""
+    lines = rest = 0
+    for data, in rows(path, "SELECT tile_data FROM tiles"):
+        data = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        for layer in (value for n, value in fields(data) if n == 3):
+            if next(value for n, value in fields(layer) if n == 1) == b"contour":
+                lines += len(layer)
+            else:
+                rest += len(layer)
+    return lines, rest
+
+
 def compare_tiles(new, old):
     query, found = "SELECT zoom_level, count(*) FROM tiles GROUP BY zoom_level", []
     a, b = dict(rows(old, query)), dict(rows(new, query))
     for zoom, n in sorted(a.items()):
         if b.get(zoom, 0) < 0.98 * n:
             found.append(f"{b.get(zoom, 0):,} drawn tiles at zoom {zoom}, and {n:,} before")
+    (lines, rest), (lines_before, rest_before) = drawn(new), drawn(old)
+    if rest_before and not SHRINK <= rest / rest_before <= GROW:
+        found.append(f"{rest / 1e6:.1f} MB in the drawn map besides the contour lines, and {rest_before / 1e6:.1f} MB before")
+    if lines < CONTOUR * lines_before:
+        found.append(f"{lines / 1e6:.1f} MB of contour lines, and {lines_before / 1e6:.1f} MB before")
     return found
 
 
@@ -497,8 +536,8 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         if p == "timetable":
             continue  # It gets smaller each day until the operators publish more
         a, b = (without_pictures(path(f, p)) if p == "articles" else os.path.getsize(path(f, p)) for f in (old, new))
-        # A few lines take so little room that one more is a large part of it
-        if p != "railways" and not SHRINK <= b / a <= GROW:
+        # A few lines take so little room that one more is a large part of it. And compare_tiles looks at the drawn map without its contour lines
+        if p not in ("map", "railways") and not SHRINK <= b / a <= GROW:
             problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
         try:
             problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "trails": compare_trails, "railways": compare_railways, "articles": compare_articles}[p](path(new, p), path(old, p))

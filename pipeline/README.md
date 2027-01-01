@@ -255,7 +255,8 @@ The app frames the area of each map and grays out the world around it. For that,
 
 | What | A problem is |
 | --- | --- |
-| Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
+| Size of the drawn map without its contour lines, the directions and the places | More than 5% smaller or 15% larger |
+| Size of the contour lines | Less than 4% of it is left |
 | Places | A kind with 10% fewer, or half for a rare kind |
 | Metro, tram, train and boat lines | No file, or 20% fewer of a kind |
 | Trails | No file, or a kind with 10% fewer, or half for a rare kind |
