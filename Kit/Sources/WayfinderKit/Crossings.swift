@@ -125,8 +125,11 @@ public final class Itineraries {
     private let to: Coordinate
     private let mode: TravelMode
     private let times: Times
-    private var known: [String: [Spot: [Spot: TimeInterval]]] = [:]
+    private var known: [Spot: [Spot: TimeInterval]] = [:]
+    private var knownEnds: [Spot: TimeInterval]?
     private lazy var gates = findGates()
+    private lazy var leaving = Dictionary(grouping: gates.indices.map(Spot.init)) { gates[$0.gate].from }
+    private lazy var coming = Dictionary(grouping: gates.indices.map(Spot.init)) { gates[$0.gate].to }
 
     /// - Parameters:
     ///   - packs: the maps on the device.
@@ -167,7 +170,10 @@ public final class Itineraries {
         // A map on the device comes first, where two have a place
         func home(_ p: Coordinate) -> [String] { infos.values.filter { (!onlyHere || here.contains($0.id)) && $0.contains(p) }.sorted { (here.contains($0.id) ? 0 : 1, $0.id) < (here.contains($1.id) ? 0 : 1, $1.id) }.prefix(1).map(\.id) }
         guard let first = home(from).first, let last = home(to).first else { return nil }
-        var best: [Spot: TimeInterval] = [.start: 0], before: [Spot: Spot] = [:], done: Set<Spot> = [], open: [Spot: TimeInterval] = [.start: 0]
+        func isUsable(_ map: String, _ a: Spot, _ b: Spot) -> Bool { !onlyHere || here.contains(map) || network(in: map, from: a, to: b) != nil }
+        let rest = try toEnd(first: first, last: last, isUsable)
+        guard let whole = rest[.start] else { return nil }
+        var best: [Spot: TimeInterval] = [.start: 0], before: [Spot: Spot] = [:], done: Set<Spot> = [], open: [Spot: TimeInterval] = [.start: whole]
         while let (spot, _) = open.min(by: { $0.value < $1.value }) {
             try Task.checkCancellation()
             open[spot] = nil
@@ -175,12 +181,11 @@ public final class Itineraries {
             done.insert(spot)
             let map = spot == .start ? first : gates[spot.gate].to
             guard let sofar = best[spot] else { continue }
-            for (next, seconds) in try ways(in: map, first: first, last: last)[spot] ?? [:] where !done.contains(next) {
-                if onlyHere, !here.contains(map), network(in: map, from: spot, to: next) == nil { continue }
+            for (next, seconds) in try ways(from: spot, in: map, last: last) where !done.contains(next) && isUsable(map, spot, next) {
                 let total = sofar + seconds
-                if total < best[next] ?? .infinity {
+                if total < best[next] ?? .infinity, let left = rest[next] {
                     (best[next], before[next]) = (total, spot)
-                    open[next] = total + point(next).distance(to: to) / Self.fastest(mode)
+                    open[next] = total + left
                 }
             }
         }
@@ -196,14 +201,28 @@ public final class Itineraries {
 
     private func point(_ s: Spot) -> Coordinate { s == .start ? from : s == .end ? to : gates[s.gate].point }
 
-    /// Meters a second that nobody beats.
-    private static func fastest(_ mode: TravelMode) -> Double {
-        switch mode {
-        case .walk, .transit: 1.5
-        case .bike: 8
-        case .car: 36
+    /// How long it takes at least from each gate to the end, so that the search only asks the maps about gates that can be on the
+    /// best way. Asking takes most of its time.
+    private func toEnd(first: String, last: String, _ isUsable: (String, Spot, Spot) -> Bool) throws -> [Spot: TimeInterval] {
+        var out: [Spot: TimeInterval] = [:], open: [Spot: TimeInterval] = [.end: 0]
+        while let (spot, seconds) = open.min(by: { $0.value < $1.value }) {
+            try Task.checkCancellation()
+            open[spot] = nil
+            out[spot] = seconds
+            if spot == .start { continue }
+            let map = spot == .end ? last : gates[spot.gate].from
+            for a in (coming[map] ?? []) + (map == first ? [.start] : []) where out[a] == nil && isUsable(map, a, spot) {
+                guard let way = spot == .end ? try ends(in: last, first: first)[a] : stored(from: a, to: spot, in: map) ?? least(a, spot, in: map) else { continue }
+                if seconds + way < open[a] ?? .infinity { open[a] = seconds + way }
+            }
         }
+        return out
     }
+
+    private func least(_ a: Spot, _ b: Spot, in map: String) -> TimeInterval { guess(point(a), point(b)) * (here.contains(map) ? Self.least : 1) }
+
+    /// The part of a guess that hardly any way beats.
+    private static let least = 0.7
 
     /// How long a way probably takes, in a map that isn't on the device.
     private func guess(_ a: Coordinate, _ b: Coordinate) -> TimeInterval {
@@ -255,41 +274,48 @@ public final class Itineraries {
         return found
     }
 
-    /// The seconds from each place where the way comes into a map to each where it goes out.
-    private func ways(in map: String, first: String, last: String) throws -> [Spot: [Spot: TimeInterval]] {
-        if let known = known[map] { return known }
-        var come = gates.indices.filter { gates[$0].to == map }.map(Spot.init), go = gates.indices.filter { gates[$0].from == map }.map(Spot.init)
-        if map == first { come.append(.start) }
-        if map == last { go.append(.end) }
-        var out: [Spot: [Spot: TimeInterval]] = [:]
-        let stored = mode == .car ? infos[map]?.crossings : nil
-        func into(_ s: Spot) -> Int? { s.gate < 0 || stored == nil ? nil : gates[s.gate].into }
-        func outOf(_ s: Spot) -> Int? { s.gate < 0 || stored == nil ? nil : gates[s.gate].out }
-        for a in come {
-            guard let i = into(a) else { continue }
-            for b in go { if let j = outOf(b), let t = stored?.seconds(from: i, to: j) { out[a, default: [:]][b] = t } }
+    /// The seconds between two gates that the manifest has. A gate is no main road's when it has none.
+    private func stored(from a: Spot, to b: Spot, in map: String) -> TimeInterval?? {
+        guard mode == .car, a.gate >= 0, b.gate >= 0, let i = gates[a.gate].into, let j = gates[b.gate].out, let crossings = infos[map]?.crossings else { return nil }
+        return .some(crossings.seconds(from: i, to: j))
+    }
+
+    /// The seconds from a gate to each where the way may go out of the map.
+    private func ways(from a: Spot, in map: String, last: String) throws -> [Spot: TimeInterval] {
+        if let known = known[a] { return known }
+        var out: [Spot: TimeInterval] = [:], rest: [Spot] = []
+        // Nobody turns around on the border
+        for b in leaving[map] ?? [] where point(b) != point(a) {
+            if let way = stored(from: a, to: b, in: map) { out[b] = way } else { rest.append(b) }
         }
-        try ask(map, come.filter { into($0) == nil }, go, &out)
-        try ask(map, come.filter { into($0) != nil }, go.filter { outOf($0) == nil }, &out)
-        known[map] = out
+        if map == last { out[.end] = knownEnds?[a] }
+        for (b, seconds) in zip(rest, try ask(map, [a], rest)) { out[b] = seconds }
+        known[a] = out
         return out
     }
 
-    /// Meters between two places, and how many pairs of them, that Valhalla answers at once.
-    private var most: (meters: Double, pairs: Int) { (mode == .car ? 380_000 : 190_000, 2500) }
+    /// The seconds to the end from each gate into its map.
+    private func ends(in last: String, first: String) throws -> [Spot: TimeInterval] {
+        if let knownEnds { return knownEnds }
+        let all = (coming[last] ?? []) + (last == first ? [.start] : [])
+        var out: [Spot: TimeInterval] = [:]
+        for (a, seconds) in zip(all, try ask(last, all, [.end])) { out[a] = seconds }
+        knownEnds = out
+        return out
+    }
 
-    private func ask(_ map: String, _ sources: [Spot], _ targets: [Spot], _ out: inout [Spot: [Spot: TimeInterval]]) throws {
-        guard !sources.isEmpty, !targets.isEmpty else { return }
-        let rows = max(1, min(sources.count, most.pairs / targets.count))
-        for start in stride(from: 0, to: sources.count, by: rows) {
-            try Task.checkCancellation()
-            let some = Array(sources[start ..< min(start + rows, sources.count)])
-            let near = here.contains(map) ? targets.filter { t in some.allSatisfy { point($0).distance(to: point(t)) < most.meters } } : []
-            let answer = near.isEmpty ? nil : try? times(map, some.map(point), near.map(point))
-            for (i, a) in some.enumerated() {
-                if let answer { for (j, b) in near.enumerated() { out[a, default: [:]][b] = answer[i][j] } }
-                for b in targets where answer == nil || !near.contains(b) { out[a, default: [:]][b] = guess(point(a), point(b)) }
-            }
+    /// From one to many, or from many to one. Valhalla does many to many slower than a few of these.
+    private func ask(_ map: String, _ a: [Spot], _ b: [Spot]) throws -> [TimeInterval?] {
+        let pairs = a.count == 1 ? b.map { (a[0], $0) } : a.map { ($0, b[0]) }
+        var out: [TimeInterval?] = pairs.map { guess(point($0), point($1)) }
+        // Valhalla answers up to 400 km for cars and 200 km for the others, and 2,500 pairs
+        let near = here.contains(map) ? pairs.indices.filter { point(pairs[$0].0).distance(to: point(pairs[$0].1)) < (mode == .car ? 380_000 : 190_000) } : []
+        for start in stride(from: 0, to: near.count, by: 2500) {
+            let some = Array(near[start ..< min(start + 2500, near.count)]), places = a.count == 1 ? some.map { point(b[$0]) } : some.map { point(a[$0]) }
+            guard let rows = try? a.count == 1 ? times(map, [point(a[0])], places) : times(map, places, [point(b[0])]) else { continue }
+            let answer = a.count == 1 ? rows.first ?? [] : rows.map { $0.first ?? nil }
+            for (i, seconds) in zip(some, answer) { out[i] = seconds }
         }
+        return out
     }
 }

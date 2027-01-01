@@ -76,6 +76,20 @@ import Testing
         #expect(close.map(\.maps) == [["west", "north", "east"]])
     }
 
+    @Test func asksLittle() throws {
+        // Asking a map takes long, so only crossings that can be on the best way count
+        let west = (0 ..< 16).map { cross("middle", 4, 45.1 + Double($0) * 0.05, 11) }, east = (0 ..< 16).map { cross("middle", 4, 45.1 + Double($0) * 0.05, 12) }
+        var asked: [String] = []
+        let found = try Itineraries(from: start, to: Coordinate(lat: 45.5, lon: 12.1), mode: .car, here: [info("west", 10), info("middle", 11), info("east", 12)], crossings: ["west": west, "east": east], others: []) { map, a, b in
+            asked.append(map)
+            #expect(a.count == 1 || b.count == 1)
+            return a.map { x in b.map { x.distance(to: $0) / 20 } }
+        }.find()
+        #expect(found.first?.pieces.allSatisfy { abs($0.to.lat - 45.5) < 0.001 } == true)
+        // Of 32 crossings into the middle and 32 out of it
+        #expect(asked.count < 12, "\(asked)")
+    }
+
     @Test func drivesOnANetwork() throws {
         // Only the ends' maps are there. The country's main roads lead through the middle
         let main = cross("middle", 0, 45.5, 11), small = cross("middle", 6, 45.52, 11), other = cross("middle", 1, 45.5, 12)
