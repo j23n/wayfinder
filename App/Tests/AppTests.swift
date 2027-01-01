@@ -310,6 +310,30 @@ import WayfinderKit
         }
     }
 
+    /// Closing the directions ends their searches, and going back to them from another page doesn't.
+    @Test func stopsLookingOnceDirectionsClose() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let there = place(m, "There", 1500, 100)
+        // Nothing starts later either, when the location arrives
+        m.directions(to: there)
+        #expect(m.ways[.walk] == .noLocation)
+        m.back()
+        stand(m, at: m.center)
+        #expect(m.ways.isEmpty)
+        for close in [{ m.back() }, { m.goHome() }] {
+            m.directions(to: there)
+            #expect(TravelMode.allCases.allSatisfy { m.ways[$0] == .looking })
+            close()
+            #expect(m.screen == .home && m.ways.isEmpty)
+        }
+        m.directions(to: there)
+        m.choose(.newStop)
+        m.back()
+        #expect(m.screen == .directions)
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != nil && m.ways[$0] != .looking } }
+    }
+
     /// The timetable's journeys, with walks from the directions engine: the main square to the airport's terminal by
     /// bus and people mover, and the central station to Pianoro by train.
     @Test(arguments: [(44.49381, 11.34293, 44.52953, 11.29338, "tram"), (44.5059, 11.3431, 44.3806, 11.3407, "train")])
