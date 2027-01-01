@@ -3,6 +3,7 @@
 Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https://www.openstreetmap.org).
 
 - **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance. By public transport, you can leave now or at a later time, and always see what leaves next, also when that's tomorrow.
+- **Trips through several maps,** also where you don't have them all yet: the directions name the missing ones with their size, and download them with one tap. For long trips, a country's main roads and trains come as one small download.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Trails:** hiking, cycling and mountain bike routes with their length, ascent, descent and what is on the way. Tap one on the map or search for "hikes", and follow it with a way back when you leave it. A GPX file that you share with Wayfinder becomes a trail too.
