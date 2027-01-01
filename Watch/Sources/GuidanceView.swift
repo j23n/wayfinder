@@ -28,7 +28,7 @@ struct GuidanceView: View {
                 TabView(selection: $page) {
                     Group {
                         if going.guide.progress.isOff { OffView(going: going) } else if going.guide.progress.stop != nil { StopView(going: going) }
-                        else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide) }
+                        else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide, zone: going.zone) }
                     }
                     .tag(Page.next)
                     MapPage(going: going).tag(Page.map)
@@ -45,6 +45,8 @@ struct GuidanceView: View {
 /// The next turn, how far it is, and when the person arrives.
 private struct NextView: View {
     let guide: Guide
+    /// For the time of arrival.
+    let zone: TimeZone
     @Environment(WatchModel.self) private var model
     /// The wrist is down, and the screen shows less to save power.
     @Environment(\.isLuminanceReduced) private var isDim
@@ -62,7 +64,7 @@ private struct NextView: View {
             HStack {
                 Text(Units.duration(p.secondsLeft))
                 Spacer()
-                Text(Units.clock(Date().addingTimeInterval(p.secondsLeft), in: .current)).foregroundStyle(Theme.muted)
+                Text(Units.clock(Date().addingTimeInterval(p.secondsLeft), in: zone)).foregroundStyle(Theme.muted)
             }
             .font(.callout.weight(.semibold))
             .monospacedDigit()
