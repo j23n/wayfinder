@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.parse
 from importlib.util import find_spec
 
@@ -197,14 +198,13 @@ class PicturesTests(unittest.TestCase):
                 db.execute("CREATE TABLE article(wikidata, lang)")
                 db.executemany("INSERT INTO article VALUES(?,'it')", [(f"Q{n}",) for n in ids])
                 db.commit()
-        self.addCleanup(setattr, pictures, "STORE", pictures.STORE)
         found = []
         for people in (8, 2):
-            store = pictures.STORE = self.at(f"{people}.sqlite")
-            with pictures.store(store) as db:
-                db.executemany("INSERT INTO entry VALUES(?,'2027-01-01',?,'')", [(f"Q{n}", "P31=Q5" if n < people else "P625") for n in range(20)])
-                db.commit()
-            found.append(check.compare_articles(self.at("articles.sqlite"), self.at("old/articles.sqlite")))
+            with unittest.mock.patch.dict(os.environ, WAYFINDER_DATA=self.at(str(people))):
+                with pictures.store() as db:
+                    db.executemany("INSERT INTO entry VALUES(?,'2027-01-01',?,'')", [(f"Q{n}", "P31=Q5" if n < people else "P625") for n in range(20)])
+                    db.commit()
+                found.append(check.compare_articles(self.at("articles.sqlite"), self.at("old/articles.sqlite")))
         self.assertEqual(found, [[], ["12 articles in it, and 18 before"]])
 
     def test_reads_the_ranks(self):

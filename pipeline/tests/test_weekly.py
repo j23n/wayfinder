@@ -11,12 +11,12 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import check
 import feeds
-import pictures
 import publish
 import weekly
 
@@ -50,6 +50,9 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder)
+        elsewhere = unittest.mock.patch.dict(os.environ, WAYFINDER_DATA=self.at("data"))
+        elsewhere.start()
+        self.addCleanup(elsewhere.stop)
 
     def at(self, *names):
         return os.path.join(self.folder, *names)
@@ -157,9 +160,6 @@ class Maps(Case):
         for module, name in ((check, "compare_roads"), (check, "compare_app"), (check, "packcheck")):
             self.addCleanup(setattr, module, name, getattr(module, name))
         check.compare_roads, check.compare_app, check.packcheck = lambda *a: [], lambda *a: ([], []), lambda: ""
-        # What the computer keeps about places is someone's real data
-        self.addCleanup(setattr, pictures, "STORE", pictures.STORE)
-        pictures.STORE = self.at("pictures.sqlite")
         self.old = make_map(self.at("old", "town"))
 
     def problems(self, **changes):

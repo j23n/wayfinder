@@ -6,10 +6,10 @@
     pipeline/build.py gordes --only map places    rebuilds some parts
     pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
     pipeline/build.py gordes --only articles      nor does this
-    pipeline/build.py gordes --keep               leaves the working files there, so that the next build downloads less
+    pipeline/build.py gordes --keep               leaves the working files there, so that the next build is quicker
 
 It works in .build/maps/<area>. At the end only the operators' files stay there, because older ones can't be downloaded
-again. All areas share .build/maps/heights, so that stays too.
+again. What it downloads from OpenStreetMap, the heights and the articles are in ~/wayfinder-data and stay (data.py).
 
 The areas are in areas.json and regions.geojson. release.py builds the regions, and finds their timetables.
 """
@@ -28,6 +28,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import data
 FORMAT = 4  # Pack.swift has the newest that the app can read
 PARTS = ["map", "directions", "places", "trails", "railways", "timetable", "articles"]
 FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
@@ -52,15 +53,6 @@ def newest(url):
     name = re.search(r"filename=(\w+)", url)[1]
     page = urllib.request.urlopen("https://solweb.tper.it/web/tools/open-data/open-data.aspx").read().decode("utf-8", "replace")
     return url.replace("<version>", max(re.findall(rf"filename={name}&amp;version=(\d+)", page)))
-
-
-def fetch(url, path):
-    if not os.path.exists(path):
-        print("  downloading", url, flush=True)
-        part = f"{path}.{os.getpid()}.part"  # Several areas may be built at once
-        urllib.request.urlretrieve(url, part)
-        os.rename(part, path)
-    return path
 
 
 def feed_file(feed):
@@ -136,31 +128,29 @@ def kinds_lua(path):
             f.write(f"{name}_KEYS={{" + ",".join(f'"{k}"' for k in keys) + f"}}\n{name}_RULES={{" + ",\n".join(lines) + "}\n")
 
 
-def height(lat, lon, work):
-    """The file with the heights of one degree. All areas share the folder."""
+def height(lat, lon):
+    """The file with the heights of one degree."""
     row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
     name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
-    path = os.path.join(os.path.dirname(work), "heights", name)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    return fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", path)
+    return data.fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(data.at("heights"), name))
 
 
-def heights(area, work):
+def heights(area):
     """The heights around an area, as files of one degree each."""
     w, s, e, n = area["bbox"]
     m = 0.1
     files = []
     for lat in range(math.floor(s - m), math.floor(n + m) + 1):
         for lon in range(math.floor(w - m), math.floor(e + m) + 1):
-            files.append(height(lat, lon, work))
-    return os.path.join(os.path.dirname(work), "heights"), files
+            files.append(height(lat, lon))
+    return data.at("heights"), files
 
 
 def contours(area, work):
     """Lines of the same height, every 100 m and every 20 m in between. Smoothed a little, or trees and houses make them ragged.
     The heights go on under the sea, which needs no lines. Points that are less than 3 m off a straight line go, before the lines
     are cut into tiles, or they wouldn't meet at the edges."""
-    _, files = heights(area, work)
+    _, files = heights(area)
     w, s, e, n = area["bbox"]
     box = [w - 0.02, s - 0.02, e + 0.02, n + 0.02]
     at = lambda name: os.path.join(work, name)
@@ -270,7 +260,7 @@ def build_directions(osm, area, out, work, cores, hills=True):
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
     config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--mjolnir-concurrency", str(cores),
-                                        *(["--additional-data-elevation", heights(area, work)[0]] if hills else [])], check=True, capture_output=True, text=True).stdout)
+                                        *(["--additional-data-elevation", heights(area)[0]] if hills else [])], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
     if not hills:
@@ -320,7 +310,7 @@ def main():
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
     p.add_argument("--stored-pictures", action="store_true", help="takes the pictures that were fetched before, and asks nobody for more")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that were fetched before, and doesn't sign in for more")
-    p.add_argument("--keep", action="store_true", help="leaves the working files there, such as the OpenStreetMap file, so that the next build downloads less")
+    p.add_argument("--keep", action="store_true", help="leaves the working files there, so that the next build is quicker")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
@@ -331,7 +321,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     from_osm = bool(set(a.only) - {"timetable", "articles"})
     if from_osm:
-        src = osm = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
+        src = osm = a.osm or data.openstreetmap(area["osm"])
         if not a.is_cut:
             osm = os.path.join(work, "area.osm.pbf")
             if not os.path.exists(osm) or os.path.getmtime(osm) < os.path.getmtime(src):
@@ -357,7 +347,7 @@ def main():
         crossed = crossings.summary(points, path("directions"))
     if "trails" in a.only:
         import trails
-        trails.build(osm, area, path("trails"), lambda lat, lon: height(lat, lon, work))
+        trails.build(osm, area, path("trails"), height)
     if "articles" in a.only:
         import articles
         import pictures
@@ -367,7 +357,7 @@ def main():
         import timetable
         feeds = given_feeds(a.feeds, area)
         if not a.feeds:
-            feeds = [dict(f, path=fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))) for f in area.get("timetables", [])]
+            feeds = [dict(f, path=data.fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))) for f in area.get("timetables", [])]
         ends = timetable.build(feeds, area, path("timetable"), work, run) if feeds else []
         if a.feeds and os.path.isfile(a.feeds):
             with open(a.feeds, "w") as f:

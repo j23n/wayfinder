@@ -7,8 +7,8 @@
 - The picture is the one that Wikidata names. Only free licenses that allow changes count, and the app names the author.
 - Wikidata also says which entries aren't about the place that names them, and those get no article either.
 
-.build/pictures.sqlite keeps the pictures and what Wikidata said, and .build/qrank.csv.gz the ranks. All are fetched again
-after a while.
+In ~/wayfinder-data (data.py), pictures.sqlite keeps the pictures and what Wikidata said, and qrank.csv.gz the ranks. All
+are fetched again after a while.
 
     pipeline/pictures.py rome/places.sqlite milan/places.sqlite   gets those of maps ahead: first the pictures of them all
 """
@@ -33,10 +33,10 @@ import urllib.parse
 import urllib.request
 
 import articles
-from articles import AGENT, ROOT, Failed
+import data
+from articles import AGENT, Failed
+from data import ROOT
 
-STORE = os.path.join(ROOT, ".build/pictures.sqlite")
-RANKS = os.path.join(ROOT, ".build/qrank.csv.gz")
 SOURCE = "https://qrank.toolforge.org/download/qrank.csv.gz"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OLD = 30  # Days after which the ranks are fetched again
@@ -62,8 +62,9 @@ DOUBTFUL = {"Stadio \"Gino Cannarsa\" dall'alto.jpg"}  # Looks like a satellite 
 
 # What is popular
 
-def ranks(path=RANKS, today=None):
+def ranks(path=None, today=None):
     """The path of the ranks, which are new enough."""
+    path = path or data.at("qrank.csv.gz")
     today = today or datetime.date.today()
     if not os.path.exists(path) or (today - datetime.date.fromtimestamp(os.path.getmtime(path))).days > OLD:
         print("  downloading QRank", flush=True)
@@ -151,8 +152,9 @@ def picture_of(claims):
 
 
 @contextlib.contextmanager
-def store(path=STORE):
+def store(path=None):
     """What the computer keeps."""
+    path = path or data.at("pictures.sqlite")
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with contextlib.closing(sqlite3.connect(path, timeout=600)) as db:
         db.executescript("""CREATE TABLE IF NOT EXISTS entry(wikidata TEXT PRIMARY KEY, day TEXT, claims TEXT, file TEXT);
@@ -307,11 +309,11 @@ def not_about(db, kinds):
     return {id for id, (claims, _) in known(db, kinds).items() if claims and not is_about(kinds[id], claims)}
 
 
-def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True, has=None, rest=True):
+def get(places, path=None, today=None, ask=articles.wikidata, load=load, views=None, fetches=True, has=None, rest=True):
     """What a map gets: its pictures, {"Q99309": (data, author, license, license_url, page)}, and the entries that aren't about
     their place. Without a connection, or with `fetches` off, what is there. `has` are the entries with an article. Nobody is
     asked about others, because the app shows both on an article's page. Without `rest`, only what the pictures need is asked for."""
-    today = today or datetime.date.today()
+    path, today = path or data.at("pictures.sqlite"), today or datetime.date.today()
     kinds, pictures, best = places_of(places), {}, []
     has = kinds.keys() if has is None else has & kinds.keys()
 
