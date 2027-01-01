@@ -18,7 +18,7 @@ struct MapView: UIViewRepresentable {
     let isGuiding: Bool
     /// Without places and house numbers, so that a route stands out.
     let isPlain: Bool
-    /// Without the other lines of the public transport layer, so that one stands out.
+    /// With the other lines of the public transport layer pale, so that one stands out.
     let isFaded: Bool
     let showsBusLines: Bool
 
@@ -167,7 +167,11 @@ struct MapView: UIViewRepresentable {
             if !showsBusLines || isFaded { style.layer(withIdentifier: "overlay-transit-bus")?.isVisible = false }
             // The names and signs of the other lines would be above the one that the person chose
             for id in ["overlay-transit-badge", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
-            style.layer(withIdentifier: "transit-fade")?.isVisible = isFaded
+            // So they're pale then, and the map below them stays as clear as without the layer: people look where the line goes
+            if isFaded { style.layer(withIdentifier: "overlay-transit-wash")?.isVisible = false }
+            for (id, usual) in [("rail", 0.8), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
+                (style.layer(withIdentifier: "overlay-transit-" + id) as? MLNLineStyleLayer)?.lineOpacity = NSExpression(forConstantValue: isFaded ? 0.3 : usual)
+            }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
             for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
