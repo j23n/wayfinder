@@ -147,6 +147,9 @@ public enum DirectionsProblem: Error, Equatable, Sendable {
 
 /// Questions to Valhalla and its answers, both JSON. The engine itself is in the app: it has no build for Linux.
 public enum Directions {
+    /// Meters a second on foot.
+    static let pace = 1.25
+
     public static func costing(_ mode: TravelMode, _ o: RouteOptions) -> (name: String, options: [String: Any]) {
         switch mode {
         case .walk, .transit:
@@ -233,7 +236,7 @@ public enum Directions {
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.
     public static func walks(from answer: String) throws -> [TimeInterval?] {
-        try Matrix(answer).sources_to_targets.joined().map { $0.isBroken ? $0.distance.map { $0 * 1000 / Timetable.pace } : $0.time }
+        try Matrix(answer).sources_to_targets.joined().map { $0.isBroken ? $0.distance.map { $0 * 1000 / pace } : $0.time }
     }
 
     private struct Answer: Decodable {

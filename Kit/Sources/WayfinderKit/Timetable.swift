@@ -4,7 +4,7 @@ import Foundation
 /// One area's timetable. The search in it is nigiri's (https://github.com/motis-project/nigiri), the engine of MOTIS.
 public final class Timetable: @unchecked Sendable {
     /// Meters per second on foot, and how much longer the streets are than a straight line.
-    static let pace = 1.25, detour = 1.3
+    static let pace = Directions.pace, detour = 1.3
 
     public struct Feed: Codable, Hashable, Sendable {
         public var name: String
