@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import railways
@@ -28,7 +29,7 @@ class World:
     """Some tracks and stops, and the routes on them."""
 
     def __init__(self):
-        self.relations, self.ways, self.stops, self.places = {}, {}, {}, {}
+        self.relations, self.ways, self.stops, self.places, self.piers = {}, {}, {}, {}, {}
 
     def line(self, id, tracks, stops, **tags):
         members = []
@@ -43,7 +44,7 @@ class World:
         return self
 
     def map(self):
-        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}))
+        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}, self.piers))
 
 
 def at(step, lon=12.05):
@@ -126,6 +127,40 @@ class Lines(unittest.TestCase):
 
     def test_colors(self):
         self.assertEqual([railways.color({"colour": c}, "") for c in ("#f68b1f", "green", "#abc", "white", "nice", "#FFFFFF")], ["F68B1F", "2E8B3D", "AABBCC", None, None, None])
+
+
+class Boats(unittest.TestCase):
+    """OpenStreetMap often has only a boat's way, and the piers on their own."""
+
+    def world(self, **tags):
+        w = World().line(1, [up(0, 20), up(20, 40)], [], route="ferry", ref="4.1", **tags)
+        w.piers = {"n1": ('Zattere "B"', at(0.2)), "n2": ("Redentore", at(20)), "n3": ("It only passes this one", at(10)), "n4": ("Lido", at(40))}
+        return w
+
+    def test_stops_are_the_piers_where_its_ways_end(self):
+        m = self.world().map()
+        self.assertEqual([[m.stations[s]["name"] for s in way] for way in m.lines[0]["ways"]], [["Zattere", "Redentore", "Lido"]])
+        self.assertEqual((m.lines[0]["mode"], m.boats, m.drawn()), ("ferry", {1, 2}, ["n1", "n2", "n4"]))
+
+    def test_a_pier_at_a_station_is_a_place_of_its_own(self):
+        w = self.world().line(2, [up(0, 40)], [("Zattere", at(0)), ("Lido", at(40))], ref="M")
+        w.places = {"n9": ("Lido", at(40))}
+        m = w.map()
+        self.assertEqual(sorted((s["name"], s["id"], s["mode"]) for s in m.stations if s["name"] == "Lido"), [("Lido", "n4", "ferry"), ("Lido", "n9", "subway")])
+        self.assertEqual({about["slot"] for _, about in m.features()}, {0}, "a metro below the water isn't next to a boat")
+
+    def test_colors(self):
+        color = lambda boats, **tags: railways.Map((w := self.world(**tags)) and (w.relations, w.ways, w.stops, w.places, set(), w.piers), boats).lines[0]["color"]
+        self.assertEqual([color({"4.1": "E3001B"}, colour="red"), color({"4.1": "E3001B"}), color({"2": "E3001B"})], ["E3000F", "E3001B", railways.COLORS["ferry"]])
+        with tempfile.TemporaryDirectory() as folder:
+            paths = [os.path.join(folder, name) for name in ("a.zip", "b.zip")]
+            for path, rows in zip(paths, ("1,4,E3001B\n2,4,FFFFFF\n3,4,00825B\n5,3,00825B", "3,1000,0054A4\n4,1200,0054A4\n6,4,")):
+                with zipfile.ZipFile(path, "w") as z:
+                    z.writestr("routes.txt", "route_short_name,route_type,route_color\n" + rows)
+            self.assertEqual(railways.boats(paths + ["netex.xml.gz"]), {"1": "E3001B", "4": "0054A4"})
+
+    def test_a_ferry_across_the_sea_is_no_line(self):
+        self.assertFalse(railways.is_line({"route": "ferry", "name": "Pula - Venezia"}))
 
 
 class Stations(unittest.TestCase):

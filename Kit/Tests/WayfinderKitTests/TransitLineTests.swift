@@ -149,6 +149,7 @@ struct TransitLineTests {
         let named = ["subway", "tram"].map { TransitLine(id: $0, line: .init(ref: "1", name: "1", mode: $0, color: ""), ways: [way("X", "Y", "Z")]) }
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: named)?.id == "tram")
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: [named[0]]) == nil)
+        #expect(t.railway(of: .init(ref: "1", name: "", mode: "ferry", color: ""), among: named) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "train", color: ""), among: [named[0]])?.id == "subway")
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")

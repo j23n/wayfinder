@@ -207,7 +207,7 @@ class Maps(Case):
         shutil.rmtree(self.at("new"))
         self.assertEqual(self.problems(trams=7), ["7 tram lines, and 10 before"])
         shutil.rmtree(self.at("new"))
-        self.assertEqual(self.problems(trams=0), ["the metro, tram and train lines: missing"])
+        self.assertEqual(self.problems(trams=0), ["the metro, tram, train and boat lines: missing"])
 
     def test_the_first_trams(self):
         new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trams=0)

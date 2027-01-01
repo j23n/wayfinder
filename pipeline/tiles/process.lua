@@ -1,6 +1,7 @@
 -- Turns OpenStreetMap into Wayfinder's map tiles. App/Resources/Style/style.json draws these layers.
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
--- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has.
+-- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has,
+-- and BOATS the ways of the ferries whose lines the layer "railway" has.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
 node_keys = { "amenity", "shop", "tourism", "historic", "leisure", "natural", "place", "railway", "highway",
@@ -206,11 +207,12 @@ function way_function()
     if #refs.bus > 0 then table.sort(refs.bus); Attribute("refs", table.concat(refs.bus, " ")) end
     MinZoom(12)
   end
-  -- All boats on one way are one line, like the buses. In Venice's Grand Canal there are five. A relation can have piers too
+  -- Every ferry, each way once. A relation can have piers too
   if Find("route") == "ferry" then
     add(refs.boat, Find("ref"))
     Layer("transit", false)
     Attribute("mode", "ferry")
+    if BOATS[Id()] then Attribute("line", "1") end
     if #refs.boat > 0 then table.sort(refs.boat); Attribute("refs", table.concat(refs.boat, " ")) end
     MinZoom(9)
   end

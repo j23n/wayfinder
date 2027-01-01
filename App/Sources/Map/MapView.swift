@@ -184,6 +184,7 @@ struct MapView: UIViewRepresentable {
             // Names of parts of a town look like those of the line's stops
             for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
+            style.layer(withIdentifier: "without-transit-ferry")?.isVisible = !hasLines
             // Between the lines, cafés and shops only have room up close
             style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10
             // Next to its street, a name leaves the route in one piece

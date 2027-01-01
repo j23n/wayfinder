@@ -1,4 +1,4 @@
-"""Makes the metro, tram and local train lines of one area: railways.sqlite, which the app opens a line's page from, and two
+"""Makes the metro, tram, local train and boat lines of one area: railways.sqlite, which the app opens a line's page from, and two
 layers of the drawn map.
 
 OpenStreetMap has a line as one relation for each of its ways, such as Battistini to Anagnina and back. Lines that share a track
@@ -23,9 +23,9 @@ import numpy as np
 from trails import join, length, meters, polyline, text
 
 # As the app calls them, and nigiri's timetables too
-MODES = {"subway": "subway", "monorail": "subway", "light_rail": "train", "train": "train", "tram": "tram", "funicular": "funicular"}
-ORDER = ["subway", "train", "tram", "funicular"]
-COLORS = {"subway": "2B55A3", "train": "5C6670", "tram": "C2410C", "funicular": "7A3FC4"}
+MODES = {"subway": "subway", "monorail": "subway", "light_rail": "train", "train": "train", "tram": "tram", "funicular": "funicular", "ferry": "ferry"}
+ORDER = ["subway", "train", "tram", "funicular", "ferry"]
+COLORS = {"subway": "2B55A3", "train": "5C6670", "tram": "C2410C", "funicular": "7A3FC4", "ferry": "1F6F9F"}
 NAMED = {"red": "E3000F", "green": "2E8B3D", "blue": "1C63B7", "yellow": "F2C500", "orange": "F68B1F", "brown": "8B5A2B", "purple": "7A3FC4", "violet": "7A3FC4",
          "pink": "D880B4", "gray": "808080", "grey": "808080", "lightblue": "7EB9E6", "turquoise": "00A9A5", "black": "222222"}
 # Trains that hardly anybody takes within a region. They would cover its own
@@ -38,11 +38,12 @@ LOCAL = {"commuter", "urban", "suburban", "light_rail", "s-bahn"}
 QUIET = "7D8A95"
 TRACKS = {"rail", "subway", "light_rail", "tram", "narrow_gauge", "monorail", "funicular"}
 STATION = {"station", "halt", "tram_stop"}
-PLATFORM = re.compile(r"[\s,]*\b(gleise?|gl\.|bahnsteige?|bstg\.?|binari[oi]|platforms?|voies?|quai)\s*\d[\w\s/–-]*$", re.I)
+PLATFORM = re.compile(r"[\s,]*\b(gleise?|gl\.|bahnsteige?|bstg\.?|binari[oi]|platforms?|voies?|quai)\s*\d[\w\s/–-]*$|\s*[\"“]\w{1,2}[\"”]$", re.I)
 WORDS = {"station", "bahnhof", "bf", "hbf", "hauptbahnhof", "gare", "stazione", "staz", "ne", "fs", "s", "u"}
 
 STEP = 12  # Meters between two points of a line
-REACH = {"rail": 34, "tram": 26}  # Tracks that are closer are drawn as one
+REACH = {"rail": 34, "tram": 26, "ferry": 40}  # Tracks that are closer are drawn as one
+PIER = 40  # Meters from a pier to the way of a boat that stops there
 SHARED = 20  # Points. Lines that only cross don't share a track
 TURN = 15  # Points in which a line moves from one slot to the next
 WIDEST = 8  # Lines. More of them overlap
@@ -59,6 +60,19 @@ def color(tags, mode):
         return None
     r, g, b = (int(c[i:i + 2], 16) for i in (0, 2, 4))
     return c if 0.3 * r + 0.59 * g + 0.11 * b <= 225 else None  # White on white
+
+
+def boats(paths):
+    """The colors of the boats in some operators' files, by the lines' signs. OpenStreetMap lacks many of them. Where two files
+    give one sign two colors, nobody knows which is which."""
+    import transit
+    found = defaultdict(set)
+    for path in paths:
+        if path.endswith(".zip"):
+            for r in transit.Tables(path).dicts("routes.txt"):
+                if transit.basic(int(r.get("route_type") or 3)) == 4:
+                    found[(r.get("route_short_name") or "").strip()].add(color({"colour": r.get("route_color") or ""}, ""))
+    return {sign: next(iter(colors)) for sign, colors in found.items() if sign and len(colors) == 1 and colors.isdisjoint({None, "000000"})}
 
 
 def short(tags):
@@ -87,26 +101,27 @@ def is_line(tags):
     mode, name = MODES.get(tags.get("route")), short(tags)
     return bool(mode and name) and tags.get("state", "") in ("", "permanent") and tags.get("by_night") != "only" and not re.search(r"museums?\b", tags.get("description", ""), re.I) \
         and not any(k in tags for k in ("proposed", "construction", "disused", "abandoned")) \
+        and not (mode == "ferry" and not tags.get("ref")) \
         and not (mode == "train" and (not tags.get("ref") or FAR & set(tags.get("service", "").split(";")) or re.search(r"\d{4}", name)
-                                     or any(FAR_NAMES.search(tags.get(k, "")) for k in ("ref", "name", "network"))))  # Four digits are one train's number
+                                     or any(FAR_NAMES.search(tags.get(k, "")) for k in ("ref", "name", "network"))))  # Four digits are one train's number. And a ferry across the sea has no number
 
 
 def read(osm):
     """The lines' relations, by ID with their tags and members, the ways with their points, the stops with their names and
-    points, the stations by their IDs, and the names of cities."""
+    points, the stations by their IDs, the names of cities, and the piers by their IDs."""
     import osmium
     relations = {}
     for r in osmium.FileProcessor(osm, osmium.osm.RELATION).with_filter(osmium.filter.TagFilter(("type", "route"))):
         if is_line(r.tags):
             relations[r.id] = dict(r.tags), [(m.type, m.ref, m.role) for m in r.members]
     wanted = {kind: {ref for _, members in relations.values() for k, ref, _ in members if k == kind} for kind in "nw"}
-    ways, stops, stations, cities = {}, {}, {}, set()
+    ways, stops, stations, cities, piers = {}, {}, {}, set(), {}
     if not relations:
-        return relations, ways, stops, stations, cities
+        return relations, ways, stops, stations, cities, piers
     for o in osmium.FileProcessor(osm, osmium.osm.NODE | osmium.osm.WAY).with_locations("sparse_mem_array"):
         is_way, t = o.is_way(), o.tags
-        is_station = t.get("railway") in STATION
-        if not is_station and o.id not in wanted["w" if is_way else "n"]:
+        is_station, is_pier = t.get("railway") in STATION, t.get("amenity") == "ferry_terminal" and "name" in t
+        if not is_station and not is_pier and o.id not in wanted["w" if is_way else "n"]:
             if not is_way and t.get("place") in ("city", "town"):
                 cities.add(plain(t.get("name", "")))
             continue
@@ -114,12 +129,12 @@ def read(osm):
         if not line:
             continue
         middle = (sum(p[0] for p in line) / len(line), sum(p[1] for p in line) / len(line))
-        if is_station and t.get("name"):
-            stations[("w" if is_way else "n") + str(o.id)] = t["name"], middle
+        if (is_station or is_pier) and t.get("name"):
+            (stations if is_station else piers)[("w" if is_way else "n") + str(o.id)] = t["name"], middle
         stops["w" if is_way else "n", o.id] = t.get("name"), middle
-        if is_way and len(line) > 1 and t.get("railway") in TRACKS:
+        if is_way and len(line) > 1 and (t.get("railway") in TRACKS or t.get("route") == "ferry"):
             ways[o.id] = line
-    return relations, ways, stops, stations, cities
+    return relations, ways, stops, stations, cities, piers
 
 
 # Names
@@ -286,14 +301,18 @@ def turned(plan, paths):
 class Map:
     """All lines of an area, as they are on the map."""
 
-    def __init__(self, osm_data):
-        self.relations, ways, self.stops, self.places, self.cities = osm_data
+    def __init__(self, osm_data, colors={}):
+        """`colors` has the colors of the boats that OpenStreetMap gives none."""
+        self.relations, ways, self.stops, self.places, self.cities, self.piers = osm_data
         self.name_stops()
         tracks = {id: parts for id in self.relations if (parts := track(id, self.relations, ways))}
         points = [p for parts in tracks.values() for part in parts for p in part]
         lat = sum(p[1] for p in points) / len(points) if points else 0
         self.scale = np.array([111195 * math.cos(math.radians(lat)), 111195])
         self.calls = {id: self.in_order(calls(id, self.relations, self.stops), parts) for id, parts in tracks.items()}
+        for id in tracks:
+            if self.relations[id][0]["route"] == "ferry" and len(self.calls[id]) < 2:
+                self.calls[id] = self.at_piers(tracks[id], {p for kind, ref, _ in self.relations[id][1] if kind == "w" and ref in ways for p in (ways[ref][0], ways[ref][-1])})
         self.lines = []
         for ids in together(self.relations, tracks):
             if not any(len(self.calls[i]) > 1 for i in ids):
@@ -302,10 +321,12 @@ class Map:
             tags = [self.relations[i][0] for i in ids]
             mode = MODES[tags[0]["route"]]
             self.lines.append({"id": f"r{min(ids)}", "ids": ids, "ref": short(tags[0]), "name": full(tags[0]), "mode": mode, "is_quiet": is_regional(tags), "network": (text(tags[0], "network", "operator", most=80) or "").split(";")[0].strip() or None,
-                               "color": next(filter(None, (color(t, mode) for t in tags)), COLORS[mode]), "tracks": [tracks[i] for i in ids]})
+                               "color": next(filter(None, (color(t, mode) for t in tags)), mode == "ferry" and colors.get(short(tags[0])) or COLORS[mode]), "tracks": [tracks[i] for i in ids]})
         digits = lambda ref: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", ref)]
         self.lines.sort(key=lambda l: (ORDER.index(l["mode"]), l["is_quiet"], digits(l["ref"]), l["id"]))
         self.draw()
+        # The ways of the boats that are lines now. The map has the others' only as ways
+        self.boats = {ref for l in self.lines if l["mode"] == "ferry" for id in l["ids"] for kind, ref, _ in self.relations[id][1] if kind == "w"}
         self.find_stations()
 
     def name_stops(self):
@@ -329,6 +350,15 @@ class Map:
         track = LineString(self.flat(parts[0]))
         return sorted(stops, key=lambda s: track.project(Point(self.flat(s[1]))))
 
+    def at_piers(self, parts, ends):
+        """The stops of a boat whose relation has none. A way between two piers ends at both, and one that only passes a pier doesn't."""
+        out = []
+        for p in (p for part in parts for p in part if p in ends):
+            off, name, at = min(((meters(p, at), name, at) for name, at in self.piers.values()), default=(PIER, None, None))
+            if off < PIER and (not out or out[-1][1] != at):
+                out.append((PLATFORM.sub("", name) or name, at))
+        return out
+
     def flat(self, points):
         return np.asarray(points, float) * self.scale
 
@@ -337,7 +367,7 @@ class Map:
 
     def draw(self):
         from shapely.geometry import LineString, MultiLineString
-        self.plans, part = {"rail": Plan(REACH["rail"]), "tram": Plan(REACH["tram"])}, 0
+        self.plans, part = {name: Plan(reach) for name, reach in REACH.items()}, 0
         for line in self.lines:
             plan, line["paths"], done = self.plans[self.plan_of(line)], [], None
             for parts in line.pop("tracks"):
@@ -380,7 +410,7 @@ class Map:
 
     @staticmethod
     def plan_of(line):
-        return "tram" if line["mode"] == "tram" else "rail"
+        return line["mode"] if line["mode"] in REACH else "rail"
 
     def along(self, line, i):
         name = self.plan_of(line)
@@ -441,7 +471,7 @@ class Map:
                     if at is not None:
                         way.append(spots.setdefault((n, name, at), len(spots)))
                 line["ways"].append(way)
-        spots = [{"line": n, "name": name, "i": i, "core": core(name, self.cities), "at": self.plans[self.plan_of(self.lines[n])].points[i], "tram": self.lines[n]["mode"] == "tram"}
+        spots = [{"line": n, "name": name, "i": i, "core": core(name, self.cities), "at": self.plans[self.plan_of(self.lines[n])].points[i], "plan": self.plan_of(self.lines[n])}
                  for n, name, i in spots]
         group = list(range(len(spots)))
 
@@ -454,7 +484,9 @@ class Map:
             x, y = (int(v // 450) for v in a["at"])
             for j in (j for dx in (-1, 0, 1) for dy in (-1, 0, 1) for j in cells[x + dx, y + dy]):
                 b = spots[j]
-                off, trams = math.dist(a["at"], b["at"]), a["tram"] + b["tram"]
+                if (a["plan"] == "ferry") != (b["plan"] == "ferry"):
+                    continue  # A pier is a place of its own, also in front of a station
+                off, trams = math.dist(a["at"], b["at"]), (a["plan"] != "rail") + (b["plan"] != "rail")
                 if off < (130 if trams == 2 else 450) and a["core"] == b["core"] or off < (130, 0, 60)[trams]:
                     group[top(i)] = top(j)
             cells[x, y].append(i)
@@ -462,13 +494,14 @@ class Map:
         for i, s in enumerate(spots):
             whole[top(i)].append(s)
             s["n"] = i
-        known = defaultdict(list)
-        for id, (name, point) in self.places.items():
-            x, y = self.flat(point)
-            known[int(x // 500), int(y // 500)].append((id, name, core(name, self.cities), (x, y)))
+        places, piers = defaultdict(list), defaultdict(list)
+        for known, found in ((places, self.places), (piers, self.piers)):
+            for id, (name, point) in found.items():
+                x, y = self.flat(point)
+                known[int(x // 500), int(y // 500)].append((id, name, core(name, self.cities), (x, y)))
         for spots in whole.values():
             spots.sort(key=lambda s: (ORDER.index(self.lines[s["line"]]["mode"]), s["line"]))
-            x, y = spots[0]["at"]
+            (x, y), known = spots[0]["at"], piers if spots[0]["plan"] == "ferry" else places
             names = {s["core"] for s in spots}
             close = [(c not in names, math.dist(p, (x, y)), id, name) for dx in (-1, 0, 1) for dy in (-1, 0, 1) for id, name, c, p in known[int(x // 500) + dx, int(y // 500) + dy]]
             close = [c for c in sorted(close) if c[1] < (150 if c[0] else 500)]

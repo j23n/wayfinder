@@ -1,7 +1,7 @@
 import CNigiri
 import Foundation
 
-/// A line of public transport with its stops. A metro's, a tram's or a train's is one of the map's railways or from the
+/// A line of public transport with its stops. A metro's, a tram's, a train's or a boat's is one of the map's railways or from the
 /// timetable. A bus's is always from the timetable.
 public struct TransitLine: Hashable, Sendable, Identifiable {
     public struct Stop: Hashable, Sendable {
@@ -103,7 +103,7 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One area's railways.sqlite: its metro, tram and train lines. RailwaySearch asks it, together with the other maps.
+/// One area's railways.sqlite: its metro, tram, train and boat lines. RailwaySearch asks it, together with the other maps.
 public final class RailwayIndex: Sendable {
     private let db: Database
 
@@ -185,10 +185,11 @@ public struct RailwaySearch: Sendable {
     }
 
     /// The lines at a station, such as the ones with its ID in OpenStreetMap.
-    public func lines(at c: Coordinate, place: String, within meters: Double = 150) -> [TransitLine] {
+    /// - Parameter boats: whether it's a ferry stop. A station can have one at its door, whose lines aren't its own.
+    public func lines(at c: Coordinate, place: String, within meters: Double = 150, boats: Bool = false) -> [TransitLine] {
         for map in maps {
-            let found = map.lines(at: c, place: place, within: meters)
-            if !found.isEmpty { return found.compactMap(line) }
+            let found = map.lines(at: c, place: place, within: meters).compactMap(line).filter { ($0.line.mode == "ferry") == boats }
+            if !found.isEmpty { return found }
         }
         return []
     }
@@ -280,8 +281,10 @@ extension Timetable {
     /// Which of the map's railways a line is. Operators give some lines other names than people do: Rome's metro A is "MEA" in its
     /// timetable. So where no name is the same, it's the line that has nearly all of its stops.
     func railway(of line: Journey.Line, among railways: [TransitLine]) -> TransitLine? {
-        guard line.mode != "bus", line.mode != "ferry", !railways.isEmpty else { return nil }
+        guard line.mode != "bus", !railways.isEmpty else { return nil }
         let named = railways.filter { $0.line.ref.caseInsensitiveCompare(line.ref) == .orderedSame }
+        // Two boats that go around the same islands, one each way, have the same stops
+        if line.mode == "ferry" { return named.first { $0.line.mode == "ferry" } }
         if let same = named.first(where: { $0.line.mode == line.mode }) { return same }
         // Some call a light rail a tram and others a train, but metro 1 and tram 1 are two lines
         if let other = named.first(where: { Set([$0.line.mode, line.mode]) != ["subway", "tram"] || line.ref.contains(where: \.isLetter) }) { return other }

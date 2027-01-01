@@ -209,11 +209,12 @@ private struct Departures: View {
         .task(id: [AnyHashable(place.id), AnyHashable(model.library.pack(at: place.coordinate)?.timetable.map(ObjectIdentifier.init))]) {
             let c = place.coordinate, railways = model.railways, id = place.id, isStation = place.kindID == "station", isFerry = place.kindID == "ferry_stop"
             let timetable = model.library.pack(at: c)?.timetable
-            let rails = isFerry ? [] : await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
+            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30, boats: isFerry) }.value
             lines = rails
-            let buses = await model.buses(at: place)
+            let others = await model.buses(at: place)
             guard !Task.isCancelled else { return }
-            lines += buses
+            // A large ferry stop has several piers, and the timetable knows which boats leave from this one
+            lines = isFerry && !others.isEmpty ? others.map { line in rails.first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } ?? line } : rails + others
             guard let timetable else { return }
             let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c) }.value : isStation ? 200 : 40
             // What has left goes away, also while the page stays open

@@ -40,7 +40,7 @@ from zoneinfo import ZoneInfo
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
 FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
-NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "railways": "the metro, tram and train lines", "timetable": "the timetable", "articles": "the articles"}
+NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "railways": "the metro, tram, train and boat lines", "timetable": "the timetable", "articles": "the articles"}
 SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
