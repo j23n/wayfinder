@@ -636,6 +636,23 @@ class Files(Case):
             run.cut_again(WEST, feeds)
         self.assertTrue(all(os.path.exists(f["path"]) for f in feeds))
 
+    def test_makes_every_timetable_again_after_a_change_to_the_choice_of_trips(self):
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}
+        self.files(near)
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+        feeds = [{"path": "it_a.zip", "version": "1"}]
+        before, path = run.print_of(feeds), self.at("work", "split", "west", "it_a.zip")
+        with open(path, "w") as f:
+            f.write("old")
+        self.files(near)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"old")  # The same files and rules, so nothing is cut again
+        self.addCleanup(setattr, transit, "RULES", transit.RULES)
+        transit.RULES += 1
+        self.files(near)
+        self.assertTrue(zipfile.is_zipfile(path))
+        self.assertNotEqual(run.print_of(feeds), before)
+
     def test_tells_where_another_source_is_needed(self):
         """At six stops the bus of a file from Transitous calls, and at two one from a second source."""
         at = [x / 10 for x in range(1, 10)]

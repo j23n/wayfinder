@@ -39,6 +39,7 @@ import netex
 import versions
 
 SOURCE = "https://api.transitous.org/gtfs/"
+RULES = 1  # Goes up by one when a change here, in versions.py, changes.py or network.py gives other trips from the same files. Every timetable is then made again
 AHEAD = 400  # Days to keep. nigiri has room for 512
 SOON = 28  # Days to look at, to tell whether a file is alive
 FEWER = 0.6  # Of the trips on the same days in the last file. Less is a problem

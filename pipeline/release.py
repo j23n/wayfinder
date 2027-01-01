@@ -119,7 +119,7 @@ class Run:
         codes = {CODES[r["country"]] for r in chosen}
         done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
-        borders = hashlib.sha256(open(regions.FILE, "rb").read() + b"and their numbers").hexdigest()
+        borders = hashlib.sha256(open(regions.FILE, "rb").read() + f"rules {transit.RULES}".encode()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))
@@ -176,8 +176,8 @@ class Run:
 
     @staticmethod
     def print_of(feeds):
-        """What tells one set of files from another."""
-        return hashlib.sha256(json.dumps(sorted([os.path.basename(f["path"]), f["version"]] for f in feeds)).encode()).hexdigest()
+        """What tells one set of files from another, and from the same files when other trips are chosen."""
+        return hashlib.sha256(json.dumps([transit.RULES, sorted([os.path.basename(f["path"]), f["version"]] for f in feeds)]).encode()).hexdigest()
 
     # OpenStreetMap
 
