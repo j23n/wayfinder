@@ -501,7 +501,7 @@ def missing():
     if not os.environ.get("PACKCHECK"):
         tools["swift"] = "swift"
     return [name for name, tool in tools.items() if not shutil.which(tool)] + \
-        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla") if not find_spec(m)]
+        ["Python's " + m for m in ("numpy", "scipy", "shapely", "osmium", "shapefile", "valhalla", "PIL") if not find_spec(m)]
 
 
 def main():

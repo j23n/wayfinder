@@ -86,8 +86,10 @@ class Articles(unittest.TestCase):
         db.commit()
         db.close()
 
+    pictures, wrong = {}, set()
+
     def build(self, account, today=TODAY):
-        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask)
+        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda _: (self.pictures, self.wrong))
         db = sqlite3.connect(self.at("articles.sqlite"))
         self.addCleanup(db.close)
         return count, db
@@ -148,6 +150,13 @@ class Articles(unittest.TestCase):
         # Links only go to articles that some map has
         self.assertEqual([p["l"] for p in json.loads(gzip.decompress(body)) if "l" in p], [[[36, 8, "Q2"]], [[24, 8, "Q2"]]])
 
+    def test_adds_pictures_and_leaves_out_wrong_entries(self):
+        self.pictures = {"Q2": (b"webp", "Ada", "CC0", "", "https://commons.example/a"), "Q3": (b"webp", "Ada", "CC0", "", "")}
+        self.wrong = {"Q1"}
+        _, db = self.build(Account(BATHS, PANTHEON))
+        self.assertEqual({x for x, in db.execute("SELECT wikidata FROM article")}, {"Q2"})
+        self.assertEqual(db.execute("SELECT wikidata, data, author FROM picture").fetchall(), [("Q2", b"webp", "Ada")])  # Q3 has no article
+
     def test_asks_again_after_a_month(self):
         self.build(Account(BATHS, PANTHEON))
         for days, asked in ((20, 0), (31, 3)):
@@ -176,7 +185,7 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
         later = Account(BATHS, PANTHEON)
-        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False)
+        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda _: ({}, set()))
         self.assertEqual(later.asked, [])
 
     def test_leaves_out_an_entry_that_is_gone(self):

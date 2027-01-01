@@ -57,7 +57,7 @@ ci-linux: test test-pipeline
 ci-macos:
 	@status=0; $(MAKE) --no-print-directory test-app || status=$$?; $(MAKE) --no-print-directory screenshots; exit $$status
 
-# The articles and the folders of the map runs stay, because some of it can't be made again.
+# The articles, the pictures and the folders of the map runs stay, because some of it can't be made again or takes long.
 clean:
 	rm -rf $(XCODEPROJ)
-	@[ ! -d .build ] || find .build -mindepth 1 -maxdepth 1 ! -name 'articles.sqlite*' ! -name release ! -name weekly ! -name maps -exec rm -rf {} +
+	@[ ! -d .build ] || find .build -mindepth 1 -maxdepth 1 ! -name 'articles.sqlite*' ! -name 'pictures.sqlite*' ! -name qrank.csv.gz ! -name release ! -name weekly ! -name maps -exec rm -rf {} +
