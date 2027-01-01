@@ -246,9 +246,9 @@ def fetch(db, files, today, load=load):
         db.commit()
 
 
-def get(places, store=STORE, today=None, ask=articles.wikidata, load=load, views=None):
+def get(places, store=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True):
     """What a map gets: its pictures, {"Q99309": (data, author, license, license_url, page)}, and the entries that aren't about
-    their place. Without a connection, what is there."""
+    their place. Without a connection, or with `fetches` off, what is there."""
     today = today or datetime.date.today()
     kinds, pictures = places_of(places), {}
     os.makedirs(os.path.dirname(store) or ".", exist_ok=True)
@@ -257,7 +257,8 @@ def get(places, store=STORE, today=None, ask=articles.wikidata, load=load, views
         db.executescript("""CREATE TABLE IF NOT EXISTS entry(wikidata TEXT PRIMARY KEY, day TEXT, claims TEXT, file TEXT);
             CREATE TABLE IF NOT EXISTS picture(wikidata TEXT PRIMARY KEY, day TEXT, file TEXT, data BLOB, author TEXT, license TEXT, license_url TEXT, page TEXT);""")
         try:
-            look_up(db, kinds, today, ask)
+            if fetches:
+                look_up(db, kinds, today, ask)
         except Failed as e:
             print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
         known = {id: (claims.split(), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
@@ -265,7 +266,8 @@ def get(places, store=STORE, today=None, ask=articles.wikidata, load=load, views
         try:
             right = {id: kind for id, kind in kinds.items() if id not in wrong}
             best = popular(right, read_ranks(right.keys(), ranks(today=today)) if views is None else views)
-            fetch(db, {id: known[id][1] for id in best if id in known and known[id][1]}, today, load)
+            if fetches:
+                fetch(db, {id: known[id][1] for id in best if id in known and known[id][1]}, today, load)
         except (OSError, EOFError, ValueError, Failed) as e:
             print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
         for id in best:

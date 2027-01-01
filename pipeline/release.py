@@ -8,6 +8,8 @@
     pipeline/release.py --maps                   builds every map again, however new it is
     pipeline/release.py --networks Austria       only a country's main roads and trains, also when its maps aren't published
     pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
+    pipeline/release.py --stored-pictures        takes the pictures that are there. Wikidata makes several maps at once wait for
+                                                 hours when a whole country is new, so get those one map after another
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --keep                   leaves the working files there, to build the same maps again sooner
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
@@ -65,10 +67,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, keep=False, networks=False):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, stored_pictures=False, keep=False, networks=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
-        self.stored_articles, self.keep, self.networks = stored_articles, keep, networks
+        self.stored_articles, self.stored_pictures, self.keep, self.networks = stored_articles, stored_pictures, keep, networks
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -257,6 +259,8 @@ class Run:
             args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
             # The country's are there by now, or there was a reason
             args.append("--stored-articles")
+            if self.stored_pictures:
+                args.append("--stored-pictures")
             if again:
                 args += ["--only", "timetable"]
             elif whole:
@@ -524,6 +528,7 @@ def main():
     kind.add_argument("--maps", action="store_true", help="build every map again")
     kind.add_argument("--networks", action="store_true", help="only countries' main roads and trains, also of those whose maps aren't published")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
+    p.add_argument("--stored-pictures", action="store_true", help="takes the pictures that are there, and asks nobody for more")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--keep", action="store_true", help="leaves the working files of maps that aren't published, to build them again sooner")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
@@ -545,7 +550,7 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, keep=a.keep, networks=a.networks)
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, stored_pictures=a.stored_pictures, keep=a.keep, networks=a.networks)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False
