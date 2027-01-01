@@ -384,7 +384,7 @@ struct ArticleView: View {
         }
     }
 
-    private static let failed = "This couldn’t be translated. Please try again."
+    private static let failed = "This couldn’t be translated. Please try again. If it keeps failing, check that Apple’s Translate app is installed. Translating can fail without it."
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "translation")
 }
 
