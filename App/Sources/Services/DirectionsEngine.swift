@@ -207,11 +207,11 @@ actor DirectionsEngine {
         try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
-            func ask(isWide: Bool) throws -> [[TimeInterval?]] {
-                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to], isWide: isWide)))
+            func ask(within meters: Int?) throws -> [[TimeInterval?]] {
+                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to], within: meters)))
             }
-            var times = try ask(isWide: false)
-            if q.mode == .car, from == [q.from] || to == [q.to], times.allSatisfy({ $0.allSatisfy { $0 == nil } }) { times = try ask(isWide: true) }
+            var times = try ask(within: nil)
+            for meters in Self.around where q.mode == .car && (from == [q.from] || to == [q.to]) && times.allSatisfy({ $0.allSatisfy { $0 == nil } }) { times = try ask(within: meters) }
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
             return times
         }.find()
@@ -252,19 +252,21 @@ actor DirectionsEngine {
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
         let engine = try engine(for: roads)
-        func ask(isWide: Bool) throws -> String {
-            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, isWide: isWide))
+        func ask(within meters: Int?) throws -> String {
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
         }
-        let answer: String
-        do {
-            do { answer = try ask(isWide: false) } catch where q.mode == .car { answer = try ask(isWide: true) }
-        } catch {
-            Self.log.info("No way: \(String(describing: error), privacy: .public)")
-            throw DirectionsProblem.noWay
+        var found: String?
+        for meters in [nil] + (q.mode == .car ? Self.around : []) where found == nil {
+            do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
         }
+        guard let answer = found else { throw DirectionsProblem.noWay }
         let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: q.mode, options: q.options))
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
+
+    /// The meters around an end where a car may take another street, one after the other. Valhalla takes the quickest in them,
+    /// and not the closest.
+    private static let around: [Int?] = [100, 200]
 
     /// The file with the roads of a map or of a country's network.
     private struct Roads {

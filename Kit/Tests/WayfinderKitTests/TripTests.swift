@@ -57,7 +57,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!Directions.timesRequest(from: [c], to: [end], mode: .car).contains("reach") && !Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [c, end]).contains("reach"))
         #expect(Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""sources":[{"lat":\(c.lat),"lon":\(c.lon),"minimum_reachability":0}]"#) || Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""minimum_reachability":0}],"targets""#))
         // Only an end may move to another street
-        let wide = Directions.request(from: c, to: end, mode: .car, trip: [end], isWide: true)
+        let wide = Directions.request(from: c, to: end, mode: .car, trip: [end], within: 200)
         #expect(wide.contains(#""radius":200"#) && wide.contains(#""minimum_reachability":0"#) && !Directions.request(from: c, to: end, mode: .car).contains("radius"))
     }
 }

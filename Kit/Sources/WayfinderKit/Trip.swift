@@ -159,12 +159,12 @@ public enum Directions {
 
     /// - Parameters:
     ///   - heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
-    ///   - isWide: see `place`.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, isWide: Bool = false) -> String {
+    ///   - meters: see `place`.
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
         let cost = costing(mode, options)
-        var start = place(a, trip, isWide)
+        var start = place(a, trip, meters)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, place(b, trip, isWide)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -179,15 +179,15 @@ public enum Directions {
     /// from one map into the next. That one is on its road.
     /// - Parameters:
     ///   - trip: the ends of a trip through several maps. Any other place is a crossing.
-    ///   - isWide: takes any street up to 200 m from an end, when the closest one can't be reached. In an old town, a car may
+    ///   - meters: takes any street so close to an end, for when the closest one can't be reached. In an old town, a car may
     ///     only leave some.
-    private static func place(_ c: Coordinate, _ trip: [Coordinate]?, _ isWide: Bool) -> [String: Any] {
-        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : isWide ? ["radius": 200] : [:]) { a, _ in a }
+    private static func place(_ c: Coordinate, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
+        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : meters.map { ["radius": $0] } ?? [:]) { a, _ in a }
     }
 
     /// The question for how long it takes from each of some places to each of others.
-    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil, isWide: Bool = false) -> String {
-        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip, isWide) } }
+    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
+        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip, meters) } }
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
