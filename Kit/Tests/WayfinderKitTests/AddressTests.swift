@@ -42,8 +42,8 @@ import Testing
     }
 
     @Test func findsAPlaceByItsNameAndAddress() throws {
-        let verdi = try #require(place("Piazza Maggiore, 40124 Bologna, Italia"))
-        #expect(verdi.name == "Piazza Maggiore" && verdi.city == "Bologna")
+        let square = try #require(place("Piazza Maggiore, 40124 Bologna, Italia"))
+        #expect(square.name == "Piazza Maggiore" && square.city == "Bologna")
         #expect(place("Gordes, 84220 Gordes, France")?.name == "Gordes")
         #expect(place("84220 Gordes, France")?.kindID == "place:village")
     }
@@ -72,12 +72,11 @@ import Testing
         for p in some {
             let text = p.street + (isItaly ? ", 40100 \(p.city) BO, Italy" : ", 84000 \(p.city), France")
             guard let found = place(text) else { missing.append(text); continue }
-            if found.coordinate.distance(to: p.coordinate) > 250 { wrong.append("\(text) -> \(found.name), \(found.city), \(Int(found.coordinate.distance(to: p.coordinate))) m") }
+            if found.coordinate.distance(to: p.coordinate) > 250 { wrong.append("\(text): \(found.name), \(found.city)") }
             if place(p.name + ", " + text)?.id == p.id { named += 1 }
         }
-        print("ADDRESSES \(id): \(some.count), missing \(missing.count), wrong \(wrong.count), by name \(named)")
-        for line in missing.prefix(25) { print("MISSING", line) }
-        for line in wrong { print("WRONG", line) }
-        #expect(some.count > 50 && missing.count * 10 < some.count && wrong.count * 50 < some.count && named * 10 > some.count * 8)
+        #expect(some.count > 50 && missing.count * 20 <= some.count, "\(missing)")
+        #expect(wrong.count * 50 < some.count, "\(wrong)")
+        #expect(named * 10 > some.count * 9)
     }
 }

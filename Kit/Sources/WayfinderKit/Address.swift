@@ -148,9 +148,10 @@ extension MapSearch {
                     }
                 }
                 guard let best = found.min(by: { $0.rank < $1.rank }) else { continue }
-                // A shop that the town has twice isn't clear
+                // "Café, Bologna" isn't about the one that's called just that, and a shop that the town has twice isn't clear
+                let reading = PlaceIndex.read(words.joined(separator: " ")), isKind = reading.rest.isEmpty && !reading.kinds.isEmpty
                 let isOnly = found.allSatisfy { !$0.isWhole || $0.place.coordinate.distance(to: best.place.coordinate) < 500 }
-                return (hit(best.place), i == 0 && best.isWhole && words == part && isOnly && !towns.isEmpty)
+                return (hit(best.place), i == 0 && best.isWhole && words == part && isOnly && !isKind && !towns.isEmpty)
             }
         }
         return nil
