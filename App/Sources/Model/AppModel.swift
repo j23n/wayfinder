@@ -535,7 +535,7 @@ final class AppModel {
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
-                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.current($0, near: c, at: now, in: zone)?.from(map: id) ?? $0 }
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { railways.current($0, in: timetable, near: c, at: now, in: zone)?.from(map: id) ?? $0 }
                 // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
                 let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
                 guard rails.isEmpty, !texts.isEmpty else { return rails }
@@ -567,7 +567,7 @@ final class AppModel {
         Task {
             let found = await Self.off {
                 guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
-                return timetable?.current(rail, near: c, at: now, in: zone)?.from(map: id) ?? rail
+                return railways.current(rail, in: timetable, near: c, at: now, in: zone)?.from(map: id) ?? rail
             }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
@@ -582,7 +582,7 @@ final class AppModel {
                 // A boat's sign is from the timetable, and the map has its other lines and its color
                 let isBoat = line.line.key != nil && line.line.mode == "ferry"
                 let rail = isBoat ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : line
-                return (rail.flatMap { timetable.current($0, near: c, at: now, in: zone) } ?? line.line.key.flatMap(timetable.line))?.from(map: id)
+                return (rail.flatMap { railways.current($0, in: timetable, near: c, at: now, in: zone) } ?? line.line.key.flatMap(timetable.line))?.from(map: id)
             }
             if screen == before {
                 var found = found ?? line

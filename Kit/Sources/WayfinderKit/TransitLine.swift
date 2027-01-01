@@ -193,6 +193,25 @@ public struct RailwaySearch: Sendable {
         }
         return []
     }
+
+    /// A line of the map as the timetable has it now (`Timetable.current`), with the other lines at each stop, also where only the
+    /// timetable's line stops.
+    public func current(_ line: TransitLine, in timetable: Timetable?, near c: Coordinate, at now: Date, in zone: TimeZone) -> TransitLine? {
+        timetable?.current(line, near: c, at: now, in: zone).map(withChanges)
+    }
+
+    /// A line with the other lines at the stops that the map's line lacks.
+    func withChanges(_ line: TransitLine) -> TransitLine {
+        var out = line, known: [Coordinate: [Journey.Line]] = [:]
+        for (i, way) in out.ways.enumerated() {
+            for (j, stop) in way.stops.enumerated() where stop.changes.isEmpty && stop.place == nil {
+                let others = known[stop.coordinate] ?? lines(at: stop.coordinate, place: "", within: 60, boats: line.line.mode == "ferry").map(\.line).filter { $0.ref != line.line.ref || $0.mode != line.line.mode }
+                known[stop.coordinate] = others
+                out.ways[i].stops[j].changes = others
+            }
+        }
+        return out
+    }
 }
 
 // MARK: Lines in the timetable

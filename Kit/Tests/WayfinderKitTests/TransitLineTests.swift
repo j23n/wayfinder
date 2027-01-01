@@ -36,6 +36,15 @@ struct TransitLineTests {
         #expect(try Self.rome().lines(at: stop, place: "", within: 300).isEmpty)
     }
 
+    @Test func knowsTheChangesAtAStopOfTheTimetable() throws {
+        let rome = try Self.rome()
+        var a = try #require(rome.line("r207973"))
+        let i = try #require(a.ways[0].stops.firstIndex { $0.name.contains("Termini") })
+        for j in a.ways[0].stops.indices { (a.ways[0].stops[j].changes, a.ways[0].stops[j].place) = ([], nil) }
+        let found = rome.withChanges(a).ways[0].stops
+        #expect(found[i].changes.contains { $0.ref == "B" } && !found[i].changes.contains { $0.ref == "A" } && found[i - 1].changes.isEmpty)
+    }
+
     @Test func opensTheWayToAnEnd() {
         let line = TransitLine(id: "1", line: .init(ref: "1", name: "", mode: "subway", color: ""), ways: [way("Laurentina", "Roma Termini", "Rebibbia"), way("Rebibbia", "Roma Termini", "Laurentina")])
         #expect(line.way(to: "Laurentina", at: nil) == 1 && line.way(to: "REBIBBIA (MB)", at: nil) == 0 && line.way(to: nil, at: nil) == 0 && line.way(to: "Elsewhere", at: nil) == 0)
