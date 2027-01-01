@@ -30,7 +30,11 @@ typedef struct {
 } wt_leg;
 
 typedef struct { int64_t leave, arrive; int32_t rides, first_leg, legs; } wt_journey;
-typedef struct { wt_text line, line_name, headsign; int32_t kind, color; int64_t time; } wt_departure;
+/// A line in the operator's file that it is from. Only this timetable knows the numbers.
+typedef struct { uint32_t source, line; } wt_line;
+typedef struct { wt_text line, line_name, headsign; int32_t kind, color; int64_t time; wt_line id; } wt_departure;
+/// The stops that a line calls at on its way to one of its ends, without times, and how often it goes there in the whole timetable.
+typedef struct { wt_text line, line_name; int32_t kind, color; wt_line id; int32_t runs, first_call, calls, first_point, points; } wt_way;
 
 typedef struct wt_timetable wt_timetable;
 typedef struct wt_result wt_result;
@@ -65,11 +69,18 @@ wt_result* _Nullable wt_search_over(const wt_timetable* _Nonnull const* _Nonnull
                                     int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count, double meters, int32_t change, int32_t hours);
 wt_result* _Nullable wt_departures(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count, int64_t from, int64_t to, int32_t limit);
 
+/// The ways of a line, the one that it takes most often first.
+wt_result* _Nullable wt_ways_of(const wt_timetable* _Nonnull, wt_line line);
+
+/// The way that each of the lines at some stops takes through them most often.
+wt_result* _Nullable wt_ways_at(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count);
+
 int32_t wt_journeys(const wt_result* _Nonnull, const wt_journey* _Nullable * _Nonnull);
 const wt_leg* _Nullable wt_legs(const wt_result* _Nonnull);
 const wt_call* _Nullable wt_calls(const wt_result* _Nonnull);
 const wt_point* _Nullable wt_points(const wt_result* _Nonnull);
 int32_t wt_departure_list(const wt_result* _Nonnull, const wt_departure* _Nullable * _Nonnull);
+int32_t wt_way_list(const wt_result* _Nonnull, const wt_way* _Nullable * _Nonnull);
 void wt_free(wt_result* _Nonnull);
 
 #ifdef __cplusplus

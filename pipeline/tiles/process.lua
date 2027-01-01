@@ -1,6 +1,6 @@
 -- Turns OpenStreetMap into Wayfinder's map tiles. App/Resources/Style/style.json draws these layers.
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
--- is the same kind of place as in search.
+-- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
 node_keys = { "amenity", "shop", "tourism", "historic", "leisure", "natural", "place", "railway", "highway",
@@ -83,6 +83,7 @@ local function poi(prefix)
   if name ~= "" then Attribute("name", name) end
   AttributeNumeric("rank", rank)
   Attribute("osm", prefix .. Id())
+  if DOTS[prefix .. Id()] then Attribute("dot", "1") end
   if rank <= 1 then MinZoom(10) elseif rank <= 3 then MinZoom(13) else MinZoom(14) end
 end
 
@@ -113,12 +114,19 @@ function node_function()
     if ele then AttributeNumeric("ele", math.floor(ele + 0.5)) end
     MinZoom(12)
   end
+  if Find("railway") == "subway_entrance" and Find("access") ~= "no" and Find("access") ~= "private" then
+    Layer("entrance", false)
+    if Find("ref") ~= "" then Attribute("ref", Find("ref")) end
+  end
   poi("n")
   if Find("addr:housenumber") ~= "" then
     Layer("number", false)
     Attribute("n", Find("addr:housenumber"))
   end
 end
+
+-- What the GeoJSON files and shapefiles say. Without this, tilemaker loses text
+function attribute_function(attributes, layer) return attributes end
 
 function relation_scan_function()
   if Find("type") ~= "route" then return end
@@ -154,7 +162,8 @@ function way_function()
   local closed = IsClosed()
 
   -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
-  local refs, mode, order, cycle, mtb, hike, hikes = {}, nil, 9, nil, nil, nil, {}
+  local refs, mode, order, cycle, mtb, hike, hikes = { bus = {}, rail = {} }, nil, 9, nil, nil, nil, {}
+  local hasBus = false
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -170,20 +179,30 @@ function way_function()
       local ref = FindInRelation("ref")
       hikes[#hikes + 1] = { rank = rank, name = ref ~= "" and #ref <= 12 and ref or FindInRelation("name") }
     elseif MODES[r] then
-      if MODES[r] < order then order = MODES[r]; mode = r end
+      local isBus = r == "bus" or r == "trolleybus"
+      local mine = isBus and refs.bus or refs.rail
+      if isBus then hasBus = true elseif MODES[r] < order then order = MODES[r]; mode = r end
       local ref = FindInRelation("ref")
-      if ref ~= "" and #refs < 6 then
+      if ref ~= "" and #mine < 6 then
         local known = false
-        for _, x in ipairs(refs) do if x == ref then known = true end end
-        if not known then refs[#refs + 1] = ref end
+        for _, x in ipairs(mine) do if x == ref then known = true end end
+        if not known then mine[#mine + 1] = ref end
       end
     end
   end
   if mode and (highway ~= "" or railway ~= "") then
     Layer("transit", false)
-    Attribute("mode", (mode == "bus" or mode == "trolleybus") and "bus" or (mode == "train" and "train" or "tram"))
-    if #refs > 0 then table.sort(refs); Attribute("refs", table.concat(refs, " ")) end
-    MinZoom(mode == "train" and 9 or (order < 4 and 11 or 12))
+    -- The layer "railway" has all but the buses' lines. Apps from before it draw them from here, and newer ones leave out "rail"
+    Attribute("mode", "rail")
+    if #refs.rail > 0 then table.sort(refs.rail); Attribute("refs", table.concat(refs.rail, " ")) end
+    MinZoom(mode == "train" and 9 or 11)
+  end
+  -- A bus can share its lane with a tram
+  if hasBus and (highway ~= "" or railway ~= "") then
+    Layer("transit", false)
+    Attribute("mode", "bus")
+    if #refs.bus > 0 then table.sort(refs.bus); Attribute("refs", table.concat(refs.bus, " ")) end
+    MinZoom(12)
   end
   if cycle and highway ~= "" then
     Layer("cycle", false)

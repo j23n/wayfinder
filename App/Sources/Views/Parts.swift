@@ -202,15 +202,17 @@ extension Lane.Arrow {
 /// A bus or train line's number in its color.
 struct LineBadge: View {
     let line: Journey.Line
+    var isLarge = false
 
     var body: some View {
-        Text(line.ref.isEmpty ? line.name : line.ref)
-            .font(.footnote.bold())
+        let hex = Theme.lineHex(line)
+        Text(line.sign)
+            .font(isLarge ? .headline : .footnote.bold())
             .lineLimit(1)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 30, minHeight: 24)
-            .background(Color(hex: Theme.lineHex(line)), in: .rect(cornerRadius: 6))
+            .foregroundStyle(Theme.inkOn(hex))
+            .padding(.horizontal, isLarge ? 10 : 7)
+            .frame(minWidth: isLarge ? 38 : 30, minHeight: isLarge ? 32 : 24)
+            .background(Color(hex: hex), in: .rect(cornerRadius: isLarge ? 8 : 6))
     }
 }
 
