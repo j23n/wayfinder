@@ -1,6 +1,6 @@
 -- Turns OpenStreetMap into Wayfinder's map tiles. App/Resources/Style/style.json draws these layers.
 -- KIND_RULES comes from the app's kinds.json (pipeline/build.py writes it), so that a place on the map
--- is the same kind of place as in search.
+-- is the same kind of place as in search. DOTS has the stations and tram stops that the layer "station" already has.
 dofile(os.getenv("WAYFINDER_KINDS"))
 
 node_keys = { "amenity", "shop", "tourism", "historic", "leisure", "natural", "place", "railway", "highway",
@@ -83,6 +83,7 @@ local function poi(prefix)
   if name ~= "" then Attribute("name", name) end
   AttributeNumeric("rank", rank)
   Attribute("osm", prefix .. Id())
+  if DOTS[prefix .. Id()] then Attribute("dot", "1") end
   if rank <= 1 then MinZoom(10) elseif rank <= 3 then MinZoom(13) else MinZoom(14) end
 end
 
@@ -113,12 +114,19 @@ function node_function()
     if ele then AttributeNumeric("ele", math.floor(ele + 0.5)) end
     MinZoom(12)
   end
+  if Find("railway") == "subway_entrance" and Find("access") ~= "no" and Find("access") ~= "private" then
+    Layer("entrance", false)
+    if Find("ref") ~= "" then Attribute("ref", Find("ref")) end
+  end
   poi("n")
   if Find("addr:housenumber") ~= "" then
     Layer("number", false)
     Attribute("n", Find("addr:housenumber"))
   end
 end
+
+-- What the GeoJSON files and shapefiles say. Without this, tilemaker loses text
+function attribute_function(attributes, layer) return attributes end
 
 function relation_scan_function()
   if Find("type") ~= "route" then return end
@@ -181,7 +189,8 @@ function way_function()
   end
   if mode and (highway ~= "" or railway ~= "") then
     Layer("transit", false)
-    Attribute("mode", (mode == "bus" or mode == "trolleybus") and "bus" or (mode == "train" and "train" or "tram"))
+    -- The layer "railway" has all but the buses' lines. Apps from before it draw them from here, and newer ones leave out "rail"
+    Attribute("mode", (mode == "bus" or mode == "trolleybus") and "bus" or "rail")
     if #refs > 0 then table.sort(refs); Attribute("refs", table.concat(refs, " ")) end
     MinZoom(mode == "train" and 9 or (order < 4 and 11 or 12))
   end

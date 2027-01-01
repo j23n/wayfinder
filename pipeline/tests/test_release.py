@@ -522,7 +522,7 @@ class Release(Case):
         self.built.append(name + (" timetable" if only else ""))
         os.makedirs(os.path.join(folder, "timetable"), exist_ok=True)
         open(os.path.join(folder, "timetable", "tt.bin"), "w").write(self.version)
-        for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar", *self.trails):
+        for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar", "railways.sqlite", *self.trails):
             open(os.path.join(folder, part), "w").write(name + self.date)
         path = os.path.join(folder, "manifest.json")
         date = json.load(open(path))["date"] if only else self.date

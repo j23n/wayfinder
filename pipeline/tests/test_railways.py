@@ -1,0 +1,140 @@
+"""What railways.py makes of OpenStreetMap's routes, with small made-up ones. `make test-pipeline` runs them."""
+import contextlib
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import railways
+
+STEP = 0.001  # About 111 m to the north
+SIDE = 0.0001  # About 8 m to the east
+
+
+def up(a, b, lon=12.05):
+    """A track to the north or south, between two numbers of steps."""
+    return [(lon, round(41 + STEP * i, 6)) for i in (range(a, b + 1) if a < b else range(a, b - 1, -1))]
+
+
+def east(a, b, lat):
+    return [(round(12.05 + STEP * i, 6), lat) for i in range(a, b + 1)]
+
+
+class World:
+    """Some tracks and stops, and the routes on them."""
+
+    def __init__(self):
+        self.relations, self.ways, self.stops, self.places = {}, {}, {}, {}
+
+    def line(self, id, tracks, stops, **tags):
+        members = []
+        for name, point in stops:
+            n = len(self.stops) + 1
+            self.stops["n", n] = name, point
+            members.append(("n", n, "stop"))
+        for track in tracks:
+            self.ways[len(self.ways) + 1] = track
+            members.append(("w", len(self.ways), ""))
+        self.relations[id] = {"type": "route", "route": "subway", "ref": "A", **tags}, members
+        return self
+
+    def map(self):
+        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}))
+
+
+def at(step, lon=12.05):
+    return lon, 41 + STEP * step
+
+
+class Lines(unittest.TestCase):
+    def test_there_and_back_are_one_line(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("Middle", at(20)), ("North", at(40))], to="North", colour="#F68B1F")
+        w.line(2, [up(40, 0, 12.05 + SIDE)], [("North", at(40, 12.05 + SIDE)), ("Middle", at(20)), ("South", at(0))], to="South")
+        m = w.map()
+        self.assertEqual([(l["id"], l["ref"], l["color"]) for l in m.lines], [("r1", "A", "F68B1F")])
+        self.assertEqual(len(m.lines[0]["paths"]), 1)
+        self.assertEqual([[m.stations[s]["name"] for s in way] for way in m.lines[0]["ways"]], [["South", "Middle", "North"]])
+        self.assertEqual({about["slot"] for _, about in m.features()}, {0})
+
+    def test_a_branch_starts_at_the_same_end(self):
+        branch = up(0, 20) + east(1, 20, 41 + STEP * 20)
+        w = World().line(1, [up(0, 60)], [("South", at(0)), ("Fork", at(20)), ("North", at(60))])
+        w.line(2, [branch[::-1]], [("East", branch[-1]), ("Fork", at(20)), ("South", at(0))])
+        line = w.map()
+        self.assertEqual([[line.stations[s]["name"] for s in way] for way in line.lines[0]["ways"]], [["South", "Fork", "North"], ["South", "Fork", "East"]])
+        self.assertEqual(len(line.lines[0]["paths"]), 2)
+
+    def test_lines_on_one_track_lie_side_by_side(self):
+        w = World().line(1, [up(0, 60)], [("South", at(0)), ("North", at(60))])
+        # It goes the other way, and only as far as the middle
+        w.line(2, [up(60, 30, 12.05 + SIDE) + east(1, 30, 41 + STEP * 30)], [("North", at(60)), ("East", (12.08, 41 + STEP * 30))], ref="B", colour="#3783C6")
+        m = w.map()
+        slots = {}
+        for points, about in m.features():
+            slots.setdefault(about["ref"], []).append((about["slot"], points))
+        # Each is to the right of its own way, so they are on both sides of the track
+        a, b = ({s for s, points in slots[ref] if max(p[1] for p in points) > 41 + STEP * 40} for ref in "AB")
+        self.assertEqual(a, b)
+        self.assertEqual({abs(s) for s in a}, {0.5})
+        self.assertEqual(slots["A"][0][0], 0)
+        self.assertTrue(len(slots["A"]) > 3, "it moves over in steps")
+        marks = {about.get("name"): about for _, about in m.marks()}
+        self.assertEqual((marks["North"]["low"], marks["North"]["high"], marks["North"]["lines"]), (-0.5, 0.5, 2))
+        self.assertEqual({about["ref"] for _, about in m.badges()}, {"A", "B"})
+
+    def test_two_cities_have_a_line_1(self):
+        w = World().line(1, [up(0, 30)], [("A", at(0)), ("B", at(30))], route="tram", ref="1").line(2, [up(0, 30, 12.3)], [("C", at(0, 12.3)), ("D", at(30, 12.3))], route="tram", ref="1")
+        self.assertEqual([l["id"] for l in w.map().lines], ["r1", "r2"])
+
+    def test_what_is_no_line(self):
+        fine = {"route": "train", "ref": "FL1"}
+        self.assertTrue(railways.is_line(fine))
+        for more in ({"service": "long_distance"}, {"service": "long_distance;night"}, {"ref": "REG2377"}, {"ref": ""}, {"route": "bus"}, {"state": "proposed"}):
+            self.assertFalse(railways.is_line({**fine, **more}), more)
+        # Nobody can take a line without stops
+        self.assertEqual(World().line(1, [up(0, 30)], []).map().lines, [])
+
+    def test_colors(self):
+        self.assertEqual([railways.color({"colour": c}, "") for c in ("#f68b1f", "green", "#abc", "white", "nice", "#FFFFFF")], ["F68B1F", "2E8B3D", "AABBCC", None, None, None])
+
+
+class Stations(unittest.TestCase):
+    def test_one_station_of_two_lines(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("Termini", at(20))])
+        w.line(2, [east(-30, 30, 41 + STEP * 22)], [("West", (12.02, 41.022)), ("Roma Termini (FS)", (12.05, 41.022))], ref="FL1", route="train")
+        w.places = {"n7": ("Roma Termini", (12.051, 41.021)), "n8": ("Termini (MA)", (12.05, 41.0201)), "n9": ("Elsewhere", at(39))}
+        m = w.map()
+        termini = next(s for s in m.stations if s["name"] == "Termini")
+        self.assertEqual((termini["lines"], termini["id"], sorted(termini["ids"]), len(termini["parts"])), (["r1", "r2"], "n8", ["n7", "n8"], 2))
+        self.assertEqual(len(list(m.links())), 1)
+
+    def test_names(self):
+        self.assertEqual({railways.core(n, {"roma"}) for n in ("Termini", "Roma Termini", "Termini (MA-MB-FS)", "Stazione Termini")}, {"termini"})
+        self.assertEqual(railways.core("Roma", {"roma"}), "roma")
+
+
+class Files(unittest.TestCase):
+    def test_what_is_written(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("North", at(40))], network="ATAC")
+        w.line(2, [up(0, 40, 13)], [("Far", at(0, 13)), ("Away", at(40, 13))], ref="Z")
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            path, m = os.path.join(folder, "railways.sqlite"), w.map()
+            railways.build(m, {"bbox": [12, 41, 12.1, 41.1]}, path)
+            railways.write_layers(m, folder)
+            db = sqlite3.connect(path)
+            lines = [json.loads(d) for d, in db.execute("SELECT data FROM line")]
+            stations = db.execute("SELECT name, lines FROM station ORDER BY n").fetchall()
+            db.close()
+            layer = json.load(open(os.path.join(folder, "railways.geojson")))
+        self.assertEqual([(l["id"], l["ref"], l["mode"], l["network"], len(l["line"]), len(l["ways"][0])) for l in lines], [("r1", "A", "subway", "ATAC", 1, 2)])
+        self.assertEqual(stations, [("South", '["r1"]'), ("North", '["r1"]')])
+        self.assertEqual(lines[0]["ways"][0][1][1:], [41.04, 12.05])
+        self.assertEqual(layer["features"][0]["properties"], {"id": "r1", "ref": "A", "mode": "subway", "color": "#2B55A3", "slot": 0.0})
+
+
+if __name__ == "__main__":
+    unittest.main()

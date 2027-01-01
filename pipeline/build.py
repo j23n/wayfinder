@@ -29,8 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 FORMAT = 4  # Pack.swift has the newest that the app can read
-PARTS = ["map", "directions", "places", "trails", "timetable", "articles"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
+PARTS = ["map", "directions", "places", "trails", "railways", "timetable", "articles"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
 
 
 def run(*cmd, **kw):
@@ -219,15 +219,21 @@ def ground(osm, area, work):
     print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
 
 
-def build_map(osm, area, out, work, cores):
+def build_map(osm, area, out, work, cores, lines):
+    """`lines` are the area's railways."""
+    import railways
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
+    with open(kinds, "a") as f:
+        f.write("DOTS={" + ",".join(f'["{id}"]=true' for id in lines.drawn()) + "}\n")
+    railways.write_layers(lines, work)
     contours(area, work)
     ground(osm, area, work)
     # The config names these files, which are in the work folder.
     config = os.path.join(work, "config.json")
     with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
-        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.'))
+        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.')
+                .replace('"source": "railways', f'"source": "{work}/railways').replace('"source": "stations', f'"source": "{work}/stations').replace('"source": "badges', f'"source": "{work}/badges'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
@@ -299,8 +305,13 @@ def main():
             if not os.path.exists(osm) or os.path.getmtime(osm) < os.path.getmtime(src):
                 cut(src, {osm: area})
     path = lambda part: os.path.join(out, FILES[part])
-    if "map" in a.only:
-        build_map(osm, area, path("map"), work, a.cores)
+    if {"map", "railways"} & set(a.only):
+        import railways
+        lines = railways.Map(railways.read(osm))
+        if "railways" in a.only:
+            railways.build(lines, area, path("railways"))
+        if "map" in a.only:
+            build_map(osm, area, path("map"), work, a.cores, lines)
     if "directions" in a.only:
         build_directions(osm, area, path("directions"), work, a.cores)
     if "places" in a.only:
