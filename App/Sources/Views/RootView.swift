@@ -62,7 +62,8 @@ struct RootView: View {
                 get: { detent(model.size) },
                 set: { new in if let size = model.screen.sizes.first(where: { detent($0) == new }) { model.size = size } }))
             .presentationBackgroundInteraction(.enabled)
-            .presentationDragIndicator(.visible)
+            // The bar has no room for it, and a tap on the search field opens it
+            .presentationDragIndicator(model.size == .bar ? .hidden : .visible)
             .presentationBackground(.white)
             .presentationContentInteraction(.resizes)
             .interactiveDismissDisabled()
@@ -94,12 +95,12 @@ struct RootView: View {
 
     private func side(_ g: GeometryProxy) -> some View {
         // Where only the search bar or a button shows, the rest is map
-        let short: CGFloat? = model.size == .bar ? 82 : model.size == .button ? 146 : nil
+        let short: CGFloat? = model.size == .bar ? 70 : model.size == .button ? 146 : nil, corner: CGFloat = model.size == .bar ? 35 : 20
         return PanelView()
             .frame(width: min(Self.sidebar, g.size.width * 0.44))
             .frame(height: short)
-            .background(.white, in: .rect(cornerRadius: 20))
-            .clipShape(.rect(cornerRadius: 20))
+            .background(.white, in: .rect(cornerRadius: corner))
+            .clipShape(.rect(cornerRadius: corner))
             .shadow(color: .black.opacity(0.16), radius: 12, y: 2)
             .padding(12)
     }
