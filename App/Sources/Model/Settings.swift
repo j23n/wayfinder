@@ -70,7 +70,7 @@ enum Overlay: String, CaseIterable, Identifiable {
         switch self {
         case .hiking: "Marked trails, how hard they are, contour lines"
         case .cycling: "Marked routes, cycle paths, mountain bike trails"
-        case .transit: "Metro, trams, trains and stops"
+        case .transit: "Metro, trams, trains, boats and stops"
         case .parking: "Car parks, charging stations"
         case .amenities: "Public toilets, drinking water"
         }

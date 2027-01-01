@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import unicodedata
 from urllib.parse import quote
@@ -39,6 +40,7 @@ REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 NEW = "new-" + LIST
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 AT_ONCE = 4  # Files of a map that are packed or uploaded
+FULL = 990  # Files in a release. GitHub takes 1,000, and some may be on their way
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
 NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
@@ -67,21 +69,33 @@ def gh(*args, waits=None):
 
 
 class GitHub:
-    """One release. Each country has its own, because GitHub takes up to 1,000 files in one."""
+    """One release. Each country has its own, and another one when that is full, because GitHub takes up to 1,000 files in one."""
 
-    def __init__(self, tag=TAG):
-        self.tag, self.others = tag, {}
-        try:
-            self.release = gh(f"repos/{REPO}/releases/tags/{tag}")
-        except RuntimeError as e:
-            if "404" not in str(e):
-                raise
+    def __init__(self, tag=TAG, release=None):
+        self.tag, self.others, self.next, self.turn = tag, {}, None, threading.Lock()
+        self.release = release or self.find(tag)
+        if not self.release:
             # Not the latest release: that is for versions of the app
             self.release = gh(f"repos/{REPO}/releases", "-f", f"tag_name={tag}", "-f", f"name=Offline maps{'' if tag == TAG else ': ' + tag[len(TAG) + 1:]}", "-f", f"body={NOTES}", "-f", "make_latest=false")
         self.files = self.there()
         # An upload that broke off stays, and is in the way of the next one
         for name in [n for n, a in self.files.items() if a["state"] != "uploaded"]:
             self.delete(name)
+        if tag != TAG and (more := self.find(self.after())):
+            self.next = GitHub(self.after(), more)
+
+    @staticmethod
+    def find(tag):
+        try:
+            return gh(f"repos/{REPO}/releases/tags/{tag}")
+        except RuntimeError as e:
+            if "404" not in str(e):
+                raise
+
+    def after(self):
+        """The name of the release that takes the files when this one is full: maps-italy, maps-italy-2, maps-italy-3."""
+        start, _, number = self.tag.rpartition("-")
+        return f"{start}-{int(number) + 1}" if number.isdigit() else self.tag + "-2"
 
     def there(self):
         """The files that GitHub has."""
@@ -101,12 +115,21 @@ class GitHub:
         return self.others[tag]
 
     def has(self, name):
-        return name in self.files
+        return name in self.files or bool(self.next and self.next.has(name))
 
     def url(self, name):
+        """Only right once the file is there, because that settles which release has it."""
+        if name not in self.files and self.next and self.next.has(name):
+            return self.next.url(name)
         return f"https://github.com/{REPO}/releases/download/{self.tag}/{name}"
 
     def put(self, path, name):
+        with self.turn:  # Several files come at once, and only one of them makes the next release
+            full = self.tag != TAG and len(self.files) >= FULL
+            if full and not self.next:
+                self.next = GitHub(self.after())
+        if full:
+            return self.next.put(path, name)
         for wait in (*WAITS, None):
             try:
                 self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
@@ -159,7 +182,7 @@ class GitHub:
         self.rename_list()
 
     def clean(self, used):
-        for other in self.others.values():
+        for other in (*self.others.values(), *([self.next] if self.next else [])):
             other.clean(used)
         now = datetime.datetime.now(datetime.timezone.utc)
         for name, a in list(self.files.items()):
@@ -265,8 +288,10 @@ def publish(folders, place, say=print):
                 if not store.has(sha + ".gz") and sha not in puts:
                     puts[sha] = packed[name]
                     new += size
-                files[name] = {"path": name, "url": store.url(sha + ".gz"), "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
+                files[name] = {"path": name, "url": "", "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
             list(pool.map(lambda sha: store.put(puts[sha], sha + ".gz"), puts))
+            for name in names:
+                files[name]["url"] = store.url(files[name]["sha256"] + ".gz")
             for path in packed.values():
                 os.remove(path)
             files = {name: f for name, f in files.items() if name in wanted}

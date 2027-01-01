@@ -19,7 +19,7 @@ struct PlaceView: View {
                 if let new = model.community.addition(of: place) { addition(new) }
                 if !hasMap { MapOffer(at: place.coordinate).padding(.bottom, 14) }
                 // At a stop, what leaves next matters more than its history
-                if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
+                if ["station", "bus_stop", "ferry_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
                 About(place: place).padding(.bottom, 6)
                 facts
                 if place.isOnOpenStreetMap { ReviewList(place: place) }
@@ -207,14 +207,20 @@ private struct Departures: View {
         }
         // Again when a new timetable arrives, whose lines have other numbers
         .task(id: [AnyHashable(place.id), AnyHashable(model.library.pack(at: place.coordinate)?.timetable.map(ObjectIdentifier.init))]) {
-            let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0, railways = model.railways, id = place.id, isStation = place.kindID == "station"
+            let c = place.coordinate, railways = model.railways, id = place.id, isStation = place.kindID == "station", isFerry = place.kindID == "ferry_stop", name = place.name
             let timetable = model.library.pack(at: c)?.timetable
-            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
+            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30, boats: isFerry) }.value
             lines = rails
-            let buses = await model.buses(at: place)
+            let others = await model.buses(at: place)
             guard !Task.isCancelled else { return }
-            lines += buses
+            // A large ferry stop has several piers, and the timetable knows which boats leave from this one
+            lines = !isFerry || others.isEmpty ? rails + others : others.map { line in
+                var line = line
+                line.line.color = rails.first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame }?.line.color ?? line.line.color
+                return line
+            }
             guard let timetable else { return }
+            let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c, named: name) }.value : isStation ? 200 : 40
             // What has left goes away, also while the page stays open
             repeat {
                 let time = Date()
