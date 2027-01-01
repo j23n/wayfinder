@@ -300,7 +300,7 @@ def main():
     if from_osm:
         stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
         date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
-    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
+    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], **({"region": area["region"]} if area.get("region") else {}), "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
             "timezone": area["timezone"], "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
             "timetables": old.get("timetables", []) if ends is None else ends, "timetables_from": old.get("timetables_from", "") if ends is None else datetime.date.today().isoformat()}

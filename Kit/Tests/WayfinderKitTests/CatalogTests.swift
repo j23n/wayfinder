@@ -54,6 +54,18 @@ import Testing
         #expect(MapCountry.all(here: [], others: []).isEmpty)
     }
 
+    @Test func listsARegionsPartsTogether() throws {
+        let made = { (name: String, region: String?) in
+            var map = try self.map(name)
+            (map.info.name, map.info.region) = (name, region)
+            return map
+        }
+        let maps = [try made("Milan", "Lombardy"), try made("Marche", nil), try made("Bergamo", "Lombardy"), try made("Liguria", nil)]
+        let regions = try #require(MapCountry.all(here: [], others: maps).first).regions
+        #expect(regions.map(\.name) == ["Liguria", "Lombardy", "Marche"] && regions.map(\.hasParts) == [false, true, false])
+        #expect(regions[1].maps.map(\.info.name) == ["Bergamo", "Milan"] && regions[1].download == 2 * maps[0].download)
+    }
+
     @Test func unpacksAndNoticesDamage() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

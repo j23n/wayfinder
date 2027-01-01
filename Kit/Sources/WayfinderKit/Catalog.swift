@@ -68,6 +68,16 @@ public struct Catalog: Codable, Hashable, Sendable {
     }
 }
 
+/// A region that has one map or several parts.
+public struct MapRegion: Hashable, Sendable, Identifiable {
+    public var name: String
+    public var maps: [Catalog.Map]
+
+    public var id: String { name }
+    public var hasParts: Bool { maps.contains { $0.info.region != nil } }
+    public var download: Int { maps.reduce(0) { $0 + $1.download } }
+}
+
 /// A country's maps, each group by name.
 public struct MapCountry: Hashable, Sendable, Identifiable {
     public var name: String
@@ -79,6 +89,14 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
     public var id: String { name }
     public var bytes: Int { here.reduce(0) { $0 + $1.bytes } }
 
+    /// The maps that can be downloaded, with the parts of a region together.
+    public var regions: [MapRegion] {
+        others.reduce(into: []) { all, map in
+            let name = map.info.region ?? map.info.name
+            if all.last?.name == name { all[all.count - 1].maps.append(map) } else { all.append(MapRegion(name: name, maps: [map])) }
+        }
+    }
+
     public init(name: String, here: [PackInfo] = [], others: [Catalog.Map] = []) { (self.name, self.here, self.others) = (name, here, others) }
 
     /// The countries of all these maps, by name.
@@ -89,8 +107,13 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
         let isBefore = { (a: String, b: String) in a.localizedStandardCompare(b) == .orderedAscending }
         return countries.values.map { country in
             var country = country
-            country.here.sort { isBefore($0.name, $1.name) }
-            country.others.sort { isBefore($0.info.name, $1.info.name) }
+            // A region's parts are next to each other
+            let isFirst = { (a: PackInfo, b: PackInfo) in
+                let (x, y) = (a.region ?? a.name, b.region ?? b.name)
+                return x == y ? isBefore(a.name, b.name) : isBefore(x, y)
+            }
+            country.here.sort(by: isFirst)
+            country.others.sort { isFirst($0.info, $1.info) }
             return country
         }
         .sorted { isBefore($0.name, $1.name) }

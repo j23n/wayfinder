@@ -14,6 +14,8 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var country: String
+    /// The state or region that this is a part of, such as Lombardy for Milan. Nil for a whole one.
+    public var region: String?
     public var bbox: [Double]
     /// The edge of the area, when it isn't the box.
     public var border: Border?
@@ -32,7 +34,7 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var regions: [PackInfo]?
 
     enum CodingKeys: String, CodingKey {
-        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from", crossings, regions
+        case format, id, name, country, region, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from", crossings, regions
     }
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }
