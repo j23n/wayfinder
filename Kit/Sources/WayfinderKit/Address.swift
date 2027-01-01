@@ -125,11 +125,12 @@ extension MapSearch {
         for (i, part) in parts.enumerated() {
             var best: (place: Place, street: [String], rank: (Int, Int, Int, Double))?
             for house in Address.houses(part) {
-                let street = house.street.joined(separator: " ") + " "
                 for (n, number) in house.numbers.enumerated() {
                     for p in maps.flatMap({ $0.addresses(number, on: house.street) }) {
                         guard let t = town(of: p.city, p.coordinate, after: i) else { continue }
-                        let rank = (t, Words.split(p.name).joined(separator: " ").hasPrefix(street) ? 0 : 1, n, away(p.coordinate))
+                        // The number comes right after the whole name: "Via Roma 5" isn't at Via Roma Antica 5
+                        let name = Words.split(p.name), isWhole = name.starts(with: house.street) && name.dropFirst(house.street.count).first?.first?.isNumber == true
+                        let rank = (t, isWhole ? 0 : 1, n, away(p.coordinate))
                         if best.map({ rank < $0.rank }) ?? true { best = (p, house.street, rank) }
                     }
                 }
