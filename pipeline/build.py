@@ -147,7 +147,9 @@ def heights(area):
 
 
 def contours(area, work):
-    """Lines of the same height, every 100 m and every 20 m in between. Smoothed a little, or trees and houses make them ragged."""
+    """Lines of the same height, every 100 m and every 20 m in between. Smoothed a little, or trees and houses make them ragged.
+    The heights go on under the sea, which needs no lines. Points that are less than 3 m off a straight line go, before the lines
+    are cut into tiles, or they wouldn't meet at the edges."""
     _, files = heights(area)
     w, s, e, n = area["bbox"]
     box = [w - 0.02, s - 0.02, e + 0.02, n + 0.02]
@@ -156,7 +158,7 @@ def contours(area, work):
     run("gdalwarp", "-q", "-overwrite", "-tr", 1 / 3600, 1 / 3600, "-r", "cubicspline", at("coarse.tif"), at("smooth.tif"))
     run("gdal_contour", "-q", "-a", "ele", "-i", 20, at("smooth.tif"), at("contours.shp"))
     for name, rule in (("contours-100", "="), ("contours-20", "<>")):
-        run("ogr2ogr", "-q", "-overwrite", "-dialect", "sqlite", "-sql", f"SELECT geometry, CAST(ele AS INTEGER) AS ele FROM contours WHERE CAST(ele AS INTEGER) % 100 {rule} 0",
+        run("ogr2ogr", "-q", "-overwrite", "-simplify", 0.00003, "-dialect", "sqlite", "-sql", f"SELECT geometry, CAST(ele AS INTEGER) AS ele FROM contours WHERE ele > 0 AND CAST(ele AS INTEGER) % 100 {rule} 0",
             at(name + ".shp"), at("contours.shp"))
     for name in ("coarse.tif", "smooth.tif", "contours.shp", "contours.shx", "contours.dbf", "contours.prj"):  # Up to 2 GB
         if os.path.exists(at(name)):

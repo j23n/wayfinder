@@ -188,7 +188,7 @@ Transitous comes first. A region needs another source when more than 20% of its 
 The hiking layer uses two of the tiles' layers. An older app ignores them, and the app shows less with a map that lacks them.
 
 - `hike` comes from OpenStreetMap: `route`, a marked hiking route with its `name` and its `rank` from 1 (crosses countries) to 4 (local), `path`, how `hard` a path is from 1 to 6 by the Swiss Alpine Club's scale, and `pass`.
-- `contour` has a line for every 20 m of height, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
+- `contour` has a line for every 20 m of height above the sea, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
 
 ## Trails
 
