@@ -22,7 +22,7 @@ help:
 	@echo "make publish       puts the maps in TestMaps and Maps where the app downloads them (pipeline/README.md)"
 	@echo "make timetables    brings the published maps' timetables up to date (pipeline/README.md)"
 	@echo "make release       builds, checks and publishes the maps of all regions (pipeline/README.md)"
-	@echo "make clean         deletes what was built, but not the articles and the map runs' files"
+	@echo "make clean         deletes what was built, but not what the map runs keep"
 	@echo "make ci-linux | ci-macos   what CI runs"
 
 bootstrap: tools project
@@ -57,7 +57,6 @@ ci-linux: test test-pipeline
 ci-macos:
 	@status=0; $(MAKE) --no-print-directory test-app || status=$$?; $(MAKE) --no-print-directory screenshots; exit $$status
 
-# The articles and the folders of the map runs stay, because some of it can't be made again.
+# Only what these commands build again. The rest of .build stays, because some of what the map runs keep there can't be made again.
 clean:
-	rm -rf $(XCODEPROJ)
-	@[ ! -d .build ] || find .build -mindepth 1 -maxdepth 1 ! -name 'articles.sqlite*' ! -name release ! -name weekly ! -name maps -exec rm -rf {} +
+	rm -rf $(XCODEPROJ) '$(DERIVED_DATA)' '$(TEST_RESULTS)' .build/native .build/published

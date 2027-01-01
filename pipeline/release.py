@@ -22,7 +22,8 @@
 
 It can stop at any time: the next run carries on where it was. It works in .build/release, and report.txt there says
 what happened. It needs about 40 GB there, because a map is deleted once it's published. At its end, only what the
-next run needs stays: maps that aren't published, and the operators' last good files in feeds.
+next run needs stays: maps that aren't published, and the operators' last good files in feeds. The files from
+OpenStreetMap, the heights and the articles are in ~/wayfinder-data, which all runs share and none deletes (data.py).
 """
 import argparse
 import concurrent.futures
@@ -42,6 +43,7 @@ import traceback
 import articles
 import build
 import check
+import data
 import native
 import network
 import publish
@@ -76,7 +78,7 @@ class Run:
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
-        for folder in ("osm", "cut", "feeds", "split", "maps", "main", "old", "logs"):
+        for folder in ("cut", "feeds", "split", "maps", "main", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
         self.state = self.read("state.json", {})
 
@@ -155,12 +157,7 @@ class Run:
     # OpenStreetMap
 
     def extract(self, name):
-        path = self.at("osm", name.replace("/", "-") + ".osm.pbf")
-        if os.path.exists(path) and time.time() - os.path.getmtime(path) > OLD * 86400:
-            os.remove(path)
-        if not os.path.exists(path):
-            self.say(f"downloading OpenStreetMap's {name}")
-        return build.fetch(EXTRACTS.format(name), path)
+        return data.openstreetmap(EXTRACTS.format(name), say=lambda _: self.say(f"downloading OpenStreetMap's {name}"))
 
     def cut(self, wanted):
         """Cuts regions of one country out of its file."""
@@ -185,7 +182,6 @@ class Run:
                 os.replace(pieces[0], out)
         for x in names:
             network.main_roads(self.extract(x), self.main(x))
-            os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
 
     def main(self, x):
         """Where the main roads of a country's file are kept for its network."""
@@ -368,7 +364,6 @@ class Run:
                 for x in extracts:
                     if not fresh(x):
                         network.main_roads(self.extract(x), self.main(x))
-                        os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
                 roads = [self.main(x) for x in extracts]
             network.make(country, roads, trains, maps, new, old(), self.at("build", name), self.cores, self.today)
             shutil.rmtree(self.at("build", name), ignore_errors=True)
@@ -463,15 +458,11 @@ class Run:
         """Deletes the working files at the end of a run, but for those that the next one needs to carry on."""
         if self.keep:
             return
-        # A map's own working files are made again with it. The heights are downloads that all maps share
-        for name in os.listdir(self.at("build")) if os.path.exists(self.at("build")) else []:
-            if name != "heights":
-                self.drop("build", name)
+        self.drop("build")
         to_build = stopped or self.counts["failed"] or os.listdir(self.at("cut"))
         to_publish = any(f.endswith(".json") for f in os.listdir(self.at("maps")))
         if not to_build:
-            for name in ("build", "osm", "old"):
-                self.drop(name)
+            self.drop("old")
         if not to_build and not to_publish:
             self.drop("split")
 
@@ -530,7 +521,9 @@ def main():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
     if not a.timetables:
         try:
-            native.tool("places")  # Now, and not after an hour
+            # Now, and not after an hour
+            native.tool("places")
+            data.at("articles.sqlite")
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds

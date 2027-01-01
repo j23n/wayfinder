@@ -8,8 +8,8 @@ The articles come from Wikimedia Enterprise (https://enterprise.wikimedia.com), 
 paragraphs and lists instead of a page's code. A free account is enough. Its name and password are in the Mac's
 Keychain: `security add-generic-password -s wikimedia-enterprise -a <name> -w` asks for the password.
 
-.build/articles.sqlite keeps every article that a map has asked for. After 30 days it's fetched again. A few articles come
-one by one, of which the account has 50,000 a month. For more, `refresh` reads a snapshot of the whole Wikipedia in that
+articles.sqlite in ~/wayfinder-data (data.py) keeps every article that a map has asked for. After 30 days it's fetched
+again. A few articles come one by one, of which the account has 50,000 a month. For more, `refresh` reads a snapshot of the whole Wikipedia in that
 language as it downloads it, and keeps only the wanted ones. It never stores the snapshot, which has up to 40 GB.
 
 A map has the text of its places' articles, without tables, notes, references and pictures.
@@ -35,9 +35,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import data
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-STORE = os.path.join(ROOT, ".build/articles.sqlite")
 OLD = 30  # Days after which an article is fetched again
 MANY = 10_000  # Entries in Wikidata. Up to that, their articles come one by one. About one in four has one
 SERVICE = "wikimedia-enterprise"  # In the Keychain
@@ -445,7 +445,8 @@ def doubts(path):
 class Store:
     """Every article that a map has asked for, as Wikimedia sent its text. So a change to `text_of` needs no new download."""
 
-    def __init__(self, path=STORE):
+    def __init__(self, path=None):
+        path = path or data.at("articles.sqlite")
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.db = sqlite3.connect(path, timeout=600)  # Several maps may be built at once
         self.db.executescript("""PRAGMA journal_mode=WAL;
@@ -607,7 +608,7 @@ def languages(country):
     return list(dict.fromkeys([*LANGUAGES.get(country, []), "en"]))
 
 
-def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True):
+def build(places, country, out, path=None, today=None, account=None, ask=wikidata, fetches=True):
     """Without an account, or with `fetches` off, a map gets what the store has."""
     ids, pages = wanted(places)
     langs = languages(country)
