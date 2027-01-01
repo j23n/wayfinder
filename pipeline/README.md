@@ -72,6 +72,7 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 - The most read 10% of the sights get one, and the most read 10% of the towns, but at least 50 sights and 20 towns in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
 - The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings. So is one whose license asks for the author's name when nobody is named.
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
+- When several maps ask Wikidata at once, it makes them wait for hours. So a release asks about a whole country before its first map, and only one map at a time gets its pictures. A country's first ones still take hours. `--stored-pictures` builds its maps without waiting for them, and `build.py <area> --only articles --stored-articles` adds them later.
 - `.build/pictures.sqlite` keeps the pictures and what Wikidata says for 180 days, and `.build/qrank.csv.gz` the ranks for 30.
 
 In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
@@ -113,7 +114,7 @@ It works in `.build/release`, and needs about 40 GB there. At its end it deletes
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `divide.py` proposes the parts of a region whose map is too large, with about as many places in each and a short border between them. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
 
 ### A country's network
 

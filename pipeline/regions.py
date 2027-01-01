@@ -10,7 +10,7 @@ from OpenStreetMap. To add one, add a feature with an `id`, a `name`, the `count
 place is between two maps.
 
 A map should be about 100 MB to download. A larger region is split into parts, which have its name as their `region`, and
-the app lists them together. Where CoMaps has no smaller borders, `provinces` names a part's provinces by their codes in
+the app lists them together. divide.py proposes the parts. Where CoMaps has no smaller borders, `provinces` names a part's provinces by their codes in
 ISO 3166-2, or Germany's districts as DE- and their official number. The osmium tool makes the file from a country's:
 `osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries.
 """
@@ -35,6 +35,12 @@ def load():
     return out
 
 
+def save(features):
+    with open(FILE, "w") as out:
+        lines = ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in features)
+        out.write('{"type":"FeatureCollection","features":[\n' + lines + "\n]}\n")
+
+
 def read(path):
     """One of CoMaps' borders: rings of points, and those whose name starts with ! are holes."""
     from shapely.geometry import Polygon
@@ -53,13 +59,18 @@ def read(path):
     return unary_union(land).difference(unary_union(holes))
 
 
+def code_of(tags):
+    """A province's or a district's code, or None."""
+    return tags.get("ISO3166-2") or ("DE-" + tags["de:amtlicher_gemeindeschluessel"] if "de:amtlicher_gemeindeschluessel" in tags else None)
+
+
 def provinces(path, codes):
     """The shapes of some provinces in an OpenStreetMap file, by their codes."""
     import osmium
     from shapely import wkb
     found, geometry = {}, osmium.geom.WKBFactory()
     for o in osmium.FileProcessor(path).with_areas().with_filter(osmium.filter.EntityFilter(osmium.osm.AREA)):
-        code = o.tags.get("ISO3166-2") or "DE-" + o.tags.get("de:amtlicher_gemeindeschluessel", "")
+        code = code_of(o.tags)
         if code in codes:
             found[code] = wkb.loads(geometry.create_multipolygon(o), hex=True)
     if codes - set(found):
@@ -126,9 +137,7 @@ def main():
         f["properties"]["start"] = largest_town(g)
         rounded = lambda c: [rounded(x) for x in c] if isinstance(c[0], (tuple, list)) else [round(v, 4) for v in c]
         f["geometry"] = {"type": "MultiPolygon", "coordinates": rounded(mapping(g)["coordinates"])}
-    with open(FILE, "w") as out:
-        lines = ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in features)
-        out.write('{"type":"FeatureCollection","features":[\n' + lines + "\n]}\n")
+    save(features)
     print(f"{len(features)} regions, {os.path.getsize(FILE) / 1e6:.1f} MB")
 
 
