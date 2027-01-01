@@ -26,6 +26,8 @@ actor DirectionsEngine {
         /// The number of the first of the stops.
         var firstStop = 1
         var mode: TravelMode
+        /// Whether it's a walk between rides, which takes no ferry.
+        var staysOnLand = false
         var options = RouteOptions()
         var miles = false
         /// The direction of travel, when the person is on their way already.
@@ -140,7 +142,7 @@ actor DirectionsEngine {
                 var walks: [Int: Trip] = [:]
                 for (i, leg) in j.legs.enumerated() {
                     guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25, let pack = home ?? maps.pack(with: a, b) else { continue }
-                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
+                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, staysOnLand: true, options: q.options), in: pack))
                     known[[a, b]] = walks[i]
                 }
                 guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { continue }
@@ -202,7 +204,7 @@ actor DirectionsEngine {
     /// The next journeys, the one that arrives first in front. Between two stops, walking is often faster.
     private func rideOrWalk(_ q: Question, through maps: Maps) throws -> [Trip] {
         let rides = (try? rides(q, through: maps)) ?? [], first = rides.compactMap(\.arrive).min()
-        if q.from.distance(to: q.to) < 3000, let walk = try? street(Question(from: q.from, to: q.to, name: q.name, mode: .walk, options: q.options), through: maps) {
+        if q.from.distance(to: q.to) < 3000, let walk = try? street(Question(from: q.from, to: q.to, name: q.name, mode: .walk, staysOnLand: true, options: q.options), through: maps) {
             let arrive = q.leaving.addingTimeInterval(walk.seconds)
             if arrive <= first ?? .distantFuture {
                 let leg = Journey.Leg.walk(from: q.from, to: q.to, toName: q.name, meters: walk.meters, seconds: walk.seconds)
@@ -230,7 +232,7 @@ actor DirectionsEngine {
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
             func ask(within meters: Int?) throws -> [[TimeInterval?]] {
-                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to], within: meters)))
+                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.staysOnLand ? .transit : q.mode, options: q.options, trip: [q.from, q.to], within: meters)))
             }
             var times = try ask(within: nil)
             for meters in Self.around where q.mode == .car && (from == [q.from] || to == [q.to]) && times.allSatisfy({ $0.allSatisfy { $0 == nil } }) { times = try ask(within: meters) }
@@ -273,16 +275,16 @@ actor DirectionsEngine {
 
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
-        let engine = try engine(for: roads)
+        let engine = try engine(for: roads), mode = q.staysOnLand ? .transit : q.mode
         func ask(within meters: Int?) throws -> String {
-            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
         }
         var found: String?
         for meters in [nil] + (q.mode == .car ? Self.around : []) where found == nil {
             do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
         }
         guard let answer = found else { throw DirectionsProblem.noWay }
-        let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: q.mode, options: q.options))
+        let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: mode, options: q.options))
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
 
