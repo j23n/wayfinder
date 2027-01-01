@@ -88,7 +88,7 @@ def lines(border):
     return [[line(p.exterior.coords)] + [line(r.coords) for r in p.interiors] for p in border.geoms]
 
 
-def cut(src, wanted, margin=0.03):
+def cut(src, wanted, margin=0.01):
     """Cuts areas out of an OpenStreetMap file. `wanted` has the area for each new file. Directions and outlines need a
     little more than the area itself."""
     from shapely.geometry import box, mapping

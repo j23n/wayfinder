@@ -2,7 +2,7 @@
 """The roads that cross a region's border into another region, for trips that go on in the next map.
 
 The app finds a way to one of these points in one map, and goes on from there in the next. Each map has the roads for
-about 3 km past its border, so a point on the border is on the same road in both, also when they are from different days.
+about 1 km past its border, so a point on the border is on the same road in both, also when they are from different days.
 
 - `find` lists the points, from the roads in OpenStreetMap that were cut for the region.
 - `minutes` has Valhalla work out how long a car takes from each main road that comes in to each that goes out. So the
