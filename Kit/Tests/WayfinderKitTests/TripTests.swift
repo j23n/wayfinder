@@ -391,6 +391,27 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(try Directions.walks(from: broken) == [400] && Directions.times(from: broken) == [[nil]])
     }
 
+    @Test func leavesMoreTimeToChange() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = try #require(ISO8601DateFormatter().date(from: "2027-01-13T08:00:00Z"))
+        /// The shortest time from one ride to the next, without the walk.
+        func wait(_ changing: Int) -> Double? {
+            let found = t.nextJourneys(from: Coordinate(lat: 44.49381, lon: 11.34293), to: Coordinate(lat: 44.5308, lon: 11.2927), leaving: now, changing: changing)
+            return found.flatMap { j in
+                var last: Date?, walked = 0.0, out: [Double] = []
+                for leg in j.legs {
+                    switch leg {
+                    case .walk(_, _, _, _, let seconds): walked += seconds
+                    case .ride(_, _, let stops, _):
+                        if let last { out.append(stops[0].time.timeIntervalSince(last) - walked) }
+                        (last, walked) = (stops.last?.time, 0)
+                    }
+                }
+                return out
+            }.min()
+        }
+        #expect(try #require(wait(0)) < 600 && #require(wait(10)) >= 600)
+    }
+
     @Test func aJourneyIsATrip() throws {
         let j = try #require(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5308, 11.2927), "2027-01-13 09:00").first)
         let t = Trip(j, to: "Airport")

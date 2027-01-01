@@ -107,15 +107,16 @@ public final class Timetable: @unchecked Sendable {
 
     /// The next journeys that leave at a time or later, the first to arrive first. When none leaves within a day, they are
     /// those of the next day in the week after it that has any. When none is faster than walking, the slower ones are there.
-    public func nextJourneys(from a: Coordinate, to b: Coordinate, leaving: Date, wanted: Int = 5, walks: Walks = Timetable.estimate) -> [Journey] {
+    /// - Parameter changing: minutes to add to each change, for when the operators think that people walk faster than they do.
+    public func nextJourneys(from a: Coordinate, to b: Coordinate, leaving: Date, wanted: Int = 5, changing: Int = 0, walks: Walks = Timetable.estimate) -> [Journey] {
         guard let ends = ends(from: a, to: b, walks: walks) else { return [] }
         if ends.foot > 0 {
-            let faster = search(ends, leaving: leaving, wanted: wanted, foot: ends.foot)
+            let faster = search(ends, leaving: leaving, wanted: wanted, foot: ends.foot, changing: changing)
             if !faster.isEmpty { return faster }
         }
         var found: [Journey] = []
         for time in searches(from: leaving) where !Task.isCancelled {
-            found += search(ends, leaving: time, wanted: wanted, foot: 0)
+            found += search(ends, leaving: time, wanted: wanted, foot: 0, changing: changing)
             // One that waits for days at a stop on the way is only the best until those that leave later are known
             if found.contains(where: { $0.arrive <= time.addingTimeInterval(24 * 3600) }) { break }
         }
@@ -144,13 +145,22 @@ public final class Timetable: @unchecked Sendable {
     }
 
     /// - Parameter foot: only journeys that take fewer minutes, or all with 0.
-    private func search(_ e: Ends, leaving: Date, wanted: Int, foot: Int32) -> [Journey] {
+    private func search(_ e: Ends, leaving: Date, wanted: Int, foot: Int32, changing: Int = 0) -> [Journey] {
         let weeks = weeksPast(leaving), first = Int64((shift(leaving, weeks: -weeks).timeIntervalSince1970 / 60).rounded(.up)) * 60
-        guard let r = wt_search(timetable, e.from, Int32(e.from.count), e.to, Int32(e.to.count), first, first + 3600, first + 24 * 3600, Int32(wanted), foot) else { return [] }
+        guard let r = wt_search(timetable, e.from, Int32(e.from.count), e.to, Int32(e.to.count), first, first + 3600, first + 24 * 3600, Int32(wanted), foot, Int32(changing)) else { return [] }
         defer { wt_free(r) }
         var list: UnsafePointer<wt_journey>?
         let count = Int(wt_journeys(r, &list))
-        let all = UnsafeBufferPointer(start: list, count: count).map { journey($0, in: r, from: e.a, to: e.b, weeks: weeks) }
+        let all = UnsafeBufferPointer(start: list, count: count).map { j in
+            var out = journey(j, in: r, from: e.a, to: e.b, weeks: weeks)
+            // The minutes more are for waiting, unless the walk turns out to take them
+            for i in out.legs.indices.dropFirst().dropLast() {
+                if changing > 0, case .walk(let from, let to, let name, let meters, let seconds) = out.legs[i] {
+                    out.legs[i] = .walk(from: from, to: to, toName: name, meters: meters, seconds: max(0, seconds - Double(changing) * 60))
+                }
+            }
+            return out
+        }
         return all.sorted { ($0.arrive, $1.leave) < ($1.arrive, $0.leave) }
     }
 

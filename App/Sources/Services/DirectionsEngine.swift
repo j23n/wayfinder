@@ -135,11 +135,14 @@ actor DirectionsEngine {
             times[ride] = next
             return next
         }
-        // When none works out with its walks along the streets, the ones after them may
-        for _ in 0 ..< 4 where found.isEmpty {
+        // Operators think that people change faster than they do along the streets. When none works out or only a late one does, look for
+        // those with more time to change, and then for the ones after them
+        var missed = Date.distantFuture, tried: Set<Journey> = []
+        for changing in [0, 4, 10, 10, 10] {
+            if let first = found.compactMap(\.arrive).min(), changing != 4 || first < missed.addingTimeInterval(1800) { break }
             try Task.checkCancellation()
             let journeys = together?.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0), walksThere: walks(engines.1))
-                ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0))
+                ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, changing: changing, walks: walks(engines.0))
             guard let last = journeys.map(\.leave).max() else { break }
             for j in journeys.prefix(60) where isWanted(j) {
                 try Task.checkCancellation()
@@ -149,14 +152,15 @@ actor DirectionsEngine {
                     walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, staysOnLand: true, options: q.options), in: pack))
                     known[[a, b]] = walks[i]
                 }
-                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { continue }
+                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { missed = min(missed, j.arrive); continue }
+                guard tried.insert(timed).inserted else { continue }
                 var next: [Int: [Date]] = [:]
                 for (i, leg) in timed.legs.enumerated() {
                     if case .ride(let line, let sign, let stops, _) = leg { next[i] = later(than: Ride(line: line, headsign: sign, stops: stops)) }
                 }
                 found.append(Trip(timed, to: q.name, walks: walks, later: next))
             }
-            leaving = last.addingTimeInterval(60)
+            if together != nil || changing == 10 { leaving = last.addingTimeInterval(60) }
         }
         guard !found.isEmpty else { throw DirectionsProblem.noWay }
         return found.sorted { ($0.arrive ?? .distantFuture, $1.leave ?? .distantPast) < ($1.arrive ?? .distantFuture, $0.leave ?? .distantPast) }
