@@ -44,6 +44,7 @@ import traceback
 import articles
 import build
 import check
+import crossings
 import divide
 import native
 import network
@@ -53,6 +54,8 @@ import regions
 import transit
 from build import HERE, ROOT
 
+FERRY = crossings.ROADS.index("ferry")  # Crosses the sea between two regions, often far from the other one
+NEAR = 0.004  # Degrees that a road's place at the border may be from the region behind it, about 400 m
 OLD = 30  # Days after which a map is built again
 DROPPED = 0.02  # Of a region's trips. When more of them make no sense, something is wrong
 MEMORY = 5_000_000_000  # For each map that is built at once. tilemaker takes the most
@@ -516,21 +519,28 @@ class Run:
 
     def all(self, chosen, maps=False, only_timetables=False):
         """`maps` builds every map again, and `only_timetables` none."""
+        import shapely
         self.listed = check.list_of(self.source)
         best = {}
         for m in self.listed:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        ids = {r["id"] for r in regions.load()} | {r["id"] for r in chosen}
+        borders = {r["id"]: r["border"] for r in [*regions.load(), *chosen]}
+
+        def fits(info, r):
+            """Whether a map still has its region's border, and its roads lead into the regions that are behind it now. One may
+            be several by now, have another ID, or have given that part of the border to another."""
+            return "crossings" in info and info.get("border") == build.lines(r["border"]) and all(
+                p[0] in borders and (p[1] == FERRY or borders[p[0]].dwithin(shapely.Point(p[4], p[3]), NEAR)) for p in info["crossings"]["points"])
 
         def is_old(r):
             info = best.get(r["id"])
-            if info is None or maps or info["date"] < oldest or not {"trails", "railways"} <= set(info["sizes"]) or "crossings" not in info or info.get("border") != build.lines(r["border"]):
-                return True
-            # Its roads lead into a map that is now several, or has another ID
-            return any(p[0] not in ids for p in info["crossings"]["points"])
+            return info is None or maps or info["date"] < oldest or not {"trails", "railways"} <= set(info["sizes"]) or not fits(info, r)
 
+        for r in chosen:  # Also those that wait to be published
+            if self.is_built(r) and not fits(self.read(f"maps/{r['id']}/manifest.json", {}), r):
+                self.drop("maps", r["id"] + ".json")
         whole = [] if only_timetables or self.networks else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if not self.networks and r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
