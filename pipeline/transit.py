@@ -167,9 +167,31 @@ def refresh(folder, countries, today, say, anyway=()):
 
 # Reading GTFS
 
+MANY = 25  # More trams or metros than this, and no bus, is a mistake in the file. Only the largest networks have so many, and buses too
+
+
+def german_types(head, rows, companies):
+    """The rows of routes.txt with the types that they should have. Germany's file has most of Nuremberg's buses as trams and Bochum's
+    as metros, but their operators there are called "Bus Nürnberg" and "BOGESTRA Bus". A metro's sign always has a U, so Bochum's 302
+    is a tram. A tram that nobody else calls one would be a second line in the map, next to the same bus from another file."""
+    at = {h: i for i, h in enumerate(head)}
+    for r in rows:
+        kind = at["route_type"]
+        if r[kind].strip() in ("0", "1"):
+            who = companies.get(r[at["agency_id"]] if "agency_id" in at else "", "").strip()
+            sign = (r[at["route_short_name"]] if "route_short_name" in at else "").strip()
+            if who.startswith("Bus ") or who.endswith(" Bus"):
+                r[kind] = "3"
+            elif who.startswith("U-Bahn "):
+                r[kind] = "1"
+            elif re.fullmatch(r"E?\d+E?", sign):
+                r[kind] = "0"
+        yield r
+
+
 class Tables:
     def __init__(self, path):
-        self.zip = zipfile.ZipFile(path)
+        self.zip, self.is_german = zipfile.ZipFile(path), os.path.basename(path).startswith("de_")
         # Some have everything in a folder
         self.names = {os.path.basename(n): n for n in self.zip.namelist() if not n.startswith("__MACOSX")}
 
@@ -183,7 +205,10 @@ class Tables:
         rows = csv.reader(self.open(name), skipinitialspace=True)
         head = [h.strip() for h in next(rows, [])]
         size = len(head)
-        return head, (r if len(r) == size else (r + [""] * size)[:size] for r in rows if r)
+        rows = (r if len(r) == size else (r + [""] * size)[:size] for r in rows if r)
+        if name == "routes.txt" and "route_type" in head and self.is_german:
+            rows = german_types(head, rows, {r.get("agency_id", ""): r.get("agency_name", "") for r in self.dicts("agency.txt")})
+        return head, rows
 
     def dicts(self, name):
         head, rows = self.rows(name)
@@ -241,10 +266,14 @@ def with_kind(line, route_type, feed):
     return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
 
 
+# What some write before a line's number, which isn't on its sign: Mannheim's tram 5 is "RNV 5", and Palermo's tram 1 is "TRAM1"
+WORDS = re.compile(r"^(RNV|Linea|Lin\.|Tram|Route)\s*(?=\d)", re.IGNORECASE)
+
+
 def line_of(short, long, agency):
     """A line's name from its row. Germany's file calls the trains of some small companies only DRF, such as WESTbahn's and the
     European Sleeper's. Their company's name says more."""
-    return agency if short == "DRF" and agency else called(short) or called(long)
+    return agency if short == "DRF" and agency else re.sub(WORDS, "", called(short)) or called(long)
 
 
 def going_on(blocks, edges, on, calls, stations):
@@ -353,6 +382,10 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     lines = collections.defaultdict(set)
     for r in t.dicts("routes.txt"):
         lines[kinds[r["route_id"]]].add(named_line(r))
+    for kind, signs in lines.items():
+        who = kind.partition(" of ")[2]
+        if kind.startswith(("tram", "metro")) and len(signs) > MANY and not lines.get("bus" + kind.removeprefix("tram").removeprefix("metro")):
+            print(f"  WARNING: {name} calls all {len(signs)} lines of {who or 'its operator'} a {kind.partition(' of ')[0]}. If most are buses, mend it as german_types does.", flush=True)
     trip_head, rows = t.rows("trips.txt")
     b, c = (trip_head.index(x) for x in ("route_id", "service_id"))
     counts = collections.defaultdict(collections.Counter)

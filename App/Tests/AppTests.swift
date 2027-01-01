@@ -200,6 +200,10 @@ import WayfinderKit
         FakeOpenStreetMap.state.withLock { $0 = .init() }
         await community.send()
         #expect(community.additions.count == 3 && community.additions.allSatisfy(\.isSent))
+
+        // One that's added while another is on its way goes out too, and doesn't only wait
+        async let five = community.add(NewPlace(type, at: at, values: ["name": "Cinque"])), six = community.add(NewPlace(type, at: at, values: ["name": "Sei"]))
+        for added in await [five, six] { guard case .sent = added else { Issue.record("not sent"); return } }
     }
 
     @Test func picturesDontSayWhereTheyWereTaken() async throws {

@@ -116,6 +116,36 @@ class Places(unittest.TestCase):
         self.assertEqual(self.kinds(f), sorted([(n, k, f"Q{i + 1}") for i, (n, (k, _)) in enumerate(things.items())]
                                               + [("Cape Point", "coast", "Q22"), ("Cordouan", "lighthouse", "Q23"), ("Mount Fuji", "peak", "Q21")]))
 
+    def test_an_airport_is_at_its_largest_terminal(self):
+        airports = [{"osm": f"w{i}", "lat": 41.0, "lon": 12 + i / 20, "size": 4e6} for i in range(3)]
+        terminals = [{"osm": f"w{10 + i}", "lat": lat, "lon": lon, "size": size} for i, (lat, lon, size) in enumerate([(41.01, 12.0, 3000), (41.01, 12.01, 9000), (41.001, 12.051, 500), (41.2, 12.1, 9000)])]
+        places.at_terminals(airports, terminals, 84000, 110574)
+        self.assertEqual([(a["lat"], a["lon"]) for a in airports], [(41.01, 12.01), (41.001, 12.051), (41.0, 12.1)], "the third has none")
+
+    def test_a_terminal_without_a_name_moves_its_airport(self):
+        file = File()
+        file.square(12.02, 41.02, 0.02, aeroway="aerodrome", name="Aeroporto")
+        file.square(12.021, 41.021, 0.001, aeroway="terminal", building="yes")
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            file.write(os.path.join(folder, "a.osm"))
+            places.build(os.path.join(folder, "a.osm"), AREA, os.path.join(folder, "places.sqlite"))
+            db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
+            found = db.execute("SELECT name, lat, lon FROM place WHERE kind = 'airport'").fetchall()
+            db.close()
+        self.assertEqual([(name, int(lat * 1000), int(lon * 1000)) for name, lat, lon in found], [("Aeroporto", 41021, 12021)])
+
+    def test_an_airport_that_is_there_twice(self):
+        file = File()
+        file.square(12.02, 41.02, 0.02, aeroway="aerodrome", name="Aeroporto", iata="XYZ")
+        file.node(12.0301, 41.0301, aeroway="aerodrome", name="Aeroporto")
+        file.square(12.031, 41.021, 0.001, aeroway="terminal", name="Aeroporto")
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            file.write(os.path.join(folder, "a.osm"))
+            places.build(os.path.join(folder, "a.osm"), AREA, os.path.join(folder, "places.sqlite"))
+            with contextlib.closing(sqlite3.connect(os.path.join(folder, "places.sqlite"))) as db:
+                found = db.execute("SELECT name, lat, lon FROM place WHERE kind = 'airport'").fetchall()
+        self.assertEqual([(name, int(lat * 1000), int(lon * 1000)) for name, lat, lon in found], [("Aeroporto", 41021, 12031)])
+
     def test_a_ferry_stop_is_not_a_sight(self):
         f = File()
         # Venice's piers have entries in Wikidata
