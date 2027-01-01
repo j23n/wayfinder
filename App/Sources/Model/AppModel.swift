@@ -109,13 +109,13 @@ final class AppModel {
     private var undo: (() -> Void)?
 
     init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService(),
-         maps: URL? = Downloads.address, syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
+         maps: URL? = Downloads.address, osm: OpenStreetMap = OpenStreetMap(), syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
         downloads = Downloads(library: library, settings: settings, folder: support.appending(path: "Downloads"), list: maps)
         store = SavedStore(file: support.appending(path: "saved.json"))
         sync = SyncStore(store: store, folder: support.appending(path: "Sync"), defaults: defaults, place: syncPlace ?? { .chosen(folder: $0, defaults: defaults) })
-        community = Community(file: support.appending(path: "community.json"))
+        community = Community(file: support.appending(path: "community.json"), osm: osm)
         self.location = location
         voice.isOn = settings.isVoiceOn
         notices = Notices(isLive: location.isLive)
@@ -727,10 +727,19 @@ final class AppModel {
     /// Whether the map is so far away that the pin could be on the wrong house.
     var isTooFarToAdd: Bool { looksAt.map { $0.zoom < 16 } ?? false }
 
-    /// - Parameter name: what the person searched for and didn't find.
+    /// What the person searched for and didn't find, when it can be a place's name. "Forno Nuovo" can, and "bakery" can't.
+    var missingName: String {
+        let asked = PlaceIndex.read(query)
+        guard !asked.rest.isEmpty, asked.traits.isEmpty, !asked.openNow else { return "" }
+        let isThere = hits.contains { hit in
+            let name = Words.split(hit.place.name)
+            return asked.words.allSatisfy(name.contains)
+        }
+        return isThere ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func addPlace(at c: Coordinate, name: String = "") {
-        let words = PlaceIndex.read(name), isName = words.kinds.isEmpty && words.traits.isEmpty && !words.openNow
-        draft = Draft(at: c, values: isName && !name.isEmpty ? ["name": name.trimmingCharacters(in: .whitespacesAndNewlines)] : [:])
+        draft = Draft(at: c, values: name.isEmpty ? [:] : ["name": name])
         placePin()
     }
 

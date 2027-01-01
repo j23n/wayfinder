@@ -218,6 +218,8 @@ struct PlaceFields: View {
             Text(label)
             Spacer()
             Picker(label, selection: binding(key)) { ForEach(shown, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden()
+                // Its text ends where the form does
+                .padding(.trailing, -12)
         }
         .frame(minHeight: 46)
     }
@@ -238,8 +240,9 @@ struct PlaceFields: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .padding(.vertical, -6)
             .accessibilityLabel(explainsHours ? "Hide help for opening hours" : "How to write opening hours")
-            if explainsHours { help }
+            if explainsHours { help.padding(.top, 6) }
             input("Opening hours", "opening_hours", hint: "Tu-Sa 09:00-19:00; Su 10:00-13:00")
             if let hours = OpeningHours(text, at: at) {
                 ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, hours in HStack { Text(day); Spacer(); Text(hours) } }.font(.footnote).foregroundStyle(Theme.muted)

@@ -11,12 +11,14 @@ final class TourTests: XCTestCase {
 
     /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
     /// - Parameter place: where the person is, as latitude and longitude.
-    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil) {
+    /// - Parameter mapper: their name on OpenStreetMap, which the app can't reach in the tests.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil, mapper: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
         if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
         if let place { app.launchEnvironment["WAYFINDER_LOCATION"] = place }
+        if let mapper { app.launchEnvironment["WAYFINDER_MAPPER"] = mapper }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -78,6 +80,7 @@ final class TourTests: XCTestCase {
     }
 
     @MainActor func testAddAPlace() {
+        start(hasMaps: true, at: "44.4920,11.3188", mapper: "volpe_bo")
         look(at: "Bologna")
         search("Forno della Volpe")
         let add = button(startingWith: "Add a missing place")
@@ -97,8 +100,20 @@ final class TourTests: XCTestCase {
         tap("How to write opening hours")
         picture("85-opening-hours")
         button(startingWith: "Mo-Fr 08:00-12:00").tap()
+        tap("Hide help for opening hours")
         app.swipeUp()
         picture("86-new-bakery-end")
+        tap("Add place")
+        XCTAssertTrue(app.buttons["Don’t add it"].waitForExistence(timeout: 10))
+        picture("87-waits-to-be-sent", after: 1)
+        tap("Close")
+        tap("Clear search")
+        picture("88-on-the-map", after: 3)
+        search("Briciole golose")
+        button(startingWith: "1, ").tap()
+        tap("Fix information")
+        tap("How to write opening hours")
+        picture("89-fix-opening-hours")
     }
 
     @MainActor func testSearchSaveAndPlace() {

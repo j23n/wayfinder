@@ -184,7 +184,7 @@ struct HomeView: View {
                 }
                 if !model.isSearching, !model.openOnly, model.canAdd(at: model.origin), let c = model.origin {
                     Line()
-                    Button { model.addPlace(at: c, name: shown.isEmpty ? model.query : "") } label: {
+                    Button { model.addPlace(at: c, name: model.missingName) } label: {
                         HStack(spacing: 14) {
                             FoundRow(symbol: "mappin.and.ellipse", ink: Theme.transit, title: "Add a missing place", detail: "It goes to OpenStreetMap, for everyone")
                             Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted).accessibilityHidden(true)

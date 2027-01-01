@@ -130,7 +130,8 @@ import WayfinderKit
     @Test func addsAPlaceStepByStep() async throws {
         let m = try model(), start = m.center, bakery = try #require(PlaceType.common.first { $0.id == "shop/bakery" }), bench = try #require(PlaceType.common.first { $0.id == "amenity/bench" })
         m.query = "Forno Nuovo"
-        m.addPlace(at: start, name: m.query)
+        try await wait { !m.isSearching }
+        m.addPlace(at: start, name: m.missingName)
         #expect(m.screen == .addPin && m.size == .button && m.draft?.values == ["name": "Forno Nuovo"])
         let there = start.moved(40, bearing: 90)
         m.mapMoved(to: there)
@@ -151,7 +152,10 @@ import WayfinderKit
         m.withdraw(new)
         #expect(m.screen == .home && m.community.additions.isEmpty)
         // A search for a kind isn't a name
-        m.addPlace(at: start, name: "bakery")
+        m.query = "Bakeries"
+        #expect(m.missingName.isEmpty)
+        m.query = ""
+        m.addPlace(at: start, name: m.missingName)
         #expect(m.draft?.values.isEmpty == true)
         m.back()
         #expect(m.screen == .home)
