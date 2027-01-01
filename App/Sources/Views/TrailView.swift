@@ -305,8 +305,8 @@ extension Trail {
 }
 
 /// Puts its views next to each other, and starts a new line when one doesn't fit.
-private struct Flow: Layout {
-    private static let gap = CGSize(width: 16, height: 4)
+struct Flow: Layout {
+    var gap = CGSize(width: 16, height: 4)
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { place(subviews, in: proposal.width ?? .infinity).size }
 
@@ -317,10 +317,10 @@ private struct Flow: Layout {
     private func place(_ views: Subviews, in width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points: [CGPoint] = [], x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, widest: CGFloat = 0
         for size in views.map({ $0.sizeThatFits(.unspecified) }) {
-            if x > 0, x + size.width > width { (x, y, height) = (0, y + height + Self.gap.height, 0) }
+            if x > 0, x + size.width > width { (x, y, height) = (0, y + height + gap.height, 0) }
             points.append(CGPoint(x: x, y: y))
-            x += size.width + Self.gap.width
-            (height, widest) = (max(height, size.height), max(widest, x - Self.gap.width))
+            x += size.width + gap.width
+            (height, widest) = (max(height, size.height), max(widest, x - gap.width))
         }
         return (points, CGSize(width: widest, height: y + height))
     }

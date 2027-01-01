@@ -187,6 +187,16 @@ public struct Path: Hashable, Sendable {
     }
 }
 
+/// Saved as its points alone, and as text, because that is a tenth as long.
+extension Path: Codable {
+    public init(from decoder: any Decoder) throws { self.init(Polyline.decode(try decoder.singleValueContainer().decode(String.self))) }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(Polyline.encode(points))
+    }
+}
+
 /// The turn from one compass direction to another, between -180 (left) and 180 (right).
 public func turn(from a: Double, to b: Double) -> Double {
     let d = (b - a).truncatingRemainder(dividingBy: 360)

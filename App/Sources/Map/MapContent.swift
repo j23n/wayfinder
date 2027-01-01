@@ -61,7 +61,8 @@ struct CameraMove: Equatable {
         /// So that all points fit next to the panel.
         case show([Coordinate], maxZoom: Double)
         /// With the person on their way: turned in their direction, and seen from behind.
-        case ride(Coordinate, heading: Double, zoom: Double, pitch: Double, seconds: Double)
+        /// `down` says how far down the free part of the map they are, from 0 to 1.
+        case ride(Coordinate, heading: Double, zoom: Double, pitch: Double, down: Double, seconds: Double)
         case zoom(by: Double)
     }
 

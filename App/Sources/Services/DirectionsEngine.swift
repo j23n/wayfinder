@@ -95,13 +95,15 @@ actor DirectionsEngine {
         return q.mode == .transit ? try rides(q, through: maps) : [try street(q, through: maps)]
     }
 
-    /// The next departures.
+    /// How many ways with other lines to look for, and how many departures of each.
+    private static let mostWays = 4, mostDepartures = 4
+
+    /// The next departures, and for the next hour and a half, those of a few ways with other lines too.
     private func rides(_ q: Question, through maps: Maps) throws -> [Trip] {
         let home = maps.pack(with: q.from, q.to), packs = home.map { [$0] } ?? Timetables.packs(from: q.from, to: q.to, in: maps.packs)
         guard let first = packs.first, let last = packs.last else { throw DirectionsProblem.outside }
         let together = Timetables(packs, networks: maps.networks, from: q.from, to: q.to)
         guard let timetable = first.timetable else { throw DirectionsProblem.noWay }
-        let zone = TimeZone(identifier: first.info.timezone) ?? .current
         // They throw when the directions don't open
         let engines = (try engine(for: first), try engine(for: last))
         func walks(_ engine: Valhalla) -> Timetable.Walks {
@@ -111,21 +113,40 @@ actor DirectionsEngine {
                 return times
             }
         }
-        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving, times: [Ride: [Date]] = [:]
+        func isWanted(_ j: Journey) -> Bool {
+            if found.count < 5 { return true }
+            guard let first = found.compactMap(\.leave).min(), j.leave < first.addingTimeInterval(5400) else { return false }
+            let lines = j.legs.compactMap { if case .ride(let line, _, _, _) = $0 { line.sign } else { nil } }, ways = Trip.ways(of: found)
+            guard let same = ways.first(where: { found[$0[0]].rides.map(\.value.sign) == lines }) else { return ways.count < Self.mostWays }
+            return same.count < Self.mostDepartures
+        }
+        func later(than ride: Ride) -> [Date] {
+            if let known = times[ride] { return known }
+            let next = packs.lazy.compactMap { $0.timetable?.later(than: ride) }.first { !$0.isEmpty } ?? []
+            times[ride] = next
+            return next
+        }
         // When none works out with its walks along the streets, the ones after them may
         for _ in 0 ..< 4 where found.isEmpty {
             try Task.checkCancellation()
             let journeys = together?.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0), walksThere: walks(engines.1))
                 ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0))
             guard let last = journeys.map(\.leave).max() else { break }
-            for j in journeys where found.count < 5 {
+            for j in journeys.prefix(60) where isWanted(j) {
+                try Task.checkCancellation()
                 var walks: [Int: Trip] = [:]
                 for (i, leg) in j.legs.enumerated() {
                     guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25, let pack = home ?? maps.pack(with: a, b) else { continue }
                     walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
                     known[[a, b]] = walks[i]
                 }
-                if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { continue }
+                var next: [Int: [Date]] = [:]
+                for (i, leg) in timed.legs.enumerated() {
+                    if case .ride(let line, let sign, let stops, _) = leg { next[i] = later(than: Ride(line: line, headsign: sign, stops: stops)) }
+                }
+                found.append(Trip(timed, to: q.name, walks: walks, later: next))
             }
             leaving = last.addingTimeInterval(60)
         }
@@ -167,7 +188,7 @@ actor DirectionsEngine {
                 var leg = leg
                 leg.leaving = chain.last?.arrive ?? q.leaving
                 guard let options = try? rideOrWalk(leg, through: maps) else { continue }
-                next += (chains.count == 1 ? options : Array(options.prefix(1))).map { chain + [$0] }
+                next += options.prefix(chains.count == 1 ? 5 : 1).map { chain + [$0] }
             }
             chains = next
         }
@@ -183,8 +204,7 @@ actor DirectionsEngine {
             let arrive = q.leaving.addingTimeInterval(walk.seconds)
             if arrive <= first ?? .distantFuture {
                 let leg = Journey.Leg.walk(from: q.from, to: q.to, toName: q.name, meters: walk.meters, seconds: walk.seconds)
-                let zone = maps.packs.first { $0.info.contains(q.from) }.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current
-                return [Trip(Journey(leave: q.leaving, arrive: arrive, legs: [leg]), to: q.name, walks: [0: walk], zone: zone)]
+                return [Trip(Journey(leave: q.leaving, arrive: arrive, legs: [leg]), to: q.name, walks: [0: walk])]
             }
         }
         guard !rides.isEmpty else { throw DirectionsProblem.noWay }

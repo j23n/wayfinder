@@ -14,6 +14,7 @@ struct PanelView: View {
             case .place(let place): PlaceView(place: model.community.fixed(place)).id(place.id)
             case .article(let place): ArticleView(place: place).id(place.id)
             case .directions: DirectionsView()
+            case .trip: TripView()
             case .choose(let spot): ChooseView(spot: spot)
             case .pickOnMap(let spot): PickView(spot: spot)
             case .navigation: GuidanceView()

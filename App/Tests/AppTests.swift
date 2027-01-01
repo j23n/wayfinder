@@ -378,6 +378,36 @@ import WayfinderKit
         #expect(m.leaving == nil)
     }
 
+    /// A trip by public transport has a page of its own, and the directions end there.
+    @Test func followsATripByItsTimetable() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.settings.mode = .transit
+        m.directions(to: .point(Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport"))
+        m.set(.from, to: .place(.point(Coordinate(lat: 44.49381, lon: 11.34293), name: "Square")))
+        m.leave(at: Date().addingTimeInterval(86400))
+        try await wait { m.trip != nil }
+        guard case .found(let trips)? = m.ways[.transit], let last = trips.indices.last else { Issue.record("no way"); return }
+        #expect(trips.allSatisfy { !$0.parts.isEmpty && $0.parts.first?.start == $0.leave })
+        m.open(departure: last)
+        #expect(m.screen == .trip && m.trip == trips[last])
+        m.startGuiding()
+        #expect(m.isPreview && m.clock == trips[last].leave)
+        var waits = 0
+        for _ in 0 ..< 60 where m.guide?.progress.hasArrived == false {
+            if case .wait(let ride)? = m.guide?.moment(at: m.clock) {
+                waits += 1
+                #expect(m.clock <= ride.start && ride.start.timeIntervalSince(m.clock) <= 120)
+            }
+            m.skipStep()
+        }
+        #expect(m.guide?.progress.hasArrived == true && waits == trips[last].rides.count)
+        m.endGuiding()
+        #expect(m.screen == .trip && m.guide == nil && m.trip == trips[last])
+        m.back()
+        #expect(m.screen == .directions)
+    }
+
     @Test func leadsFromOnePlaceToAnother() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))

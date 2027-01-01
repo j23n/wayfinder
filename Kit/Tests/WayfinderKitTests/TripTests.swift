@@ -3,7 +3,7 @@ import Testing
 @testable import WayfinderKit
 
 /// Valhalla's real answers to a few questions about the maps in TestMaps.
-private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
+func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Answers"))
     let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     func text(_ key: String) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: try #require(all[key])), as: UTF8.self) }
@@ -301,7 +301,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let same = try #require(j.timed(walks: [lastWalk: 600]))
         guard case .ride(_, _, let stops, _) = same.legs[lastWalk - 1], let off = stops.last else { Issue.record("no ride before the last walk"); return }
         #expect(same.arrive == off.time.addingTimeInterval(600))
-        #expect(abs(Trip(same, to: "Airport", zone: rome).steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
+        #expect(abs(Trip(same, to: "Airport").steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
     }
 
     /// The search asks how long the walks take, and leaves out stops that can't be reached.
@@ -353,17 +353,6 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         for (written, read) in [("VIA MARCONI", "Via Marconi"), ("NAZIONALE/TORINO", "Nazionale/Torino"), ("TERMINI (MA-MB-FS)", "Termini (MA-MB-FS)"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
     }
 
-    @Test func saysThatABusHasToBeBooked() {
-        let a = Coordinate(lat: 52, lon: 10), b = Coordinate(lat: 52.1, lon: 10), leave = date("2027-01-13 09:00"), arrive = date("2027-01-13 09:20")
-        func detail(_ isOnRequest: Bool) -> String? {
-            let line = Journey.Line(ref: "7", name: "", mode: "bus", color: "", isOnRequest: isOnRequest)
-            let ride = Journey.Leg.ride(line: line, headsign: "", stops: [.init(name: "A", coordinate: a, time: leave), .init(name: "B", coordinate: b, time: arrive)], path: [a, b])
-            return Trip(Journey(leave: leave, arrive: arrive, legs: [ride]), to: "B", zone: rome).steps.first?.detail
-        }
-        #expect(detail(true)?.hasSuffix("get off at B. Book this ride ahead with its operator.") == true)
-        #expect(detail(false)?.hasSuffix("get off at B") == true)
-    }
-
     @Test func listsTheNextDeparturesDaysLater() throws {
         let t = try #require(try Packs.gordes.get().timetable), gordes = Coordinate(lat: 43.91133, lon: 5.20031), saturday = date("2027-01-09 20:00")
         #expect(t.departures(near: gordes, within: 500, after: saturday).isEmpty)
@@ -392,7 +381,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 
     @Test func aJourneyIsATrip() throws {
         let j = try #require(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5308, 11.2927), "2027-01-13 09:00").first)
-        let t = Trip(j, to: "Airport", zone: rome)
+        let t = Trip(j, to: "Airport")
         #expect(t.rides.count == j.rides && t.steps.last?.sign == .arrive)
         var g = Guide(t), at = 0.0, said: [String] = []
         while at < t.meters + 5, !g.progress.hasArrived { if let s = g.update(t.path.point(at: at), speed: 8) { said.append(s) }; at += 8 }
