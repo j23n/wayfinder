@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -179,6 +180,7 @@ struct ReviewView: View {
     @State private var text = ""
     @State private var picked: [PhotosPickerItem] = []
     @State private var pictures: [Data] = []
+    @State private var showsCamera = false
     @State private var isPosting = false
     @State private var account: Account?
 
@@ -220,6 +222,13 @@ struct ReviewView: View {
         .onChange(of: community.reviewer == nil) { _, isGone in if !isGone { (model.settings.reviewsOnMangrove, account) = (true, nil) } }
         .onChange(of: community.handle == nil) { _, isGone in if !isGone { (model.settings.reviewsOnCartes, account) = (true, nil) } }
         .onChange(of: picked) { if !picked.isEmpty { add(picked) } }
+        .fullScreenCover(isPresented: $showsCamera) {
+            CameraView { image in
+                showsCamera = false
+                if let image { Task { add(await Pictures.reduced(image)) } }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// Where the review goes. Without any account, the page looks as it does for Mangrove.
@@ -270,16 +279,21 @@ struct ReviewView: View {
                     }
                 }
                 if pictures.count < Mangrove.mostPictures {
-                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) {
-                        Image(systemName: "photo.badge.plus").font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
+                    if CameraView.isAvailable {
+                        Button(action: openCamera) { tile("camera") }.buttonStyle(.plain).accessibilityLabel("Take a picture")
                     }
-                    .accessibilityLabel("Add pictures")
+                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) { tile("photo.badge.plus") }
+                        .accessibilityLabel("Add pictures")
                 }
             }
             .padding(.top, 10)
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
+    }
+
+    private func tile(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
     }
 
     private func target(_ title: String, _ use: String, _ isOn: Binding<Bool>, _ name: String?, _ which: Account) -> some View {
@@ -310,8 +324,21 @@ struct ReviewView: View {
         picked = []
         Task {
             for item in items {
-                guard let data = try? await item.loadTransferable(type: Data.self), let small = await Pictures.reduced(data) else { model.say("A picture couldn’t be read"); continue }
-                if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+                if let data = try? await item.loadTransferable(type: Data.self) { add(await Pictures.reduced(data)) } else { add(nil) }
+            }
+        }
+    }
+
+    private func add(_ small: Data?) {
+        guard let small else { model.say("A picture couldn’t be read"); return }
+        if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+    }
+
+    private func openCamera() {
+        Task {
+            // The system asks the person once. After a no, its camera would only be black
+            if await AVCaptureDevice.requestAccess(for: .video) { showsCamera = true } else {
+                model.say("The camera is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
         }
     }
@@ -324,6 +351,34 @@ struct ReviewView: View {
             model.back()
             model.say(model.community.rejected.count > before ? "Not accepted. Your account says why." : isOut ? "Review posted" : "Saved, sends when online")
         }
+    }
+}
+
+/// The system's camera, for one picture. It doesn't go into the person's photos.
+private struct CameraView: UIViewControllerRepresentable {
+    /// Gets nil when the person took none.
+    let done: (UIImage?) -> Void
+
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        camera.delegate = context.coordinator
+        return camera
+    }
+
+    func updateUIViewController(_ camera: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        private let done: (UIImage?) -> Void
+
+        init(done: @escaping (UIImage?) -> Void) { self.done = done }
+
+        func imagePickerController(_ camera: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) { done(info[.originalImage] as? UIImage) }
+        func imagePickerControllerDidCancel(_ camera: UIImagePickerController) { done(nil) }
     }
 }
 

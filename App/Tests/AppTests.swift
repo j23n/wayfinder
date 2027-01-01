@@ -131,6 +131,15 @@ import WayfinderKit
         #expect(small[kCGImagePropertyGPSDictionary] == nil && small[kCGImagePropertyPixelWidth] as? Int == 1000 && small[kCGImagePropertyPixelHeight] as? Int == 500)
     }
 
+    @Test func aPictureFromTheCameraIsUpright() async throws {
+        let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = try #require(UIGraphicsImageRenderer(size: size, format: format).image { UIColor.red.setFill(); $0.fill(CGRect(origin: .zero, size: size)) }.cgImage)
+        // The camera's pixels lie on their side when the iPhone is held upright
+        let small = try #require(UIImage(data: try #require(await Pictures.reduced(UIImage(cgImage: drawn, scale: 1, orientation: .right)))))
+        #expect(small.size == CGSize(width: 500, height: 1000) && small.imageOrientation == .up)
+    }
+
     @Test func findsReviewsInOtherLanguages() {
         let italian = "Ottimo caffè e personale molto gentile, ci torneremo sicuramente."
         #expect(Language.foreign(italian, preferred: ["en-US"]) == "it")
