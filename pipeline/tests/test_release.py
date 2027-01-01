@@ -187,6 +187,21 @@ class Transit(Case):
         self.assertEqual((last["metro:short"], last["short"], last["daily"] > "20271201"), ("20270301", "20270101", True))
         self.assertIn("M,metro:short,M-8,M,0", self.read("out", "west", "city.zip", "trips.txt"))
 
+    def test_a_small_operator_that_ends_early_says_nothing_about_the_map(self):
+        for name, trips, kind, ends in (("few", 20, 3, None), ("many", 5, 3, "2027-03-01"), ("metro", 20, 1, "2027-03-01")):
+            # Red has one trip a day until January 1, and Blue the rest for the whole year
+            path = gtfs(self.at("city.zip"), [("1", [0.1, 0.2], [5]), *((f"{i + 2}", [0.3, 0.4], [8]) for i in range(trips))], metros_end="20270101")
+            with zipfile.ZipFile(path) as z:
+                files = {n: z.read(n).decode() for n in z.namelist()}
+            files["agency.txt"] += "b,Red,http://y,Europe/Rome\n"
+            files["routes.txt"] = files["routes.txt"].replace("1,a,1,3", f"1,b,1,{kind}")
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in files.items():
+                    z.writestr(n, text)
+            transit.split(path, "city", [WEST, EAST], self.at("out"), TODAY)
+            info = json.load(open(self.at("out", "west", "city.json")))
+            self.assertEqual((name, info["repeated"], info["last"] == "2027-01-01", len(info["ended"])), (name, ends, ends is not None, 1))
+
     def test_repeats_no_buses_that_only_replace_trains(self):
         first, end = TODAY - transit.PAST * transit.DAY, (datetime.date(2027, 1, 10) - TODAY).days + transit.PAST
         on = {"always": (1 << 300) - 1, "ends": (1 << end + 1) - 1, "new": (1 << end + 1) - (1 << end - 17)}

@@ -49,6 +49,7 @@ REPEAT = 60  # Days that a file has to last. One that ends before gets its last 
 DOUBLE = 0.95  # Of a file's departures that are in others too. Of what is left, versions.py finds the lines that are there twice
 SECOND = "_nap-"  # In the names of files that aren't from Transitous
 LACKING = 0.2  # Of a region's stops. With more than that without a timetable on a day, it needs another source
+FEW = 0.1  # Of a map's trips. Who has fewer doesn't decide until when its timetable is good
 APART = 1_000_000  # More seconds than any day has, so that no departure is like one on another day
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
@@ -542,8 +543,12 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             by = collections.Counter()
             for route, n in lines[k].items():
                 by[agencies.get(routes[route][0], next(iter(agencies.values()), {})).get("agency_name", name).split("\t")[0].strip()] += n
-            again = repeated or (today + REPEAT * DAY if any(x.startswith(tuple(f"{y}:" for y in apart)) for x in services[k]) else None)
-            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k])]).isoformat(),
+            # The app says that the times are those of earlier weeks, and that for the whole map. So a small operator's end doesn't count, but a metro's does
+            late = {s: n for s, n in services[k].items() if s.startswith(tuple(f"{x}:" for x in apart))}
+            count = lambda some: sum(per_day(some, on)[:SOON])
+            skipped = set(late) if count(late) < FEW * count(services[k]) and not any(s.startswith("metro") for s in late) else set()
+            again = repeated or (today + REPEAT * DAY if late and not skipped else None)
+            info = {"feed": name, "agencies": [x for x, n in by.most_common() if n], "trips": sum(by.values()), "last": min([last_day(services[k], on, today), *(ends[x] for x in services[k] if x not in skipped)]).isoformat(),
                     "repeated": again.isoformat() if again else None, "ended": {x: f"{day}" for x, day in apart.items() if any(s.startswith(x + ":") for s in services[k])},
                     "expected": expected(samples[k], trips, routes, on, spots, names, zone, today)}
             its = list(networks[k])
@@ -836,7 +841,7 @@ def choose(folder, say=print):
     feeds = []
     for info, n in out:
         # The app looks a week back once a file has ended, and that for all of them. So only what makes up most trips counts
-        minor = before > 0 and before >= 0.9 * total
+        minor = before > 0 and before >= (1 - FEW) * total
         before += n
         who = info["agencies"] or [info["feed"]]
         name = ", ".join(who[:3]) if len(who) < 4 else f"{who[0]}, {who[1]} and {len(who) - 2} more"
