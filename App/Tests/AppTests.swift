@@ -446,7 +446,10 @@ import WayfinderKit
 
     @Test func opensLinksFromOtherApps() async throws {
         let m = try model(), bologna = try #require(m.library.pack("bologna")).info.start.coordinate, gordes = try #require(m.library.pack("gordes")).info.start.coordinate
-        func open(_ text: String) throws { m.open(try #require(MapLink(try #require(URL(string: "geo-navigation:///" + text))))) }
+        func open(_ text: String) throws {
+            let url = try #require(URL(string: "geo-navigation:///" + text))
+            m.open(try #require(MapLink(url)))
+        }
         func at(_ c: Coordinate) -> String { "\(c.lat),\(c.lon)" }
         m.look(at: try #require(m.library.pack("bologna")))
         m.showsSettings = true
