@@ -560,7 +560,9 @@ final class AppModel {
 
     private(set) var ways: [TravelMode: Way] = [:]
     /// Which of the departures.
-    var departure = 0 { didSet { if departure != oldValue { showTrip() } } }
+    private(set) var departure = 0
+    /// When the person wants to leave by public transport. Nil for now.
+    private(set) var leaving: Date?
     /// Where the way starts, the stops, and where it ends. Without an end, the person is about to choose it.
     private(set) var ends: [End] = [.here]
     private var finding: [TravelMode: Task<Void, Never>] = [:]
@@ -587,6 +589,7 @@ final class AppModel {
     func directions(to place: Place) {
         settings.recents.add(place: place)
         ends = [.here, .place(place)]
+        leaving = nil
         stack.append(.directions)
         size = .middle
         findWays()
@@ -595,6 +598,7 @@ final class AppModel {
     func directions(from place: Place) {
         settings.recents.add(place: place)
         ends = [.place(place)]
+        leaving = nil
         choose(.to)
     }
 
@@ -716,6 +720,41 @@ final class AppModel {
         if guide != nil { newRoute() } else { findWays(only: settings.mode) }
     }
 
+    func choose(departure i: Int) {
+        guard i != departure else { return }
+        departure = i
+        showTrip()
+    }
+
+    /// Looks for public transport from a time on, or from now on.
+    func leave(at time: Date?) {
+        guard time != leaving else { return }
+        leaving = time
+        findWays(only: .transit)
+    }
+
+    /// Looks again each time that the first departure on screen has left. Returns once other ways are on screen.
+    func keepDeparturesNew() async {
+        while !Task.isCancelled, case .found(let trips)? = ways[.transit], let first = trips.compactMap(\.leave).min() {
+            // Walks are timed to the second and searched to the minute, so it may have been a little in the past already
+            if first.addingTimeInterval(60) < Date(), screen == .directions { await renewDepartures() }
+            try? await Task.sleep(for: .seconds(20))
+        }
+    }
+
+    /// Replaces the departures on screen with the ones from now on. The chosen one stays while it's among them.
+    private func renewDepartures() async {
+        guard let area, ends.count > 1, let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: .transit) else { return }
+        let old = ways[.transit], way = await answer(question, in: area)
+        guard !Task.isCancelled, ways[.transit] == old, case .found(let trips) = way else { return }
+        let chosen = settings.mode == .transit ? trip : nil, same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive }
+        departure = same ?? 0
+        // The first departure has left, so the time to leave has passed too
+        leaving = nil
+        ways[.transit] = way
+        if chosen != nil, same == nil { showTrip() }
+    }
+
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, let area else { return }
         departure = 0
@@ -740,8 +779,10 @@ final class AppModel {
     private func question(from c: Coordinate, after passed: Int, mode: TravelMode, heading: Double? = nil) -> DirectionsEngine.Question? {
         let to = ends.dropFirst().dropFirst(passed).compactMap { end in place(of: end).map { DirectionsEngine.Stop(coordinate: $0.coordinate, name: end == .here ? "your location" : title(of: $0)) } }
         guard to.count == ends.count - 1 - passed, let last = to.last else { return nil }
+        // On the way, it goes on from now
+        let time = guide == nil ? max(leaving ?? .distantPast, Date()) : Date()
         return DirectionsEngine.Question(from: c, to: last.coordinate, name: last.name, stops: to.dropLast(), firstStop: passed + 1, mode: mode,
-                                         options: settings.options, miles: settings.miles, heading: heading)
+                                         options: settings.options, miles: settings.miles, heading: heading, leaving: time)
     }
 
     private func answer(_ question: DirectionsEngine.Question, in area: Pack) async -> Way {
@@ -885,7 +926,7 @@ final class AppModel {
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
-                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here in the next few hours.") }
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
                 return
             }
             guide = Guide(trip, units: settings.units)

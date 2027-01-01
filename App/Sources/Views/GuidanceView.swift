@@ -15,7 +15,7 @@ struct GuidanceView: View {
                         HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(Units.duration(left(guide))).font(.title2.bold())
-                                Text("\(model.settings.units.distance(guide.progress.left)) left, arrive \(Units.clock(arrival(guide), in: model.zone))").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
+                                Text("\(model.settings.units.distance(guide.progress.left)) left, arrive \(Units.time(arrival(guide), in: model.zone))").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             Spacer(minLength: 0)
                             Button { model.skipStep() } label: { Image(systemName: "forward.end").font(.system(size: 15, weight: .semibold)) }
@@ -130,7 +130,7 @@ struct Banner: View {
         if p.isOff { return guide.trip.mode == .transit ? "Go back to the line on the map" : "Looking for another way" }
         if isRiding { return "Get off at " + (guide.current?.stops.last?.name ?? "") }
         if case .stop(let n) = guide.next?.sign { return (p.stop == nil ? "Stop \(n): " : "") + (guide.next?.text ?? "") }
-        if let line = guide.next?.line, let first = guide.next?.stops.first { return "Take the \(line.ref.isEmpty ? line.name : line.ref) at \(Units.clock(first.time, in: model.zone)) from \(first.name)" }
+        if let line = guide.next?.line, let first = guide.next?.stops.first { return "Take the \(line.ref.isEmpty ? line.name : line.ref) at \(Units.time(first.time, in: model.zone)) from \(first.name)" }
         return guide.next?.text ?? ""
     }
 

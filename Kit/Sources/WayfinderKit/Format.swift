@@ -41,4 +41,31 @@ public struct Units: Hashable, Sendable {
         let p = c.dateComponents([.hour, .minute], from: date)
         return String(format: "%d:%02d", p.hour ?? 0, p.minute ?? 0)
     }
+
+    /// The day of a time that isn't today: "tomorrow", "Monday" within the next six days, or "Jan 12". Empty for today.
+    public static func day(_ date: Date, in zone: TimeZone, now: Date = Date()) -> String {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        c.locale = Locale(identifier: "en_US")
+        let p = c.dateComponents([.month, .day, .weekday], from: date)
+        guard let month = p.month, let day = p.day, let weekday = p.weekday else { return "" }
+        switch c.dateComponents([.day], from: c.startOfDay(for: now), to: c.startOfDay(for: date)).day ?? 0 {
+        case 0: return ""
+        case 1: return "tomorrow"
+        case 2 ... 6: return c.weekdaySymbols[weekday - 1]
+        default: return "\(c.shortMonthSymbols[month - 1]) \(day)"
+        }
+    }
+
+    /// A time with its day when that isn't today: "9:05", "tomorrow 9:05", "Jan 12, 9:05"
+    public static func time(_ date: Date, in zone: TimeZone, now: Date = Date()) -> String {
+        let day = day(date, in: zone, now: now), clock = clock(date, in: zone)
+        return day.isEmpty ? clock : day + (day.contains(" ") ? ", " : " ") + clock
+    }
+
+    /// From one time to another. The second has its day only when that isn't the first one's: "Friday 9:05 – 9:40", "23:50 – tomorrow 0:20"
+    public static func times(_ from: Date, _ to: Date, in zone: TimeZone, now: Date = Date()) -> String {
+        let isSameDay = day(to, in: zone, now: from).isEmpty
+        return time(from, in: zone, now: now) + " – " + (isSameDay ? clock(to, in: zone) : time(to, in: zone, now: now))
+    }
 }

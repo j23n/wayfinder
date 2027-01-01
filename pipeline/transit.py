@@ -221,6 +221,11 @@ def seconds(text):
 
 # One file for each region
 
+def called(name):
+    """A line's name. Catania's metro is NULL in its file, La Spezia's buses are None, and the catalog has numbers such as 8158_#1."""
+    return re.sub(r"^(NULL|None)$|_#\d+$", "", name or "")
+
+
 def split(path, name, regions, out, today):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one."""
     import numpy as np
@@ -267,7 +272,7 @@ def split(path, name, regions, out, today):
     on, ends, repeated, apart = prolong_kinds(t.services(today - PAST * DAY), counts, today)
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
-    routes = {r["route_id"]: (r.get("agency_id", ""), r.get("route_short_name") or r.get("route_long_name") or "") for r in t.dicts("routes.txt")
+    routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
               if not 1100 <= int(r.get("route_type") or 3) < 1200}  # Not planes
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
@@ -408,9 +413,8 @@ def split(path, name, regions, out, today):
                     w.writerow(["service_id", "date", "exception_type"])
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
             with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
-                # Catania's metro is called NULL, and the catalog has numbers such as 8158_#1
                 head, rows = t.rows("routes.txt")
-                csv.writer(y, lineterminator="\n").writerows([head, *([re.sub(r"^NULL$|_#\d+$", "", x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
+                csv.writer(y, lineterminator="\n").writerows([head, *([called(x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
