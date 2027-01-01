@@ -158,10 +158,32 @@ struct TransitLineTests {
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: [named[0]]) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "ferry", color: ""), among: named) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "train", color: ""), among: [named[0]])?.id == "subway")
-        #expect(t.boat(metro, near: stop, within: 150) == nil)
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")
         signed.line.mode = "bus"
         #expect(t.railway(of: signed.line, among: [other, metro]) == nil)
+    }
+
+    @Test func comparesSigns() {
+        #expect(Timetable.plain("RB 58") == Timetable.plain("rb58") && Timetable.plain("5.") == "5" && Timetable.plain("2/") != Timetable.plain("2"))
+    }
+
+    /// OpenStreetMap can lack a line's new end, or have one that it no longer goes to.
+    @Test func takesTheStopsFromTheTimetable() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
+        let here = Coordinate(lat: 44.5056, lon: 11.3430)
+        let real = try #require(t.lines(near: here, within: 600).filter { $0.line.mode == "train" }.compactMap { $0.line.key.flatMap(t.line) }
+            .first { line in line.ways[0].stops.count > 5 && line.ways.indices.contains { t.service(of: line, way: $0, at: now, in: zone) != nil } })
+        var map = real
+        (map.id, map.line) = ("r1", .init(ref: real.line.ref.lowercased() + " ", name: "", mode: "train", color: "123456"))
+        #expect(t.current(map, near: here, at: now, in: zone) == nil)
+        // Without its last stops
+        let c = try #require(real.ways[0].stops.first).coordinate
+        map.ways = [.init(stops: Array(real.ways[0].stops.dropLast(2)))]
+        let found = try #require(t.current(map, near: c, at: now, in: zone))
+        #expect(found.ways == real.ways && found.line.color == "123456" && found.line.key == real.line.key)
+        // Another line with the same number, which only shares a station
+        map.ways = [.init(stops: [real.ways[0].stops[0]] + way("X", "Y", "Z", "A", "B").stops)]
+        #expect(t.current(map, near: c, at: now, in: zone) == nil)
     }
 }

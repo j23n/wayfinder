@@ -297,16 +297,23 @@ extension Timetable {
     /// timetable. So where no name is the same, it's the line that has nearly all of its stops.
     func railway(of line: Journey.Line, among railways: [TransitLine]) -> TransitLine? {
         guard line.mode != "bus", !railways.isEmpty else { return nil }
-        let named = railways.filter { $0.line.ref.caseInsensitiveCompare(line.ref) == .orderedSame }
+        let sign = Self.plain(line.ref), named = railways.filter { Self.plain($0.line.ref) == sign }
         // Two boats that go around the same islands, one each way, have the same stops
         if line.mode == "ferry" { return named.first { $0.line.mode == "ferry" } }
         if let same = named.first(where: { $0.line.mode == line.mode }) { return same }
         // Some call a light rail a tram and others a train, but metro 1 and tram 1 are two lines
         if let other = named.first(where: { Set([$0.line.mode, line.mode]) != ["subway", "tram"] || line.ref.contains(where: \.isLetter) }) { return other }
-        guard let stops = line.key.flatMap(self.line)?.ways.first?.stops, stops.count > 2 else { return nil }
+        // Naples' metro 1 is L1 in its timetable
+        let number = Self.number(sign)
+        if line.mode == "subway", !number.isEmpty, let same = railways.first(where: { $0.line.mode == "subway" && Self.number(Self.plain($0.line.ref)) == number }) { return same }
+        guard let stops = line.key.flatMap(self.line)?.ways.first?.stops else { return nil }
+        // A funicular often has only two stops, and a sign that nobody else uses
+        let isLift = ["funicular", "cable"].contains(line.mode)
+        guard stops.count > (isLift ? 1 : 2) else { return nil }
         let shared = railways.map { railway in
+            if isLift, railway.line.mode != line.mode { return 0 }
             let others = railway.ways.flatMap(\.stops)
-            return stops.count { stop in others.contains { $0.coordinate.distance(to: stop.coordinate) < 300 } }
+            return stops.count { stop in others.contains { $0.coordinate.distance(to: stop.coordinate) < (isLift ? 150 : 300) } }
         }
         guard let most = shared.max(), Double(most) >= 0.8 * Double(stops.count) else { return nil }
         // Trains that run along a metro have fewer stops than it
@@ -316,21 +323,58 @@ extension Timetable {
         return found.flatMap { 2 * stops.count >= length($0) ? $0 : nil }
     }
 
-    /// A boat line of the map as the timetable has it, in the map's color. OpenStreetMap lacks some of a boat's stops, and two that go
-    /// around the same islands, one each way, are the same there. Nil when no such boat stops within some meters.
-    public func boat(_ line: TransitLine, near c: Coordinate, within meters: Double) -> TransitLine? {
-        guard line.line.mode == "ferry", let key = lines(near: c, within: meters).first(where: { railway(of: $0.line, among: [line]) != nil })?.line.key, var out = self.line(key) else { return nil }
-        out.line.color = line.line.color
-        out.network = line.network
-        let known = line.ways.flatMap(\.stops)
-        for (i, way) in out.ways.enumerated() {
-            for (j, stop) in way.stops.enumerated() {
-                // The map's stop can be another pier of the same station
-                guard let same = known.min(by: { $0.coordinate.distance(to: stop.coordinate) < $1.coordinate.distance(to: stop.coordinate) }), same.coordinate.distance(to: stop.coordinate) < 200 else { continue }
-                (out.ways[i].stops[j].changes, out.ways[i].stops[j].place) = (same.changes, same.place)
+    /// A sign without what only some write, such as the space in "RB 58".
+    static func plain(_ sign: String) -> String { sign.lowercased().filter { !$0.isWhitespace && $0 != "." && $0 != "-" } }
+
+    /// The digits of a sign with at most one letter before them.
+    private static func number(_ sign: String) -> String {
+        let digits = sign.first?.isLetter == true ? sign.dropFirst() : sign[...]
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber) ? String(digits) : ""
+    }
+
+    /// A line of the map as the timetable has it now, in the map's color, where the map's own stops can't be right. OpenStreetMap lacks
+    /// some of a boat's stops, and two that go around the same islands, one each way, are the same there. Any line can have another end
+    /// since a new timetable. Nil when the map's stops are fine, or when the timetable doesn't have the line.
+    public func current(_ line: TransitLine, near c: Coordinate, at now: Date, in zone: TimeZone) -> TransitLine? {
+        guard line.line.key == nil, line.line.mode != "bus" else { return nil }
+        func named(_ key: Journey.Line.Key) -> TransitLine? {
+            guard var out = self.line(key) else { return nil }
+            out.line = .init(ref: line.line.ref, name: line.line.name, mode: line.line.mode, color: line.line.color, key: key)
+            out.network = line.network
+            let known = line.ways.flatMap(\.stops)
+            for (i, way) in out.ways.enumerated() {
+                for (j, stop) in way.stops.enumerated() {
+                    // The map's stop can be another pier or platform of the same station
+                    guard let same = known.min(by: { $0.coordinate.distance(to: stop.coordinate) < $1.coordinate.distance(to: stop.coordinate) }), same.coordinate.distance(to: stop.coordinate) < 200 else { continue }
+                    (out.ways[i].stops[j].changes, out.ways[i].stops[j].place) = (same.changes, same.place)
+                }
+            }
+            return out
+        }
+        func keys(near place: Coordinate, within meters: Double) -> [Journey.Line.Key] {
+            lines(near: place, within: meters).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
+        }
+        // A boat's next stop can be across a lagoon
+        if line.line.mode == "ferry" { return keys(near: c, within: 5000).first.flatMap(named) }
+
+        let isTrain = line.line.mode == "train", mine = line.ways.flatMap(\.stops), reach = isTrain ? 800.0 : 500
+        func has(_ stops: [TransitLine.Stop], _ stop: TransitLine.Stop) -> Bool { stops.contains { $0.coordinate.distance(to: stop.coordinate) < reach } }
+        func runs(_ line: TransitLine) -> Bool {
+            (0 ..< 7).contains { day in line.ways.indices.contains { service(of: line, way: $0, at: now.addingTimeInterval(Double(day) * 86400), in: zone) != nil } }
+        }
+        // Another operator can have the same number for a line that only shares a station
+        var tried: Set<Journey.Line.Key> = [], best: (line: TransitLine, stops: [TransitLine.Stop], shared: Int)?
+        for stop in mine.sorted(by: { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }).prefix(6) {
+            for key in keys(near: stop.coordinate, within: isTrain ? 600 : 250) where tried.insert(key).inserted {
+                guard let found = named(key), let longest = found.ways.map(\.stops).max(by: { $0.count < $1.count }) else { continue }
+                let shared = longest.count { has(mine, $0) }
+                if 2 * shared >= min(longest.count, line.ways.map(\.stops.count).max() ?? 0), shared > best?.shared ?? 1 { best = (found, found.ways.flatMap(\.stops), shared) }
             }
         }
-        return out
+        guard let best else { return nil }
+        // Either the map's line lacks a stop of the usual way there or back, and has none of its own, or it doesn't run like that any more
+        let isLonger = best.line.ways.prefix(2).contains { $0.stops.contains { !has(mine, $0) } } && mine.allSatisfy { has(best.stops, $0) }
+        return (isLonger || !runs(line)) && runs(best.line) ? best.line : nil
     }
 
     /// The piers of a station that a line's boats leave from. In the evening that can be another one. A boat that stops at two of them
