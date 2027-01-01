@@ -13,7 +13,6 @@ after a while.
     pipeline/pictures.py rome/places.sqlite milan/places.sqlite   gets those of maps ahead: first the pictures of them all
 """
 import argparse
-import concurrent.futures
 import contextlib
 import datetime
 import fcntl
@@ -41,7 +40,7 @@ SOURCE = "https://qrank.toolforge.org/download/qrank.csv.gz"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OLD = 30  # Days after which the ranks are fetched again
 AGAIN = 180  # The same for an entry and its picture
-AT_ONCE = 2  # Pictures. Wikimedia asks robots for no more
+PACE = 2  # Seconds from one request to Commons to the next. With two pictures a second it refuses all after 150, for 10 minutes or more
 PART = 0.1  # Of the sights, and of the towns
 LEAST_SIGHTS, LEAST_TOWNS = 50, 20  # In a map, as far as it has them
 SIZE = 800  # Pixels at most, on the longer side
@@ -173,9 +172,15 @@ def look_up(db, ids, today, ask=articles.wikidata):
 
 # Wikimedia Commons
 
+last = 0  # When Commons was asked
+
+
 def load(url, timeout=120):
-    for wait in (2, 15, 60, 120, 300, None):
+    global last
+    for wait in (15, 60, 120, 300, 600, None):
         error = None
+        time.sleep(max(0, last + PACE - time.time()))
+        last = time.time()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=timeout) as r:
                 return r.read()
@@ -261,20 +266,13 @@ def fetch(db, files, today, load=load):
     fresh = set(db.execute("SELECT wikidata, file FROM picture WHERE day>?", (since,)))
     new = {id: file for id, file in files.items() if (id, file) not in fresh}
     known = details(set(new.values()), load) if new else {}
-
-    def one(item):
-        id, file = item
+    for id, file in new.items():
         info = known.get(file.replace("_", " "))
         data = load(info["url"]) if info else None
         # One without a free license is there too, so that it isn't asked for again
-        return (id, today.isoformat(), file, *((small(data), info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")))
-
-    new = list(new.items())
-    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        for i in range(0, len(new), 20):  # So that no more than these are for nothing when one fails
-            for row in pool.map(one, new[i:i + 20]):
-                db.execute("INSERT OR REPLACE INTO picture VALUES(?,?,?,?,?,?,?,?)", row)
-                db.commit()
+        row = (small(data), info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")
+        db.execute("INSERT OR REPLACE INTO picture VALUES(?,?,?,?,?,?,?,?)", (id, today.isoformat(), file, *row))
+        db.commit()
 
 
 def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True, has=None, rest=True):

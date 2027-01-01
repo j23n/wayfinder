@@ -228,8 +228,8 @@ waited = collections.Counter()  # Seconds, by who made us wait
 def pause(wait, error=None, who="Wikidata"):
     """Waits as long as the server that refused says, or else `wait` seconds."""
     said = error.headers.get("Retry-After", "") if isinstance(error, urllib.error.HTTPError) and error.headers else ""
-    wait = min(int(said) + 1, 600) if said.isdigit() else wait
-    print(f"  waiting {wait} seconds for {who}: {error or 'too busy'}", flush=True)
+    wait = int(said) + 1 if said.isdigit() else wait
+    print(f"  {datetime.datetime.now():%H:%M:%S} waiting {wait} seconds for {who}{f', which asked for {said}' if said else ''}: {error or 'too busy'}", flush=True)
     waited[who] += wait
     time.sleep(wait)
 
