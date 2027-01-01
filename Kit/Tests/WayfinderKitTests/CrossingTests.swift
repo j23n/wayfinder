@@ -123,10 +123,10 @@ import Testing
     }
 
     @Test func readsTheManifest() throws {
-        let json = #"{"points":[["umbria",0,1,42.5,12.1],["umbria",2,0,42.6,12.2]],"minutes":"/wX//w=="}"#
+        let json = #"{"points":[["umbria",0,1,42.5,12.1],["umbria",2,0,42.6,12.2]],"minutes":"/wXS/w=="}"#
         let c = try JSONDecoder().decode(Crossings.self, from: Data(json.utf8))
         #expect(c.points == [cross("umbria", 0, 42.5, 12.1, .out), cross("umbria", 2, 42.6, 12.2)])
-        #expect(c.seconds(from: 0, to: 1) == 300 && c.seconds(from: 1, to: 0) == nil)
+        #expect(c.seconds(from: 0, to: 1) == 300 && c.seconds(from: 1, to: 0) == 300 * 60 && c.seconds(from: 1, to: 1) == nil)
         #expect(try JSONDecoder().decode(Crossings.self, from: JSONEncoder().encode(c)) == c)
         #expect(c.index(of: cross("", 2, 42.601, 12.2), behind: "umbria", way: .in) == 1 && c.index(of: cross("", 0, 42.5, 12.1), behind: "umbria", way: .in) == nil)
     }

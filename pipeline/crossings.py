@@ -79,8 +79,14 @@ def find(osm, area, every):
     return sorted(set(out))
 
 
+def packed(seconds):
+    """A time as one byte: up to 200 as minutes, and from there on in steps of 10 minutes, for a night on a ferry. 255 is no way."""
+    n = round(seconds / 60)
+    return n if n <= 200 else min(254, 200 + round((n - 200) / 10))
+
+
 def minutes(tar, points):
-    """How many minutes a car takes from each of the points to each other one, as one byte each, row by row. 255 is no way."""
+    """How many minutes a car takes from each of the points to each other one, as one byte each, row by row: see `packed`."""
     if not points:
         return b""
     # Valhalla mixes up two maps that one process opens at the same time, so each gets a process of its own
@@ -120,7 +126,7 @@ def driven(tar, points):
         for i, row in zip(sources, answer["sources_to_targets"]["durations"]):
             for j, seconds in zip(targets, row):
                 if seconds is not None:
-                    out[i * len(points) + j] = min(254, round(seconds / 60))
+                    out[i * len(points) + j] = packed(seconds)
     ask(come, go)
     return bytes(out)
 

@@ -50,7 +50,7 @@ public struct Crossing: Codable, Hashable, Sendable {
 /// drive through maps that it doesn't have.
 public struct Crossings: Codable, Hashable, Sendable {
     public var points: [Crossing]
-    /// A byte for each way from a point to another, row by row. 255 is no way.
+    /// A byte for each way from a point to another, row by row. Each one above 200 is 10 minutes more, and 255 is no way.
     public var minutes: Data
 
     public init(points: [Crossing], minutes: Data) { (self.points, self.minutes) = (points, minutes) }
@@ -59,7 +59,8 @@ public struct Crossings: Codable, Hashable, Sendable {
     func seconds(from a: Int, to b: Int) -> TimeInterval? {
         let at = a * points.count + b
         guard at < minutes.count, minutes[minutes.startIndex + at] < 255 else { return nil }
-        return TimeInterval(minutes[minutes.startIndex + at]) * 60
+        let n = Int(minutes[minutes.startIndex + at])
+        return TimeInterval(n <= 200 ? n : 200 + (n - 200) * 10) * 60
     }
 
     /// The point for one that another build of a map, or the map behind the border, has. Two motorways can cross close to each

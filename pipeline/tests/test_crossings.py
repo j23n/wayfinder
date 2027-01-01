@@ -68,6 +68,9 @@ class TestCrossings(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM crossing").fetchall(), [("east", PATH, 0, 41.04, 12.1)])
             db.close()
 
+    def test_a_long_way_fits_into_a_byte(self):
+        self.assertEqual([crossings.packed(m * 60) for m in (0, 200, 214, 700, 5000)], [0, 200, 201, 250, 254])
+
 
 if __name__ == "__main__":
     unittest.main()

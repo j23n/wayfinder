@@ -15,6 +15,7 @@ import crossings
 import transit
 
 BEND = 0.0003  # Degrees that a train's way may be off, about 30 m
+PORT = 0.02  # Degrees around a car ferry's port with all roads, about 2 km
 LOST = 0.25  # Of the drives between its regions' largest towns. More without a way is a problem. Islands have some
 
 
@@ -35,10 +36,28 @@ def split(path, name, regions, countries, out, today):
 
 
 def main_roads(osm, out):
-    """Only what is in `crossings.MAIN`, out of a whole OpenStreetMap file."""
+    """What is in `crossings.MAIN` out of a whole OpenStreetMap file, and every road around a car ferry's ports. Hardly any is on a main road."""
+    import osmium
+    from shapely import unary_union
+    from shapely.geometry import Point, mapping
     kinds = ",".join(k + end for k in crossings.ROADS if k in crossings.MAIN and k != "ferry" for end in ("", "_link"))
-    build.run("osmium", "tags-filter", osm, "w/highway=" + kinds, "w/route=ferry", "-o", out + ".new.osm.pbf", "--overwrite", "--no-progress")
+    main, ports = out + ".main.osm.pbf", []
+    build.run("osmium", "tags-filter", osm, "w/highway=" + kinds, "w/route=ferry", "-o", main, "--overwrite", "--no-progress")
+    for w in osmium.FileProcessor(main, osmium.osm.NODE | osmium.osm.WAY).with_locations().with_filter(osmium.filter.EntityFilter(osmium.osm.WAY)).with_filter(osmium.filter.KeyFilter("route")):
+        if (w.tags.get("motor_vehicle") or w.tags.get("motorcar") or "no") != "no":  # Most others are for people on foot
+            ports += [(n.lon, n.lat) for n in (w.nodes[0], w.nodes[-1]) if n.location.valid()]
+    if not ports:
+        return os.replace(main, out)
+    shape, near, roads = out + ".geojson", out + ".near.osm.pbf", out + ".ports.osm.pbf"
+    with open(shape, "w") as f:
+        json.dump({"type": "Feature", "properties": {}, "geometry": mapping(unary_union([Point(p).buffer(PORT, 4) for p in ports]))}, f)
+    build.run("osmium", "extract", "-s", "complete_ways", "-p", shape, osm, "-o", near, "--overwrite", "--no-progress")
+    every = ",".join(k + end for k in crossings.ROADS[:crossings.ROADS.index("service") + 1] for end in ("", "_link"))
+    build.run("osmium", "tags-filter", near, "w/highway=" + every, "-o", roads, "--overwrite", "--no-progress")
+    build.run("osmium", "merge", main, roads, "-o", out + ".new.osm.pbf", "--overwrite", "--no-progress")
     os.replace(out + ".new.osm.pbf", out)
+    for path in (main, shape, near, roads):
+        os.remove(path)
 
 
 def make(country, osm, feeds, maps, out, old, work, cores, today):
@@ -59,7 +78,9 @@ def make(country, osm, feeds, maps, out, old, work, cores, today):
     else:
         shutil.copy(os.path.join(old, check.FILES["directions"]), path("directions"))
     ends = timetable.build(feeds, country, path("timetable"), work, build.run) if feeds else []
-    # The app only needs to know where the maps are and where their main roads go on
+    # The app only needs to know where the maps are and where their main roads go on. How long it takes is worked out again,
+    # because a map has small roads too, and a way that needs one isn't here
+    maps = [{**m, "crossings": crossings.summary(m["crossings"]["points"], path("directions"))} if m.get("crossings") else m for m in maps]
     info = {"format": build.FORMAT, **{k: country[k] for k in ("id", "name", "country", "bbox", "start", "timezone")}, "date": max(m["date"] for m in maps),
             "sizes": {part: build.size(path(part)) for part in ("directions", "timetable") if os.path.exists(path(part))},
             "timetables": ends, "timetables_from": today.isoformat(), "regions": [{**m, "sizes": {}, "timetables": []} for m in maps]}
