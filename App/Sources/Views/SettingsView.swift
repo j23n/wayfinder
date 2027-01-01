@@ -478,6 +478,9 @@ private struct AboutView: View {
                 Text("United States 3DEP, GMTED2010 and SRTM: courtesy of the U.S. Geological Survey")
                 Text("ETOPO1: U.S. National Oceanic and Atmospheric Administration")
             } header: { Text("Heights") } footer: { Text("From Terrain Tiles by Mapzen.") }
+            Section("Forests, deserts and ice") {
+                Text("© ESA WorldCover project, contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium, CC BY 4.0")
+            }
             Section("Timetables") {
                 Text("ZOU! and Orizo, Licence Ouverte 2.0")
                 Text("TPER and Marconi Express, CC BY 3.0 IT")

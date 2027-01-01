@@ -9,7 +9,7 @@ import WayfinderKit
 /// network does, so the map never waits for one, and several areas' maps look like one.
 final class PackProtocol: URLProtocol {
     static let host = "wayfinder.map"
-    private static let heights = Bundle.main.resourceURL.flatMap { try? Heights(file: $0.appendingPathComponent("Style/heights.mbtiles")) }
+    private static let world = Bundle.main.resourceURL.flatMap { try? WorldTiles(file: $0.appendingPathComponent("Style/world.mbtiles")) }
     private static let packs = OSAllocatedUnfairLock<[Pack]>(initialState: [])
 
     /// The maps that tiles come from.
@@ -44,9 +44,9 @@ final class PackProtocol: URLProtocol {
         case ("tiles", 4):
             guard let z = Int(path[1]), let x = Int(path[2]), let y = Int(path[3].prefix { $0.isNumber }) else { return nil }
             return packs.withLock { $0 }.tile(z: z, x: x, y: y)
-        case ("heights", 4):
+        case ("world", 4):
             guard let z = Int(path[1]), let x = Int(path[2]), let y = Int(path[3].prefix { $0.isNumber }) else { return nil }
-            return heights?.tile(z: z, x: x, y: y)
+            return world?.tile(z: z, x: x, y: y)
         case ("glyphs", 3):
             // The map asks for a list of fonts. The first is ours.
             let font = path[1].split(separator: ",").first.map(String.init) ?? path[1]
