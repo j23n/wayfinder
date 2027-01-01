@@ -408,7 +408,7 @@ final class AppModel {
     var lines: [MapLine] {
         if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
-        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
+        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0, isPlanning: guide == nil)
         // The way back to a trail
         if let p = guide?.progress, p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
         return out
