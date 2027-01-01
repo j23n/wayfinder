@@ -359,7 +359,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("railways", "Metro, tram and train lines"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("railways", "Metro, tram, train and boat lines"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
 
     var body: some View {
         // An update replaces the map while this page is open

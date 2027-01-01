@@ -51,6 +51,12 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(Directions.request(from: c, to: c, mode: .car, options: o).contains(#""use_highways":0"#))
         #expect(Directions.request(from: c, to: c, mode: .car).contains(#""use_highways":0.5"#))
         #expect(Directions.request(from: c, to: c, mode: .walk, options: o).contains(#""step_penalty":3600"#))
+        // The timetable has the boats. Valhalla doesn't know when they leave, and would take one as a walk
+        #expect(Directions.request(from: c, to: c, mode: .transit).contains(#""exclude_ferries":true"#) && Directions.walksRequest(c, [c], back: false).contains(#""exclude_ferries":true"#))
+        #expect(!Directions.request(from: c, to: c, mode: .walk).contains("exclude_ferries"))
+        // Nor does a walk begin on the water. But a way from one map into the next can cross the border on a ferry
+        #expect(Directions.request(from: c, to: c, mode: .walk).contains(#""search_filter":{"exclude_ferry":true}"#))
+        #expect(!Directions.request(from: c, to: c, mode: .walk, trip: []).contains("search_filter") && !Directions.request(from: c, to: c, mode: .car).contains("search_filter"))
         #expect(Directions.request(from: c, to: c, mode: .bike, options: o, heading: 90).contains(#""heading":90"#))
         // A crossing stays on its road, also where that soon ends. An end of the trip doesn't have to
         let end = Coordinate(lat: 2, lon: 2)
@@ -375,7 +381,7 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 
     @Test func readsHowLongWalksTake() throws {
         let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
-        #expect(request.contains(#""sources":[{"lat":3,"lon":4}]"#) && request.contains(#""targets":[{"lat":1,"lon":2}]"#))
+        #expect(request.contains(#""sources":[{"lat":3,"lon":4,"#) && request.contains(#""targets":[{"lat":1,"lon":2,"#))
         #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
     }
 
