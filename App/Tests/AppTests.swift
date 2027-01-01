@@ -551,8 +551,10 @@ import WayfinderKit
         try open("directions?source=Somewhere&destination=" + at(bologna))
         #expect(m.ends.first == .here && m.ends.count == 2 && m.notice != nil)
 
-        // No map there, so the place's page offers one
+        // No map there. The directions offer the ones to download, and without a start the place's page does
         let florence = Coordinate(lat: 43.7696, lon: 11.2558)
+        try open("directions?source=\(at(from))&destination=" + at(florence))
+        #expect(m.screen == .directions && m.unmapped.map(\.coordinate) == [florence])
         try open("directions?destination=" + at(florence))
         #expect(m.screen.place?.coordinate == florence)
 

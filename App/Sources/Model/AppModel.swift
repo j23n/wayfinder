@@ -914,10 +914,12 @@ final class AppModel {
         }
         let place = place(at: c, name: name)
         open(place)
-        // Without a map there are no directions, and the place's page offers the one to download
-        guard case .directions(let from, let stops, _) = link, hasMap(at: c) else { return }
+        guard case .directions(let from, let stops, _) = link else { return }
+        // Without a start, directions can't say which maps the trip needs, but the place's page offers the one of the place
+        let start = from.flatMap(self.end)
+        guard hasMap(at: c) || !library.packs.isEmpty && (start != nil || located != nil) else { return }
         directions(to: place)
-        let start = from.flatMap(self.end), between = stops.compactMap(self.end).prefix(Self.mostStops)
+        let between = stops.compactMap(self.end).prefix(Self.mostStops)
         change(to: [start ?? .here] + Array(between) + [.place(place)])
         if (from != nil && start == nil) || between.count < stops.count { say("The link’s start or a stop is missing here. Add it yourself.") }
     }
