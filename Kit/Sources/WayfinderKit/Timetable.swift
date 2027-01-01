@@ -18,6 +18,13 @@ public struct Journey: Hashable, Sendable {
         public var color: String
         /// Runs only when someone booked it, such as a call-a-bus.
         public var isOnRequest = false
+        /// What its timetable calls it. Only a departure has it.
+        public var key: Key?
+
+        /// The number of a line in one map's timetable, and of the operator's file that it's from.
+        public struct Key: Hashable, Sendable {
+            var source, line: UInt32
+        }
     }
 
     public enum Leg: Hashable, Sendable {
@@ -263,13 +270,13 @@ public final class Timetable: @unchecked Sendable {
         var list: UnsafePointer<wt_departure>?
         let count = Int(wt_departure_list(r, &list))
         return UnsafeBufferPointer(start: list, count: count).map {
-            (Self.line($0.line, $0.line_name, $0.kind, $0.color), Self.tidy($0.headsign.string), shift(Date(timeIntervalSince1970: TimeInterval($0.time)), weeks: weeks))
+            (Self.line($0.line, $0.line_name, $0.kind, $0.color, $0.id), Self.tidy($0.headsign.string), shift(Date(timeIntervalSince1970: TimeInterval($0.time)), weeks: weeks))
         }
     }
 
     // MARK: Words
 
-    private static func line(_ ref: wt_text, _ name: wt_text, _ kind: Int32, _ color: Int32) -> Journey.Line {
+    static func line(_ ref: wt_text, _ name: wt_text, _ kind: Int32, _ color: Int32, _ id: wt_line? = nil) -> Journey.Line {
         // nigiri's classes of vehicles (clasz in types.h)
         let mode = switch kind {
         case 1, 2, 4, 6, 7: "train"
@@ -281,19 +288,21 @@ public final class Timetable: @unchecked Sendable {
         default: "bus"
         }
         // White and black are what operators write when they mean none
-        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "", isOnRequest: kind == 12)
+        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "", isOnRequest: kind == 12,
+                            key: id.map { Journey.Line.Key(source: $0.source, line: $0.line) })
     }
 
-    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi". In Saxony they write "Bad Elster|Wagenhalle".
+    /// Operators shout. "VIA MARCONI" reads better as "Via Marconi", and "NAZIONALE/TORINO" as "Nazionale/Torino". In Saxony they
+    /// write "Bad Elster|Wagenhalle". What is in brackets, such as "(MA-MB-FS)", is short for something and stays.
     static func tidy(_ written: String) -> String {
         let name = written.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
         let letters = name.filter(\.isLetter)
         guard !letters.isEmpty, Double(letters.filter(\.isUppercase).count) > 0.8 * Double(letters.count) else { return name }
-        return name.split(separator: " ").map { w in w.count < 2 || w.contains(where: \.isNumber) ? String(w) : w.prefix(1) + w.dropFirst().lowercased() }.joined(separator: " ")
+        return name.split(separator: " ").map { w in w.count < 2 || w.hasPrefix("(") || w.contains(where: \.isNumber) ? String(w) : w.split(separator: "/", omittingEmptySubsequences: false).map { $0.prefix(1) + $0.dropFirst().lowercased() }.joined(separator: "/") }.joined(separator: " ")
     }
 }
 
-private extension wt_text {
+extension wt_text {
     var string: String { bytes.map { String(decoding: UnsafeRawBufferPointer(start: $0, count: Int(count)), as: UTF8.self) } ?? "" }
 }
 

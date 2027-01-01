@@ -331,7 +331,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     }
 
     @Test func readsDestinationsWell() {
-        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
+        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("NAZIONALE/TORINO", "Nazionale/Torino"), ("TERMINI (MA-MB-FS)", "Termini (MA-MB-FS)"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
     }
 
     @Test func saysThatABusHasToBeBooked() {
