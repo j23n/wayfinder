@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "id": "gordes",
   "name": "Gordes and the Luberon",
   "country": "France",
@@ -15,12 +15,13 @@
     "lon": 5.20031
   },
   "timezone": "Europe/Paris",
-  "date": "2026-12-21",
+  "date": "2026-12-30",
   "sizes": {
-    "map": 41287680,
+    "map": 39452672,
     "directions": 74434560,
-    "places": 11542528,
-    "timetable": 11800964
+    "places": 11407360,
+    "timetable": 11800964,
+    "articles": 3739648
   },
   "timetables": [
     {
@@ -35,5 +36,6 @@
       "name": "Orizo, Grand Avignon",
       "last": "2027-02-07"
     }
-  ]
+  ],
+  "timetables_from": ""
 }
