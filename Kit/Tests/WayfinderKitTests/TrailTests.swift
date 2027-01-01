@@ -143,6 +143,14 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(s.trails(at: at, within: 20).last?.id == trail.id)
     }
 
+    @Test func aPicnicSiteIsOnTheWayOnce() throws {
+        let gordes = try Packs.gordes.get(), trails = TrailSearch([try #require(gordes.trails)])
+        let ocres = try #require(trails.trail("r450631"))
+        let all = gordes.places.places(ofKinds: ["picnic"], along: ocres.line, within: 60), once = gordes.places.places(ofKinds: ["picnic"], along: ocres.line, within: 60, apart: 200)
+        #expect(!once.isEmpty && once.count < all.count)
+        #expect(zip(once, once.dropFirst()).allSatisfy { !$0.place.name.isEmpty || !$1.place.name.isEmpty || $1.at - $0.at >= 200 })
+    }
+
     @Test func readsQuestions() {
         #expect(TrailQuestion("hikes").isAbout && TrailQuestion("hikes").isBike == false && TrailQuestion("hikes").words.isEmpty)
         #expect(TrailQuestion("Mountain bike trails").isBike == true)

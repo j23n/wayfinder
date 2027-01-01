@@ -617,9 +617,10 @@ final class AppModel {
 
     private func showResults() {
         if screen == .home, asksForTrails, !trailHits.isEmpty {
-            // The first few: one across the country shouldn't zoom the map out
-            let few = trailHits.prefix(5).map(\.trail), short = few.filter { $0.length < 50_000 }
-            show(short.isEmpty ? Array(few.prefix(1)) : short)
+            // The first few, and only what is around here of one that crosses the country
+            let few = trailHits.prefix(5), reach = (few.map(\.distance).max() ?? 0) + 20_000
+            let points = few.flatMap { $0.trail.line.parts.flatMap(\.points) }, here = origin.map { c in points.filter { c.distance(to: $0) < reach } } ?? points
+            move(.show(here.isEmpty ? points : here, maxZoom: 16))
             return
         }
         guard screen == .home, !shown.isEmpty else { return }
@@ -1074,7 +1075,7 @@ final class AppModel {
         let isNear = isNear(trail)
         guard guide == nil, let trip = trail.trip(from: isNear ? location.coordinate : nil) else { return }
         let line = TrailLine([trip.path.points])
-        let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60) ?? []
+        let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200) ?? []
         alongTrail = places.map { (place: $0.place, at: $0.at) }
         lead(along: trip, isPreview: !isNear)
     }

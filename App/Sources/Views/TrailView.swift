@@ -242,14 +242,7 @@ struct TrailView: View {
         guard let start = trail.line.start, let index = model.library.pack(at: start)?.places else { return }
         let line = trail.line
         let found = await Task.detached(priority: .userInitiated) { () -> ([Passed], [Passed]) in
-            // The tables of one picnic site are each a place without a name
-            var last: [String: Double] = [:]
-            let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).filter { p in
-                guard p.place.name.isEmpty else { return true }
-                if let before = last[p.place.kindID], p.at - before < 200 { return false }
-                last[p.place.kindID] = p.at
-                return true
-            }.map { Passed(place: $0.place, at: $0.at, off: $0.off) }
+            let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200).map { Passed(place: $0.place, at: $0.at, off: $0.off) }
             let door = TrailLine([[start, start.moved(1, bearing: 0)]])
             let stops = index.places(ofKinds: ["station", "bus_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
             // The closest of each kind
