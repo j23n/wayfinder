@@ -189,7 +189,7 @@ public final class PlaceIndex: Sendable {
     func towns(_ phrase: String) -> [Place] {
         let rows = try? db.rows("SELECT \(Self.columns) FROM place_fts f JOIN place p ON p.id=f.rowid WHERE place_fts MATCH ? AND p.kind LIKE 'place:%' ORDER BY p.weight DESC LIMIT 30",
                                 [.text(Words.match(phrase.split(separator: " ").map(String.init), prefix: false))], Self.place)
-        return (rows ?? []).filter { Words.split($0.name).joined(separator: " ") == phrase }
+        return (rows ?? []).filter { Words.isTown($0.name, called: phrase) }
     }
 
     // MARK: Searching

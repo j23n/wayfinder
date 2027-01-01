@@ -33,6 +33,14 @@ import Testing
         #expect(first.place.name == "Milano" && first.why == "Also called Milan")
     }
 
+    @Test func knowsATownWithTwoNames() {
+        #expect(Words.isTown("Bolzano - Bozen", called: "bozen") && Words.isTown("Aosta / Aoste", called: "aosta") && Words.isTown("Biel/Bienne", called: "biel bienne"))
+        #expect(!Words.isTown("Bolzano Vicentino", called: "bolzano") && !Words.isTown("Aix-en-Provence", called: "provence"))
+        for (text, name) in [("aosta", "Aosta / Aoste"), ("bozen", "Bolzano - Bozen")] {
+            #expect(towns.search([text], from: bologna.info.start.coordinate).first.map { $0.isExact && $0.hit.place.name == name } == true)
+        }
+    }
+
     @Test func showsALargeTownWhileItsNameIsTyped() {
         let hits = ask("San Franc")
         #expect((hits.first?.distance ?? .infinity) < 50_000 && hits.prefix(4).contains { $0.place.name == "San Francisco" && $0.place.city == "California, United States" })

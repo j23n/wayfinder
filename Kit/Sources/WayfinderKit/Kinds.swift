@@ -104,6 +104,13 @@ public enum Words {
         fold(s).split { !($0.isLetter || $0.isNumber) }.map(String.init)
     }
 
+    /// Whether a town is called this, in words that `split` made and a space between them. Where people speak two languages,
+    /// a name is often both: "Bolzano - Bozen", "Aosta / Aoste".
+    static func isTown(_ name: String, called asked: String) -> Bool {
+        let isIt = { (s: String) in split(s).joined(separator: " ") == asked }
+        return isIt(name) || name.replacingOccurrences(of: " - ", with: "/").split(separator: "/").contains { isIt(String($0)) }
+    }
+
     /// The question to a map's index for places that have all the words.
     ///
     /// - Parameter prefix: whether the last word may not be finished.
