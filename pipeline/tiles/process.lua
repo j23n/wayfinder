@@ -95,7 +95,9 @@ end
 function node_function()
   local place = Find("place")
   local name = Find("name")
-  if place ~= "" and PLACE_ZOOM[place] and name ~= "" and not (MAIN_NAMES and MAIN_NAMES["n" .. Id()]) then
+  -- A hill or a square that is a main sight has its name at the sign
+  local isSight = MAIN and MAIN["n" .. Id()] and (place == "locality" or place == "square")
+  if place ~= "" and PLACE_ZOOM[place] and name ~= "" and not isSight and not (MAIN_NAMES and MAIN_NAMES["n" .. Id()]) then
     Layer("place", false)
     Attribute("class", place)
     Attribute("name", name)
