@@ -66,7 +66,7 @@ private struct ReviewRow: View {
                 // Their server sees which ones someone opens, so that's up to the person. Waiting ones are on this device
                 if showsPictures || isWaiting { PictureStrip(pictures: review.pictures.map(model.community.stored)) } else {
                     Button { showsPictures = true } label: { Label(review.pictures.count == 1 ? "Show picture" : "Show \(review.pictures.count) pictures", systemImage: "photo") }
-                        .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
+                        .labelStyle(EvenLabel()).buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
                 }
             }
             Text(review.license.map { review.source.rawValue + ", " + $0 } ?? review.source.rawValue).font(.footnote).foregroundStyle(Theme.muted)
@@ -93,9 +93,9 @@ private struct ReviewRow: View {
                 if !translator.isBusy || translator.isWaiting { translator.translate([review.text], from: language) }
             } label: {
                 Group {
-                    if let progress = translator.progress { HStack { ProgressView(); Text(progress) } } else { Label("Translate to \(Language.name(Language.own))", systemImage: "translate") }
+                    if let progress = translator.progress { Label { Text(progress) } icon: { ProgressView().tint(Theme.transit) } } else { Label("Translate to \(Language.name(Language.own))", systemImage: "translate") }
                 }
-                .frame(minHeight: 36).contentShape(.rect)
+                .labelStyle(EvenLabel()).frame(minHeight: 36).contentShape(.rect)
             }
             .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit)
             if translator.progress == nil { TranslationNote(translator: translator) }
@@ -106,6 +106,15 @@ private struct ReviewRow: View {
         if review.source == .mangrove { Text(review.handle.isEmpty ? "No name" : review.handle) } else if !review.id.isEmpty, let url = URL(string: "https://bsky.app/profile/" + review.author) {
             Link("@" + review.handle, destination: url).foregroundStyle(Theme.ink)
         } else { Text("@" + review.handle) }
+    }
+}
+
+/// Gives all icons the same width, so that the words of buttons below each other line up.
+private struct EvenLabel: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var width = 22.0
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon.frame(width: width); configuration.title }
     }
 }
 
