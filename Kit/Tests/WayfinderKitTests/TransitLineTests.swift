@@ -53,6 +53,8 @@ struct TransitLineTests {
         // Each branch has its way there and back
         let ways = Timetable.main([stops(a, lon: 11), stops(a.reversed(), lon: 11), stops(b, lon: 12), stops(b.reversed(), lon: 12)])
         #expect(ways.map(\.to) == ["Center", "A1", "Center", "B1"])
+        // Nobody could tell a faster bus between the same ends from the usual one
+        #expect(Timetable.main([way("A", "C"), way("A", "B", "C"), way("C", "B", "A")]).map(\.stops.count) == [2, 3])
         let line = TransitLine(id: "1", line: .init(ref: "1", name: "", mode: "bus", color: ""), ways: ways)
         #expect(line.way(to: "Center", at: ways[2].stops[1].coordinate) == 2)
         // Without that way, the other branch's goes to the right end at least

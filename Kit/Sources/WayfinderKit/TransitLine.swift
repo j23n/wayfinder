@@ -235,6 +235,8 @@ extension Timetable {
             let names = way.stops.map(\.name)
             let isKnown = out.contains { other in
                 let others = other.stops.map(\.name)
+                // A page names a way by its ends, so two ways between the same ones would look the same
+                if names.first != names.last, others.first == names.first, others.last == names.last { return true }
                 // Another branch to the same end has many stops of its own. And a circle's two directions have the same ones
                 let at = names.compactMap { others.firstIndex(of: $0) }, steps = zip(at, at.dropFirst()).map { $1 - $0 }
                 guard steps.count(where: { $0 > 0 }) >= steps.count(where: { $0 < 0 }) else { return false }
