@@ -643,6 +643,15 @@ class Release(Case):
         there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
         self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
 
+    def test_names_timetables_that_grew_much(self):
+        for version, grew in (("1" * 10, False), ("2" * 11, False), ("3" * 20, True)):
+            self.version = version
+            self.run_it()
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.run.end()
+            self.assertEqual([x.startswith("The size of these timetables changed a lot: East (") and "West (" in x for x in self.run.lines if "changed a lot" in x], [True] * grew)
+        self.assertEqual(len([x for x in self.run.lines if "the timetable has 0.0 MB, and 0.0 MB before" in x]), 2)
+
     def test_holds_back_only_the_bad_ones(self):
         self.bad = {"west"}
         self.assertEqual(self.run_it(), ["east", "west"])
