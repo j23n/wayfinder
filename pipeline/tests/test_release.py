@@ -78,6 +78,18 @@ class Transit(Case):
     def split(self, name, lines, **more):
         return transit.split(gtfs(self.at(name + ".zip"), lines, **more), name, [WEST, EAST], self.at("out"), TODAY)
 
+    def test_operators_that_call_their_buses_trams(self):
+        def types(agency, signs, kind, name="de_DELFI"):
+            path = gtfs(self.at(name + ".zip"), [(sign, [0.1, 0.2], [8]) for sign in signs], agency=agency, kind=kind)
+            return "".join(r["route_type"] for r in transit.Tables(path).dicts("routes.txt"))
+        self.assertEqual([types("Bus Nürnberg", ["30", "N1"], 0), types("BOGESTRA Bus", ["345", "NE2"], 1)], ["33", "33"])
+        self.assertEqual([types("U-Bahn Nürnberg", ["U2"], 0), types("BOGESTRA Straßenbahn", ["302", "E302"], 1), types("Berliner Verkehrsbetriebe", ["U1", "U55"], 1)], ["1", "00", "11"])
+        self.assertEqual([types("Tram Nürnberg", ["4", "D"], 0), types("Bus Bahn GmbH", ["4"], 3), types("Metro Bus", ["1"], 1, "it_Rome")], ["00", "3", "1"])
+        for lines, warnings in ((30, 1), (20, 0)):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.split("blue", [(str(n), [0.1, 0.2], [8]) for n in range(lines)], kind=0)
+            self.assertEqual(out.getvalue().count("german_types"), warnings)
+
     def test_keeps_whole_trips(self):
         self.assertEqual(self.split("bus", [("1", [0.1, 0.2, 1.5], [8, 9]), ("2", [1.6, 1.7], [10]), ("3", [5, 6], [11])]), ["west", "east"])
         self.assertEqual(len(self.read("out", "west", "bus.zip", "stop_times.txt")), 1 + 6)
