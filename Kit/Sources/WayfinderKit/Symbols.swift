@@ -82,6 +82,22 @@ extension Lane.Arrow {
     }
 }
 
+/// The colors of bus and train lines.
+public enum LineColor {
+    /// A line's own color, unless it's too light to see.
+    public static func hex(_ line: Journey.Line) -> String {
+        line.color.count == 6 && UInt32(line.color, radix: 16) != nil && light(line.color) <= 225 ? line.color : "2B55A3"
+    }
+
+    /// Whether dark letters are easier to read on a color than white ones.
+    public static func isLight(_ hex: String) -> Bool { light(hex) > 150 }
+
+    private static func light(_ hex: String) -> Double {
+        let v = UInt32(hex, radix: 16) ?? 0
+        return 0.3 * Double(v >> 16 & 255) + 0.59 * Double(v >> 8 & 255) + 0.11 * Double(v & 255)
+    }
+}
+
 /// The colors of the kinds' groups. The same as in App/Resources/Style/style.json.
 public enum GroupColor {
     public static func hex(_ group: String) -> String {
