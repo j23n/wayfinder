@@ -58,7 +58,7 @@ private struct WristMap: View {
             let view = Projection(center: off?.here ?? guide.progress.place, heading: heading, scale: scale, origin: CGPoint(x: size.width / 2, y: size.height * 0.72))
             let radius = hypot(size.width, size.height) * scale, box = Box(west: view.center.lon, south: view.center.lat, east: view.center.lon, north: view.center.lat).grown(byMeters: radius)
 
-            draw(streets.filter { $0.box.overlaps(box) }, in: context, view, isCar: trip.mode == .car)
+            draw(streets.filter { $0.box.overlaps(box) }, in: context, view, isCar: trip.mode == .car, isFar: isRiding)
 
             // The way: behind the person, and then each part in its color
             let round = { (width: CGFloat) in StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round) }
@@ -94,19 +94,20 @@ private struct WristMap: View {
         }
     }
 
-    private func draw(_ shapes: [Sketch.Shape], in context: GraphicsContext, _ view: Projection, isCar: Bool) {
+    /// - Parameter isFar: the map shows so much that streets at their usual width would run into each other.
+    private func draw(_ shapes: [Sketch.Shape], in context: GraphicsContext, _ view: Projection, isCar: Bool, isFar: Bool) {
         var context = context
         if isDim { context.opacity = 0.5 }
         for kind in Sketch.Kind.allCases {
             let all = shapes.filter { $0.kind == kind }
-            guard !all.isEmpty else { continue }
+            guard !all.isEmpty, !isFar || kind != .path else { continue }
             if kind.isArea {
                 // One after another, because the holes of one may have another one in them
                 for shape in all { context.fill(shape.lines.reduce(into: SwiftUI.Path()) { $0.addPath(view.path($1)) }, with: .color(color(kind)), style: FillStyle(eoFill: true)) }
                 continue
             }
             let width: CGFloat = switch kind { case .road: isCar ? 7 : 9; case .street: isCar ? 4 : 6; case .stream: 3; case .path, .rail, .green, .water: 1.5 }
-            context.stroke(all.flatMap(\.lines).reduce(into: SwiftUI.Path()) { $0.addPath(view.path($1)) }, with: .color(color(kind)), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            context.stroke(all.flatMap(\.lines).reduce(into: SwiftUI.Path()) { $0.addPath(view.path($1)) }, with: .color(color(kind)), style: StrokeStyle(lineWidth: isFar ? max(1, width / 5) : width, lineCap: .round, lineJoin: .round))
         }
     }
 
