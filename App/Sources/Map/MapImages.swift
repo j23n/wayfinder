@@ -15,11 +15,16 @@ enum MapImages {
             return badge(kind.symbol, color(kind.group), size: kind.rank <= 3 ? 20 : 17)
         }
         if name.hasPrefix("saved-") { return savedPin(PinColor(rawValue: String(name.dropFirst(6))) ?? .magenta) }
+        if name.hasPrefix("line-#") { return sign(name.dropFirst(5).split(separator: "-", maxSplits: 1).map(String.init)) }
+        if name.hasPrefix("stop-") { return station(name.dropFirst(5).split(separator: "/").compactMap { Double($0) }) }
         if name.hasPrefix("pin-") { return numberedPin(String(name.dropFirst(4))) }
         switch name {
         case "target": return target()
-        case "stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
+        // The style makes a line's smaller when the whole line is on screen
+        case "stop", "line-stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
         case "between": return dot(UIColor.white, UIColor(Theme.ink), size: 9)
+        case "stops": return dot(UIColor.white, UIColor(Color(hex: Theme.busesHex)), size: 9)
+        case "entrance": return entrance()
         case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)
         case "oneway": return symbol("arrow.right", UIColor(Theme.muted), points: 10)
         case "shield-motorway": return shield(UIColor(red: 0.17, green: 0.36, blue: 0.67, alpha: 1), nil)
@@ -61,6 +66,49 @@ enum MapImages {
             c.setLineWidth(3)
             c.fillEllipse(in: r.insetBy(dx: 1.5, dy: 1.5))
             c.strokeEllipse(in: r.insetBy(dx: 1.5, dy: 1.5))
+        }
+    }
+
+    /// A line's sign, from its color such as #F68B1F and its name.
+    private static func sign(_ parts: [String]) -> UIImage? {
+        guard parts.count == 2 else { return nil }
+        let hex = String(parts[0].dropFirst())
+        let text = NSAttributedString(string: parts[1], attributes: [.font: UIFont.systemFont(ofSize: 11.5, weight: .bold), .foregroundColor: UIColor(Theme.inkOn(hex))])
+        let size = text.size()
+        return draw(CGSize(width: max(18, ceil(size.width) + 11), height: 19)) { _, r in
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: r, cornerRadius: 5.5).fill()
+            UIColor(Color(hex: hex)).setFill()
+            UIBezierPath(roundedRect: r.insetBy(dx: 1.2, dy: 1.2), cornerRadius: 4.5).fill()
+            text.draw(at: CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2))
+        }
+    }
+
+    /// A station's mark across its lines, which are 10 points apart: from the first one's place to the last one's, with 0 in the
+    /// middle of the picture. The style makes it as large as the lines are.
+    private static func station(_ slots: [Double]) -> UIImage? {
+        guard slots.count == 2 else { return nil }
+        let across = 17.0, far = max(abs(slots[0]), abs(slots[1])) * 10
+        return draw(CGSize(width: 2 * far + across + 2, height: across + 2)) { c, r in
+            let mark = CGRect(x: r.midX + slots[0] * 10 - across / 2, y: 1, width: (slots[1] - slots[0]) * 10 + across, height: across).insetBy(dx: 1.7, dy: 1.7)
+            let path = UIBezierPath(roundedRect: mark, cornerRadius: mark.height / 2)
+            UIColor.white.setFill()
+            path.fill()
+            UIColor(Theme.ink).setStroke()
+            path.lineWidth = 3.4
+            path.stroke()
+        }
+    }
+
+    /// Stairs down to the trains.
+    private static func entrance() -> UIImage {
+        draw(CGSize(width: 18, height: 18)) { _, r in
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: r, cornerRadius: 5.5).fill()
+            UIColor(Theme.ink).setFill()
+            UIBezierPath(roundedRect: r.insetBy(dx: 1.2, dy: 1.2), cornerRadius: 4.5).fill()
+            guard let glyph = symbol("stairs", .white, points: 9) else { return }
+            glyph.draw(at: CGPoint(x: r.midX - glyph.size.width / 2, y: r.midY - glyph.size.height / 2))
         }
     }
 

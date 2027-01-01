@@ -56,6 +56,9 @@ enum Theme {
         }
     }
 
+    /// All buses at a stop. They have no colors of their own in most cities.
+    static let busesHex = "48637A"
+
     /// A line's own color, unless it's too light to see.
     static func lineHex(_ line: Journey.Line) -> String {
         guard let v = UInt32(line.color, radix: 16), line.color.count == 6 else { return "2B55A3" }

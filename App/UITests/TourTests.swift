@@ -9,12 +9,12 @@ final class TourTests: XCTestCase {
         start(hasMaps: true)
     }
 
-    /// Starts the app with the maps that come with the tests, or the way a new person sees it.
-    @MainActor private func start(hasMaps: Bool) {
+    /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
-        if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
+        if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -344,6 +344,113 @@ final class TourTests: XCTestCase {
         picture("32-region-frame", after: 4)
         search("Campobasso")
         picture("33-region-search", after: 3)
+    }
+
+    /// Looks at Rome's metro, trams, trains and buses. Only runs with a folder that has Rome's map, as
+    /// `pipeline/build.py lazio-rome` makes it: TEST_RUNNER_WAYFINDER_TRANSIT_PACKS=<clone>/Maps
+    @MainActor func testTransitLayer() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_TRANSIT_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        start(hasMaps: true, in: folder)
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        let buses = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Bus lines'")).firstMatch
+        XCTAssertTrue(buses.waitForExistence(timeout: 5))
+        picture("50-layers")
+        // The first time, the panel only gets larger
+        let window = app.windows.firstMatch
+        for _ in 0 ..< 4 where !buses.isHittable {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+            Thread.sleep(forTimeInterval: 1)
+        }
+        picture("50-layers-bus-lines")
+        tap("Back")
+        for i in 0 ... 3 {
+            if i > 0 { tap("Zoom out") }
+            picture("51-center-\(i)", after: 3)
+        }
+
+        // A station, and a line from there in both directions
+        look(for: "Roma Termini", "Station")
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
+        picture("52-station", after: 3)
+        app.swipeUp()
+        picture("52-station-departures")
+        app.swipeUp()
+        picture("52-station-more-departures")
+        app.swipeDown()
+        app.swipeDown()
+        tap("Metro A")
+        let direction = button(startingWith: "To ")
+        XCTAssertTrue(direction.waitForExistence(timeout: 10))
+        picture("53-metro", after: 4)
+        let end = direction.label
+        direction.tap()
+        XCTAssertTrue(app.buttons[end].waitForNonExistence(timeout: 10))
+        picture("53-metro-back", after: 4)
+        tap("Zoom in")
+        tap("Zoom in")
+        picture("53-metro-close", after: 3)
+        app.swipeUp()
+        picture("53-metro-stops")
+        app.swipeDown()
+        tap("Close")
+        leaveSearch()
+        picture("54-termini", after: 4)
+        tap("Zoom in")
+        picture("54-termini-close", after: 3)
+
+        // A bus stop, and one of its lines
+        look(for: "C.so Vittorio Emanuele/Argentina", "Bus stop")
+        XCTAssertTrue(app.buttons["Bus 64"].waitForExistence(timeout: 20))
+        picture("55-bus-stop", after: 4)
+        app.swipeUp()
+        picture("55-bus-stop-departures")
+        app.swipeDown()
+        tap("Bus 64")
+        XCTAssertTrue(direction.waitForExistence(timeout: 10))
+        picture("56-bus", after: 4)
+        tap("Zoom in")
+        tap("Zoom in")
+        picture("56-bus-close", after: 3)
+        tap("Close")
+        leaveSearch()
+
+        // Where several trains share their tracks, north of this stop
+        look(for: "Labicano/Porta Maggiore", "Bus stop")
+        XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 10))
+        leaveSearch()
+        picture("57-shared-tracks", after: 4)
+        let here = app.staticTexts["Lines here"]
+        for y in stride(from: 0.27, to: 0.1, by: -0.012) where !here.exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
+            _ = here.waitForExistence(timeout: 1.5)
+        }
+        XCTAssertTrue(here.exists)
+        picture("57-lines-here", after: 3)
+        tap("Close")
+
+        // And without the layer
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        tap("Back")
+        look(for: "Roma Termini", "Station")
+        leaveSearch()
+        picture("58-without-the-layer", after: 4)
+    }
+
+    /// Opens what a search finds of a kind.
+    @MainActor private func look(for name: String, _ kind: String) {
+        search(name)
+        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind)).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 20), "no \(name)")
+        found.tap()
+    }
+
+    /// Closes the place that a search found, and the search. The map stays there.
+    @MainActor private func leaveSearch() {
+        tap("Close")
+        tap("Clear search")
+        app.buttons["Cancel"].firstMatch.tap()
     }
 
     /// Out to the world and around the maps, and in again where there's no map.
