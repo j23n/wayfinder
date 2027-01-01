@@ -25,6 +25,14 @@ import Testing
         #expect(first.name == name && first.kind.group == "place" && first.city.hasSuffix(area))
     }
 
+    @Test func aTownsOtherNameCanBeTheStartOfItsOwn() throws {
+        // A garage in Aosta
+        let origin = Coordinate(lat: 45.737, lon: 7.32)
+        let garage = Hit(place: Place(id: "n1", name: "Carrozzeria Milano", kind: "car_repair", coordinate: origin), distance: 0, why: "")
+        let first = try #require(towns.add(to: [garage], asked: "Milan", reading: PlaceIndex.read("Milan"), from: origin, outside: []).first)
+        #expect(first.place.name == "Milano" && first.why == "Also called Milan")
+    }
+
     @Test func showsALargeTownWhileItsNameIsTyped() {
         let hits = ask("San Franc")
         #expect((hits.first?.distance ?? .infinity) < 50_000 && hits.prefix(4).contains { $0.place.name == "San Francisco" && $0.place.city == "California, United States" })

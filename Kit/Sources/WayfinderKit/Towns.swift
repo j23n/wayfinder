@@ -84,8 +84,8 @@ public final class Towns: Sendable {
             let c = Coordinate(lat: Double(r.int(6)) / 10000, lon: Double(r.int(7)) / 10000), name = r.text(2), osm = r.text(1)
             let fold = { (s: String) in Words.split(s).joined(separator: " ") }
             let others = r.text(3).split(separator: "\n").map(String.init), isNamed = (" " + fold(name)).contains(" " + asked)
-            // Which of its other names answers the question
-            let other = isNamed ? nil : others.first { fold($0) == asked } ?? others.first { fold($0).hasPrefix(asked) }
+            // Which of its other names answers the question. "Milan" is all of Milano's English name, and the start of its own
+            let other = fold(name) == asked ? nil : others.first { fold($0) == asked } ?? (isNamed ? nil : others.first { fold($0).hasPrefix(asked) })
             let country = Self.countries.localizedString(forRegionCode: r.text(9)) ?? "", region = r.text(8) == name ? "" : r.text(8)
             let place = Place(id: osm.isEmpty ? Place.point(c).id : osm, name: name, kind: "place:" + r.text(4), coordinate: c,
                               city: [region, country].filter { !$0.isEmpty }.joined(separator: ", "), weight: log2(Double(r.int(5) + 1)))
