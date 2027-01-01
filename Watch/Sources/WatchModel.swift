@@ -29,6 +29,8 @@ final class WatchModel {
         var zone = TimeZone.current
         /// The iPhone's trip, when it started there.
         var led: UUID?
+        /// Which of its routes this is.
+        var route = 0
     }
 
     /// What the iPhone found for one way to travel. By public transport, it's the next trips.
@@ -64,7 +66,7 @@ final class WatchModel {
         taps.start()
         position.onFix = { [weak self] in self?.moved($0) }
         phone?.onKnown = { [weak self] in self?.known = $0 }
-        phone?.onLeading = { [weak self] in self?.heard($0) }
+        phone?.onLeading = { [weak self] in self?.heard($0, ended: $1) }
         phone?.start()
     }
 
@@ -372,17 +374,19 @@ final class WatchModel {
     var isPhoneNear: Bool { phone?.isNear ?? false }
 
     /// The iPhone's trip, while the watch doesn't follow it.
-    var onPhone: Wrist.Leading? { leading.flatMap { $0.id == left || $0.id == going?.led ? nil : $0 } }
+    var onPhone: Wrist.Leading? { leading.flatMap { $0.id == left || ($0.id == going?.led && $0.route <= going?.route ?? 0) ? nil : $0 } }
 
     /// The iPhone shows notifications for this trip, and the system sends those to the watch while nobody uses the iPhone.
     private var isPhonePrompting: Bool { going?.led != nil && going?.led == leading?.id && leading?.notifies == true && isPhoneNear }
 
-    func heard(_ new: Wrist.Leading?) {
+    func heard(_ new: Wrist.Leading?, ended: UUID? = nil) {
         leading = new
         if new == nil {
             if waiting?.led != nil { waiting = nil }
-            // At the end, the watch says so until the person has seen it
-            if let going, going.led != nil, !going.guide.progress.hasArrived { stop() }
+            if let id = going?.led {
+                // At the end, the watch says so until the person has seen it. When only the iPhone's app has stopped, it goes on alone
+                if id != ended { going?.led = nil } else if going?.guide.progress.hasArrived == false { stop() }
+            }
         } else if isActive || going?.led != nil { join() }
         plan()
     }
@@ -400,13 +404,13 @@ final class WatchModel {
             guard led.id != left, waiting == nil, going == nil || going?.led != nil else { return }
             var guide = Guide(led.trip, units: units)
             for _ in 0 ..< led.passed { _ = guide.goOn() }
-            let next = Going(guide: guide, spot: led.spot, zone: TimeZone(identifier: led.zone) ?? .current, led: led.id)
+            let next = Going(guide: guide, spot: led.spot, zone: TimeZone(identifier: led.zone) ?? .current, led: led.id, route: led.route)
             guard let old = going else { await go(next); return }
             going = next
             startStreets(keepsOld: true)
             if old.guide.progress.isOff { tap(.navigationGenericManeuver, Guide.Prompt(newRoute: guide)) }
             forgetOff()
-            if led.id != leading?.id { join() }
+            join()
         }
     }
 

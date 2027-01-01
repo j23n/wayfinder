@@ -72,7 +72,7 @@ import WayfinderKit
         _ = await m.answer(.end(UUID()))
         #expect(m.guide != nil)
         #expect(await m.answer(.end(led.id)) == .led(nil))
-        #expect(m.guide == nil && m.leading == nil)
+        #expect(m.guide == nil && m.leading == nil && m.ended == led.id)
 
         m.directions(to: .point(here.moved(600, bearing: 45), name: "Goal"))
         m.set(.from, to: .place(.point(here.moved(900, bearing: 180), name: "Elsewhere")))

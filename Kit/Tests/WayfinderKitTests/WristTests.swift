@@ -58,11 +58,11 @@ import Testing
     @Test func followsTheTripOfTheIPhone() async throws {
         let trip = try trip("walk", .walk), here = try #require(trip.path.points.last)
         let spot = Wrist.Spot(id: "n1", name: "Giardini Margherita", symbol: "tree.fill", group: "nature", coordinate: here, note: "")
-        let led = Wrist.Led(id: UUID(), spot: spot, trip: trip, zone: "Europe/Rome", passed: 1)
+        let leading = Wrist.Leading(route: 2, name: spot.name, notifies: true), led = Wrist.Led(leading, spot: spot, trip: trip, zone: "Europe/Rome", passed: 1)
         var box = Wrist.Outbox()
         #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(led), from: &box) } == .led(led))
         #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(nil), from: &box) } == .led(nil))
-        let leading = Wrist.Leading(id: led.id, name: spot.name, notifies: true)
+        #expect(led.id == leading.id && led.route == 2)
         #expect(try Wrist.read(Wrist.Leading.self, from: try Wrist.data(leading)) == leading)
     }
 

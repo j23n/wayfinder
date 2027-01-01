@@ -31,7 +31,7 @@ A trip that starts on the iPhone is a Live Activity (`LiveTrip.swift`, `Widgets/
 The iPhone also tells the watch that there is a trip, and the watch gets the whole of it when the app opens (`Wrist.Led`). From then on it follows the trip alone, like one of its own. What differs:
 
 - **A new route** comes from the iPhone, which notices on its own that the person left the old one.
-- **Ending it** on one of them ends it on the other too, if they reach each other.
+- **Ending it** on one of them ends it on the other too, if they reach each other. When the system stops the iPhone's app, the watch goes on alone.
 - **By public transport,** the iPhone has notifications as well, and the system sends those to the watch while nobody uses the iPhone. Then the watch doesn't add its own, unless the iPhone is out of reach.
 - **A trip that started on the watch** goes on, even when another one starts on the iPhone.
 

@@ -38,7 +38,7 @@ extension WatchModel {
         return Trip(journey, to: goal.name, later: [1: [10, 20].map { leave.addingTimeInterval(($0 + 6) * 60) }])
     }
 
-    private static let leading = Wrist.Leading(id: UUID(), name: goal.name, notifies: false)
+    private static let leading = Wrist.Leading(name: goal.name)
 
     /// A made-up town: blocks along the way, a park and a river.
     private static func streets(around way: Path) -> Sketch {
@@ -67,7 +67,7 @@ extension WatchModel {
             case .way(_, _, .transit, _): return .departures(Wrist.Departures([2, 12, 22].map { rides(leavingIn: $0) }, zone: TimeZone.current.identifier))
             case .way(_, _, let mode, _): return .way(trip(mode))
             case .streets(let way, _): return .streets(streets(around: way))
-            case .led: return .led(Wrist.Led(id: leading.id, spot: goal, trip: trip(.walk), zone: TimeZone.current.identifier, passed: 0))
+            case .led: return .led(Wrist.Led(leading, spot: goal, trip: trip(.walk), zone: TimeZone.current.identifier))
             case .end: return .led(nil)
             case .more: return .problem(.broken)
             }

@@ -10,8 +10,8 @@ final class Phone: NSObject, WCSessionDelegate {
     struct NotNear: Error {}
 
     var onKnown: ((Wrist.Known) -> Void)?
-    /// The trip that the iPhone follows, or nil when it doesn't.
-    var onLeading: ((Wrist.Leading?) -> Void)?
+    /// The trip that the iPhone follows, or nil when it doesn't, and the last one that ended there.
+    var onLeading: ((Wrist.Leading?, _ ended: UUID?) -> Void)?
     var isNear: Bool { WCSession.default.isReachable }
     private var starting: [CheckedContinuation<Void, Never>] = []
     private var isStarted = false
@@ -65,8 +65,9 @@ final class Phone: NSObject, WCSessionDelegate {
     private struct Context: Sendable {
         let known: Data?
         let leading: Data?
+        let ended: Data?
 
-        init(_ all: [String: Any]) { (known, leading) = (all["known"] as? Data, all["leading"] as? Data) }
+        init(_ all: [String: Any]) { (known, leading, ended) = (all["known"] as? Data, all["leading"] as? Data, all["ended"] as? Data) }
     }
 
     private func started(with context: Context) {
@@ -78,7 +79,7 @@ final class Phone: NSObject, WCSessionDelegate {
 
     private func received(_ context: Context) {
         if let data = context.known, let known = try? Wrist.read(Wrist.Known.self, from: data) { onKnown?(known) }
-        onLeading?(context.leading.flatMap { try? Wrist.read(Wrist.Leading.self, from: $0) })
+        onLeading?(context.leading.flatMap { try? Wrist.read(Wrist.Leading.self, from: $0) }, context.ended.flatMap { try? Wrist.read([UUID].self, from: $0) }?.first)
     }
 
     // MARK: The system calls these away from the main thread

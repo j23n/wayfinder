@@ -66,27 +66,29 @@ public enum Wrist {
 
     /// A trip that started on the iPhone, which tells the watch about it before anyone asks.
     public struct Leading: Codable, Hashable, Sendable {
-        /// Another one with each new route.
         public var id: UUID
+        /// Counts the new routes.
+        public var route: Int
         /// Where it leads.
         public var name: String
         /// Whether the iPhone shows notifications with this trip's prompts. The system sends those to the watch.
         public var notifies: Bool
 
-        public init(id: UUID, name: String, notifies: Bool) { (self.id, self.name, self.notifies) = (id, name, notifies) }
+        public init(id: UUID = UUID(), route: Int = 0, name: String, notifies: Bool = false) { (self.id, self.route, self.name, self.notifies) = (id, route, name, notifies) }
     }
 
     /// All that the watch needs to follow that trip too.
     public struct Led: Codable, Hashable, Sendable {
         public var id: UUID
+        public var route: Int
         public var spot: Spot
         public var trip: Trip
         public var zone: String
         /// How many of the chosen stops on the way the person has left behind.
         public var passed: Int
 
-        public init(id: UUID, spot: Spot, trip: Trip, zone: String, passed: Int) {
-            (self.id, self.spot, self.trip, self.zone, self.passed) = (id, spot, trip.forWrist, zone, passed)
+        public init(_ leading: Leading, spot: Spot, trip: Trip, zone: String, passed: Int = 0) {
+            (id, route, self.spot, self.trip, self.zone, self.passed) = (leading.id, leading.route, spot, trip.forWrist, zone, passed)
         }
     }
 

@@ -1369,6 +1369,8 @@ final class AppModel {
     private(set) var guide: Guide?
     /// What the watch hears about the trip. Nil for a preview and without a trip.
     private(set) var leading: Wrist.Leading?
+    /// The last trip that ended here. After a new start of the app, the watch goes on alone with a trip that isn't this one.
+    private(set) var ended: UUID?
     /// Where the trip leads.
     private var goal = ""
     /// Goes along the route on its own, when the person isn't at its start.
@@ -1443,7 +1445,7 @@ final class AppModel {
             runPreview()
         } else {
             location.setNavigating(true)
-            leading = Wrist.Leading(id: UUID(), name: name, notifies: false)
+            leading = Wrist.Leading(name: name)
             if let guide { live.start(glance(guide), to: name) }
         }
         ride(after: 0.8)
@@ -1458,6 +1460,7 @@ final class AppModel {
         ticking?.cancel()
         ticking = nil
         guide = nil
+        if let leading { ended = leading.id }
         leading = nil
         live.end()
         notices.clear()
@@ -1568,7 +1571,7 @@ final class AppModel {
             }
             let next = Guide(trip, units: settings.units)
             guide = next
-            leading?.id = UUID()
+            leading?.route += 1
             showOutside(next)
             lastAt = 0
             if isPreview { runPreview() }
@@ -1677,7 +1680,7 @@ final class AppModel {
         guard let leading, let guide, let last = guide.trip.path.points.last else { return nil }
         let place = guide.trip.isTrail ? nil : destination
         let spot = Wrist.Spot(id: place?.id ?? "trail", name: goal, symbol: place?.kind.symbol ?? "figure.hiking", group: place?.kind.group ?? "nature", coordinate: place?.coordinate ?? last, note: "")
-        return Wrist.Led(id: leading.id, spot: spot, trip: guide.trip, zone: zone.identifier, passed: guide.passed)
+        return Wrist.Led(leading, spot: spot, trip: guide.trip, zone: zone.identifier, passed: guide.passed)
     }
 
     /// The person ended the trip on the watch.
