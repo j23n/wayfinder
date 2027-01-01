@@ -73,6 +73,8 @@ local function poi(prefix)
   local name = Find("name")
   if name == "" and not k.nameless then return end
   if Find("access") == "private" or Find("access") == "no" then return end
+  -- Bologna's porticoes are protected too, in many small pieces
+  if k.id == "reserve" and prefix ~= "n" and Area() < 50000 then return end
   local rank = k.rank
   if Find("wikidata") ~= "" then rank = rank - 1 end
   LayerAsCentroid("poi")
