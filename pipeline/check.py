@@ -128,8 +128,11 @@ def rows(path, query):
 def compare_places(new, old):
     query = "SELECT kind, count(*) FROM place GROUP BY kind"
     a, b, found = dict(rows(old, query)), dict(rows(new, query)), []
+    # A place that has a kind now which the published map doesn't know isn't lost
+    were = dict(rows(old, "SELECT osm, kind FROM place WHERE osm != ''"))
+    moved = collections.Counter(were.get(osm) for osm, kind in rows(new, "SELECT osm, kind FROM place WHERE osm != ''") if kind not in a)
     for kind, n in sorted(a.items()):
-        m = b.get(kind, 0)
+        m = b.get(kind, 0) + moved[kind]
         if (n >= 50 and m < 0.9 * n) or (n >= 10 and m < 0.5 * n):
             found.append(f"{m:,} places of the kind {kind}, and {n:,} before")
     return found
