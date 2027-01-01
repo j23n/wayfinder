@@ -492,6 +492,81 @@ final class TourTests: XCTestCase {
         picture("58-without-the-layer", after: 4)
     }
 
+    /// Takes the pictures for the website (docs/index.html). Only runs with a folder that has the maps of Rome and of Gordes:
+    /// TEST_RUNNER_WAYFINDER_SITE_PACKS=<folder>. It needs a connection, because it shows everyone's reviews.
+    @MainActor func testWebsite() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        // In Trastevere, for the search and a place's page
+        start(hasMaps: true, in: folder, at: "41.8893,12.4706")
+        look(at: "Rome")
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        tap("Back")
+        picture("site-map", after: 4)
+        search("Quiet café with a terrace")
+        XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 20))
+        picture("site-search", after: 4)
+        tap("Clear search")
+        look(for: "Bar San Calisto", "")
+        let writer = app.staticTexts["ravidwivedi"].firstMatch
+        XCTAssertTrue(writer.waitForExistence(timeout: 60))
+        picture("site-place", after: 2)
+        for _ in 0 ..< 5 where !writer.isHittable { app.swipeUp(velocity: .slow) }
+        picture("site-reviews")
+        leaveSearch()
+        look(for: "Roma Termini", "Station")
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
+        picture("site-station", after: 4)
+        leaveSearch()
+        look(for: "Pantheon", "")
+        XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 20))
+        tap("Read more")
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
+        picture("site-article", after: 2)
+
+        // From one side of the city to the other, without a position, so that it's a preview
+        start(hasMaps: true, in: folder)
+        look(at: "Rome")
+        look(for: "MAXXI", "")
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText("Colosseo")
+        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Colosseo'")).firstMatch
+        XCTAssertTrue(from.waitForExistence(timeout: 20))
+        from.tap()
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
+        let way = app.buttons.matching(identifier: "way").firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 30))
+        picture("site-ways", after: 4)
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("site-trip", after: 4)
+        tap("Preview")
+        picture("site-ride-0", after: 3)
+        for i in 1 ..< 4 where app.buttons["Skip to the next step"].exists {
+            tap("Skip to the next step")
+            picture("site-ride-\(i)", after: 3)
+        }
+        tap("End")
+    }
+
+    /// The trail for the website. As testWebsite.
+    @MainActor func testWebsiteTrail() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs a folder with maps") }
+        start(hasMaps: true, in: folder)
+        look(at: "Gordes", in: "France")
+        app.textFields["Search"].tap()
+        tap("Hiking and bike trails")
+        tap("Hiking")
+        let first = button(startingWith: "1, ")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        picture("site-trails", after: 4)
+        first.tap()
+        picture("site-trail", after: 4)
+        app.swipeUp()
+        picture("site-trail-details")
+    }
+
     /// Opens what a search finds of a kind.
     @MainActor private func look(for name: String, _ kind: String) {
         search(name)
