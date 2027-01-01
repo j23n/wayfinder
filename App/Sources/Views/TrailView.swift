@@ -96,7 +96,7 @@ struct TrailView: View {
             if let ascent = trail.ascent { stat(units.height(Double(ascent)), "Ascent") }
             if let descent = trail.descent { stat(units.height(Double(descent)), "Descent") }
             // Nobody walks a trail of a week in one go
-            if trail.seconds < 24 * 3600, trail.stages == nil { stat(Units.duration(trail.seconds), "Duration") }
+            if trail.seconds < 24 * 3600 { stat(Units.duration(trail.seconds), "Duration") }
         }
         .padding(.top, 16)
         .padding(.bottom, 14)
@@ -242,7 +242,14 @@ struct TrailView: View {
         guard let start = trail.line.start, let index = model.library.pack(at: start)?.places else { return }
         let line = trail.line
         let found = await Task.detached(priority: .userInitiated) { () -> ([Passed], [Passed]) in
-            let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).map { Passed(place: $0.place, at: $0.at, off: $0.off) }
+            // The tables of one picnic site are each a place without a name
+            var last: [String: Double] = [:]
+            let way = index.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60).filter { p in
+                guard p.place.name.isEmpty else { return true }
+                if let before = last[p.place.kindID], p.at - before < 200 { return false }
+                last[p.place.kindID] = p.at
+                return true
+            }.map { Passed(place: $0.place, at: $0.at, off: $0.off) }
             let door = TrailLine([[start, start.moved(1, bearing: 0)]])
             let stops = index.places(ofKinds: ["station", "bus_stop", "car_parking"], along: door, within: 1000).map { Passed(place: $0.place, at: 0, off: $0.off) }.sorted { $0.off < $1.off }
             // The closest of each kind
@@ -441,7 +448,7 @@ extension Trail {
         if showsKind { parts.append(isFromFile ? "Your trail" : name.isEmpty ? label : [label, ref ?? ""].filter { !$0.isEmpty }.joined(separator: " ")) }
         parts.append(units.distance(length) + (isLoop ? " loop" : ""))
         if let ascent { parts.append(units.height(Double(ascent)) + " ascent") }
-        if let stages { parts.append("\(stages.count) stages") } else if seconds < 24 * 3600 { parts.append(Units.duration(seconds)) }
+        if seconds < 24 * 3600 { parts.append(Units.duration(seconds)) } else if let stages { parts.append("\(stages.count) stages") }
         return parts.joined(separator: ", ")
     }
 }

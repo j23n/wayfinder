@@ -616,7 +616,12 @@ final class AppModel {
     }
 
     private func showResults() {
-        if screen == .home, asksForTrails, !trailHits.isEmpty { show(trailHits.prefix(5).map(\.trail)); return }
+        if screen == .home, asksForTrails, !trailHits.isEmpty {
+            // The first few: one across the country shouldn't zoom the map out
+            let few = trailHits.prefix(5).map(\.trail), short = few.filter { $0.length < 50_000 }
+            show(short.isEmpty ? Array(few.prefix(1)) : short)
+            return
+        }
         guard screen == .home, !shown.isEmpty else { return }
         // The first few: one far away shouldn't zoom the map out
         if let one = shown.first, one.distance > 50000 || !hasMap(at: one.place.coordinate) { move(.go(one.place.coordinate, zoom: zoom(at: one.place.coordinate) ?? 13)); return }

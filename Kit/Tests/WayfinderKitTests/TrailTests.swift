@@ -207,6 +207,7 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         let bikes = try search().trails(near: nemi, TrailFilter(isBike: true)).map(\.trail)
         #expect(!bikes.isEmpty && bikes.allSatisfy { ($0.heights?.count ?? 0) > 1 && $0.ascent != nil && $0.descent != nil })
         #expect(Units().height(285.4) == "285 m" && Units(miles: true).height(285) == "935 ft")
+        #expect(Units().height(1250) == "1,250 m" && Units().height(16672) == "16,672 m" && Units().height(-3) == "-3 m")
     }
 
     @Test func offATrailTheGuideLeadsBack() throws {

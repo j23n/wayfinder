@@ -118,6 +118,8 @@ struct ListView: View {
 
     private func row(_ item: SavedItem, _ title: String, _ detail: String, pin: PinColor) -> some View {
         let isChosen = chosen?.contains(item.id) == true
+        // A trail has longer names and more to say
+        let lines = if case .trail = item { 2 } else { 1 }
         return HStack(spacing: 0) {
             Button {
                 if chosen == nil { open(item) } else if isChosen { chosen?.remove(item.id) } else { chosen?.insert(item.id) }
@@ -126,8 +128,8 @@ struct ListView: View {
                     if chosen != nil { Image(systemName: isChosen ? "checkmark.circle.fill" : "circle").font(.title3).foregroundStyle(isChosen ? Theme.ink : Theme.muted).accessibilityHidden(true) }
                     ListPin(color: pin)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(title).font(.body.weight(.medium)).lineLimit(1)
-                        Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1)
+                        Text(title).font(.body.weight(.medium)).lineLimit(lines)
+                        Text(detail).font(.footnote).foregroundStyle(Theme.muted).lineLimit(lines)
                     }
                     Spacer(minLength: 0)
                     if case .trail(let trail) = item, let heights = trail.heights {
