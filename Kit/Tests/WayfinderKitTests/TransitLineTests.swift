@@ -66,7 +66,8 @@ struct TransitLineTests {
 
     @Test func saysHowOftenABusRuns() throws {
         let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
-        let services = try t.lines(near: stop, within: 150).map { try #require(t.line(#require($0.line.key))) }.compactMap { t.service(of: $0, way: 0, at: now, in: zone) }
+        let keys = try t.lines(near: stop, within: 150).map { try #require($0.line.key) }
+        let services = try keys.map { try #require(t.line($0)) }.compactMap { t.service(of: $0, way: 0, at: now, in: zone) }
         #expect(services.contains { $0.minutes != nil } && services.allSatisfy { $0.first <= $0.last })
         let times = ["2027-01-13 05:00", "2027-01-13 09:05", "2027-01-13 09:15", "2027-01-13 09:25", "2027-01-13 23:00"].map { date($0) }
         #expect(Timetable.Service(times, now: now) == .init(minutes: 10, first: times[0], last: times[4]))
@@ -76,7 +77,8 @@ struct TransitLineTests {
     @Test func knowsALineByItsStops() throws {
         let t = try #require(try Packs.bologna.get().timetable)
         var signed = try #require(t.lines(near: stop, within: 150).first { $0.ways[0].stops.count > 5 })
-        signed.ways = try #require(t.line(#require(signed.line.key))).ways
+        let key = try #require(signed.line.key)
+        signed.ways = try #require(t.line(key)).ways
         // The same line with the name that people know
         let metro = TransitLine(id: "r1", line: .init(ref: "A", name: "A", mode: "subway", color: "F68B1F"), ways: signed.ways)
         let other = TransitLine(id: "r2", line: .init(ref: "B", name: "B", mode: "subway", color: "3783C6"), ways: [way("X", "Y", "Z")])
