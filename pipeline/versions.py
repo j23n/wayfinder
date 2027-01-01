@@ -29,7 +29,7 @@ TRAIN = 0.9  # OFTEN for an operator's trains and buses that have no line names 
 SAME = 0.7  # Of a network's departures that the other file has too, if it's the same network
 WAY = 0.8  # And of a trip's
 HALF = 0.4  # Of a train's, at the same minutes, if the rest is served too. South Tyrol's file has other times there
-HOPS = 3  # From one station to the next that two operators' trains need at the same minutes, to be one train
+HOPS = 3  # From one station to the next that trains in two files need at the same minutes, to be one train
 SPOT = 150  # Meters between the same stop of one trip
 TRIP = 0.5  # Of the shorter trip's stops, for one of the same line in another file. Real ones have nearly all or none
 LONGER = 1.2  # Times as many stops, for the trip from the file that is less good
@@ -173,7 +173,7 @@ def same_trips(a, b, out, meters, say):
         gone = np.array([out[f["feed"]].get(w, [0])[0] for w in f["ids"].tolist()])
         left = f["days"] & (gone[:, None] >> np.arange(7) & 1 == 0)
         way = f["hops"][:, 0].astype(int)
-        use = np.isin(f["line"], both) & (f["line"] >= 0) & left.any(axis=1) & np.array([m != "train" for m in f["modes"]])[f["network"]]
+        use = np.isin(f["line"], both) & (f["line"] >= 0) & left.any(axis=1)
         hops = f["hops"][use[way] & (f["hops"][:, 5] >= 0)].astype(float)
         way = hops[:, 0].astype(int)
         sides.append((left, way, hops, np.bincount(way, minlength=len(use))))
@@ -193,6 +193,8 @@ def same_trips(a, b, out, meters, say):
     (twins, n), (_, m) = met(i), met(j)
     x, y = twins // len(left_b), twins % len(left_b)
     share = np.minimum(n, m) / np.minimum(long[x], long_b[y])
+    rail, rail_b = (np.array([mode == "train" for mode in f["modes"]])[f["network"]] for f in (a, b))
+    share[(np.minimum(n, m) < HOPS) & (rail[x] | rail_b[y])] = 0
     count = [0, 0]
     for t in np.argsort(-share, kind="stable"):
         if share[t] < TRIP:
@@ -203,10 +205,10 @@ def same_trips(a, b, out, meters, say):
             continue
         better = a["rank"][v] <= b["rank"][w]
         keeps_a = int(long[v] * LONGER >= long_b[w] if better else long[v] > LONGER * long_b[w])
-        loser, kept, rest, one = (b, a, left_b, w) if keeps_a else (a, b, left, v)
+        loser, kept, kept_rail, rest, one = (b, a, rail[v], left_b, w) if keeps_a else (a, b, rail_b[w], left, v)
         count[keeps_a] += int(days.sum())
         rest[one] &= ~days
-        out[loser["feed"]].setdefault(int(loser["ids"][one]), [0, f"{kept['feed']} any"])[0] |= int((days << np.arange(7)).sum())
+        out[loser["feed"]].setdefault(int(loser["ids"][one]), [0, f"{kept['feed']} {'train' if kept_rail else 'any'}"])[0] |= int((days << np.arange(7)).sum())
     for f, other, n in ((a, b, count[0]), (b, a, count[1])):
         if n:
             say(f"{f['feed']}: {n} trips a week are left out, because {other['feed']} has the same ones")
