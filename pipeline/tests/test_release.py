@@ -1,4 +1,5 @@
 """The timetables and the release of the regions, with small made-up files. `make test-pipeline` runs them."""
+import collections
 import concurrent.futures
 import contextlib
 import datetime
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import build
+import changes
 import check
 import netex
 import publish
@@ -398,6 +400,51 @@ class Files(Case):
     def test_looks_at_each_day(self):
         self.assertIsNone(transit.worst([0.2] * 6 + [0.6]))  # Many buses don't run on a Sunday
         self.assertEqual(transit.worst([0.1, 0.1, 0.8, 0.1, 0.1, 0.3, 0.5]), (2, 0.8))
+
+
+class Changes(Case):
+    """Trips with a change that a file has as one."""
+
+    def file(self, *trips):
+        """Each has its number, its service and its calls: a stop, and when it comes and goes as minutes after 6:00."""
+        clock = lambda m: f"{6 + m // 60:02}:{m % 60:02}:00"
+        path = self.at("rail.zip")
+        with zipfile.ZipFile(path, "w") as z:
+            for name, head, rows in (("agency", "agency_id,agency_name,agency_url,agency_timezone", ["a,Rail,http://x,Europe/Rome"]), ("routes", "route_id,agency_id,route_short_name,route_type", ["r,a,R,2"]),
+                                     ("calendar", "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date", ["daily,1,1,1,1,1,1,1,20260101,20271231", "sunday,0,0,0,0,0,0,1,20260101,20271231"]),
+                                     ("stops", "stop_id,stop_name,stop_lat,stop_lon", [f"{x},Stop {x},0.5,0.{i + 1}" for i, x in enumerate("ABCDEF")]),
+                                     ("trips", "route_id,service_id,trip_id,trip_short_name,trip_headsign", [f"r,{s},t{i},{n},Stop {calls[-1][0]}" for i, (n, s, calls) in enumerate(trips)]),
+                                     ("stop_times", "trip_id,arrival_time,departure_time,stop_id,stop_sequence", [f"t{i},{clock(a)},{clock(b)},{x},{j}" for i, (*_, calls) in enumerate(trips) for j, (x, a, b) in enumerate(calls)])):
+                z.writestr(name + ".txt", "\n".join([head, *rows]) + "\n")
+        return path
+
+    def trains(self, *trips):
+        """What is there on a Sunday: each train's number, headsign, stops and when it leaves the first."""
+        t = transit.Tables(changes.apart(self.file(*trips), self.at("apart"), TODAY))
+        on, calls = t.services(TODAY), collections.defaultdict(list)
+        for r in t.dicts("stop_times.txt"):
+            calls[r["trip_id"]].append(r)
+        sunday = (6 - TODAY.weekday()) % 7
+        return sorted((r["trip_short_name"], r["trip_headsign"], "".join(c["stop_id"] for c in calls[r["trip_id"]]), calls[r["trip_id"]][0]["departure_time"]) for r in t.dicts("trips.txt") if on[r["service_id"]] >> sunday & 1)
+
+    def test_takes_a_trip_with_a_change_apart(self):
+        one = ("1", "daily", [("A", 0, 0), ("B", 10, 12), ("C", 20, 22), ("D", 30, 30)])
+        first = ("1/2", "daily", [("A", 0, 0), ("B", 10, 50), ("E", 60, 62), ("F", 70, 70)])
+        self.assertEqual(self.trains(one, first), [("1", "Stop D", "ABCD", "06:00:00"), ("2", "Stop F", "BEF", "06:50:00")])
+        # The second train has more stops in a trip of its own, and here the wait is missing
+        two, wrong = ("2", "daily", [("C", 30, 30), ("B", 40, 50), ("E", 60, 62), ("F", 70, 70)]), ("1/2", "daily", [("A", 0, 0), ("B", 10, 10), ("E", 60, 62), ("F", 70, 70)])
+        self.assertEqual(self.trains(one, two, wrong), [("1", "Stop D", "ABCD", "06:00:00"), ("2", "Stop F", "CBEF", "06:30:00")])
+
+    def test_leaves_a_train_that_only_gets_another_number(self):
+        self.assertEqual(self.trains(("1/2", "daily", [("A", 0, 0), ("B", 10, 20), ("C", 30, 30)]), ("3/4", "daily", [("A", 5, 5), ("B", 15, 25), ("C", 35, 35)])),
+                         [("1/2", "Stop C", "ABC", "06:00:00"), ("3/4", "Stop C", "ABC", "06:05:00")])
+
+    def test_keeps_a_train_on_the_days_when_it_goes_alone(self):
+        trips = ("1", "sunday", [("A", 0, 0), ("B", 10, 12), ("C", 20, 20)]), ("1/2", "daily", [("A", 0, 0), ("B", 10, 50), ("E", 60, 60)])
+        self.trains(*trips)
+        t = transit.Tables(self.at("apart", "rail.zip"))
+        on = t.services(TODAY)
+        self.assertEqual(sorted((r["trip_short_name"], transit.ones(on[r["service_id"]] & 127)) for r in t.dicts("trips.txt")), [("1", 1), ("1", 6), ("2", 7)])
 
 
 class Release(Case):
