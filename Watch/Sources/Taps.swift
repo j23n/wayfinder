@@ -26,12 +26,24 @@ final class Taps: NSObject, UNUserNotificationCenterDelegate {
     /// old notification without a tap.
     func notify(_ prompt: Wrist.Prompt) {
         clear()
+        add(prompt, as: UUID().uuidString)
+    }
+
+    /// Shows prompts at their times, even when the app doesn't run then. They take the place of the ones that were planned.
+    func plan(_ prompts: [(prompt: Wrist.Prompt, time: Date)]) {
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        for (prompt, time) in prompts {
+            add(prompt, as: UUID().uuidString, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, time.timeIntervalSinceNow), repeats: false))
+        }
+    }
+
+    private func add(_ prompt: Wrist.Prompt, as id: String, trigger: UNNotificationTrigger? = nil) {
         let content = UNMutableNotificationContent()
         (content.title, content.body) = (prompt.title, prompt.text)
         content.sound = .default
         content.categoryIdentifier = Self.category
         content.interruptionLevel = .timeSensitive
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) { error in
             if let error { Self.log.error("No notification: \(error.localizedDescription, privacy: .public)") }
         }
     }

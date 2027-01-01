@@ -45,8 +45,8 @@ final class Position: NSObject, CLLocationManagerDelegate {
         guard isLive else { return }
         manager.activityType = switch mode {
         case .car: .automotiveNavigation
-        case .walk, .transit: .fitness
-        case .bike: .otherNavigation
+        case .walk: .fitness
+        case .bike, .transit: .otherNavigation
         case nil: .other
         }
         manager.allowsBackgroundLocationUpdates = mode != nil

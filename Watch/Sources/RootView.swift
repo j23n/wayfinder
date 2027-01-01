@@ -14,6 +14,7 @@ struct RootView: View {
                         switch page {
                         case .results(let text): ResultsView(text: text)
                         case .ways(let spot): WaysView(spot: spot)
+                        case .departures(let spot): DeparturesView(spot: spot)
                         }
                     }
             }
@@ -28,8 +29,8 @@ struct AskView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Feel turns with your wrist down").font(.headline)
-                Text("Each one then comes as a notification.").font(.footnote).foregroundStyle(Theme.muted)
+                Text("Feel each step with your wrist down").font(.headline)
+                Text("Turns and stops then come as notifications.").font(.footnote).foregroundStyle(Theme.muted)
                 Button("Allow") { Task { await model.answerAboutNotifications(true) } }.buttonStyle(MainButton()).padding(.top, 8)
                 Button("Not now") { Task { await model.answerAboutNotifications(false) } }.buttonStyle(MainButton(fill: Theme.button))
             }
@@ -110,6 +111,7 @@ extension Wrist.Problem {
         case .noMap: "Your iPhone has no map for this trip"
         case .noWay: "No way there"
         case .tooFar: "Too far"
+        case .walkingIsFaster: "Walking is faster"
         case .broken: "That didn’t work"
         }
     }

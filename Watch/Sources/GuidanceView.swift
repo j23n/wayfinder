@@ -5,15 +5,18 @@ struct GuidanceView: View {
     let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
+    /// The screen has the accent behind it then, and pink can't be read on that.
+    private var isGettingOff: Bool { if !going.guide.progress.isOff, case .getOff = going.guide.moment() { true } else { false } }
+
     var body: some View {
         if let turn = model.turn { TurnView(step: turn) } else {
             NavigationStack {
                 TabView {
-                    if going.guide.progress.isOff { OffView() } else { NextView(guide: going.guide) }
-                    StepsView(guide: going.guide)
+                    if going.guide.progress.isOff { OffView(mode: going.guide.trip.mode) } else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide) }
+                    StepsView(going: going)
                 }
                 .tabViewStyle(.verticalPage)
-                .navigationTitle { Text(going.spot.name).foregroundStyle(Theme.pink) }
+                .navigationTitle { Text(going.spot.name).foregroundStyle(isGettingOff ? .white : Theme.pink) }
             }
         }
     }
@@ -51,7 +54,7 @@ private struct NextView: View {
     }
 }
 
-private struct Bar: View {
+struct Bar: View {
     let part: Double
     let color: Color
 
@@ -88,6 +91,7 @@ private struct TurnView: View {
 
 /// Off the route: which way it is, and whether a new one comes.
 private struct OffView: View {
+    let mode: TravelMode
     @Environment(WatchModel.self) private var model
 
     var body: some View {
@@ -99,7 +103,7 @@ private struct OffView: View {
                 }
             }
             Text("Off the route").font(.headline)
-            Text(model.isAskingAgain ? "Looking for a new route…" : "Turn back. A new route needs your iPhone.").font(.footnote).foregroundStyle(Theme.muted)
+            Text(text).font(.footnote).foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,35 +111,45 @@ private struct OffView: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var text: String {
+        if mode == .transit { return "Go back to it, or end the trip and choose another." }
+        return model.isAskingAgain ? "Looking for a new route…" : "Turn back. A new route needs your iPhone."
+    }
+
     /// Where the person looks: what the compass says, or the way they move.
     private var direction: Double { model.position.heading ?? model.position.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? 0 }
 }
 
 private struct StepsView: View {
-    let guide: Guide
+    let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
+    private var guide: Guide { going.guide }
+
     var body: some View {
-        let steps = guide.trip.steps.dropFirst(guide.progress.step + 1)
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Button("End") { model.end() }.buttonStyle(MainButton(fill: Theme.red))
                     Button("Skip") { model.skip() }.buttonStyle(MainButton(fill: Theme.button)).accessibilityLabel("Skip to the next step")
                 }
-                ForEach(steps) { step in
-                    HStack(spacing: 10) {
-                        Image(systemName: step.sign.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 24)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(step.street.isEmpty ? step.text : step.street).font(.body.weight(.semibold)).lineLimit(2)
-                            Text("In " + model.units.distance(step.at - guide.progress.at)).font(.footnote).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(step.text + ", in " + model.units.spoken(step.at - guide.progress.at))
-                }
+                if guide.trip.mode == .transit { TransitSteps(going: going) } else { turns }
             }
             .padding(.horizontal, 8)
+        }
+    }
+
+    private var turns: some View {
+        ForEach(guide.trip.steps.dropFirst(guide.progress.step + 1)) { step in
+            HStack(spacing: 10) {
+                Image(systemName: step.sign.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(step.street.isEmpty ? step.text : step.street).font(.body.weight(.semibold)).lineLimit(2)
+                    Text("In " + model.units.distance(step.at - guide.progress.at)).font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(step.text + ", in " + model.units.spoken(step.at - guide.progress.at))
         }
     }
 }

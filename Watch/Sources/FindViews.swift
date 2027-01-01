@@ -73,15 +73,16 @@ struct WaysView: View {
         .task(id: tries) { await model.findWays(to: spot) }
     }
 
-    @ViewBuilder private func row(_ mode: TravelMode, _ way: WatchModel.Found<Trip>) -> some View {
+    @ViewBuilder private func row(_ mode: TravelMode, _ way: WatchModel.Found<WatchModel.Way>) -> some View {
         switch way {
-        case .here(let trip):
-            Button { Task { await model.go(trip, to: spot) } } label: {
-                HStack {
-                    SpotRow(symbol: mode.symbol, color: Theme.mode(mode), title: mode.label, note: model.units.distance(trip.meters))
-                    Spacer(minLength: 0)
-                    Text(Units.duration(trip.seconds)).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize()
-                }
+        case .here(let way) where mode == .transit:
+            let first = way.trips.min { $0.arrive ?? .distantFuture < $1.arrive ?? .distantFuture }
+            NavigationLink(value: WatchModel.Page.departures(spot)) {
+                row(mode, note: first?.arrive.map { "By " + Units.time($0, in: way.zone) } ?? "", seconds: first?.shownSeconds ?? 0)
+            }
+        case .here(let way):
+            if let trip = way.trips.first {
+                Button { Task { await model.go(trip, to: spot) } } label: { row(mode, note: model.units.distance(trip.meters), seconds: trip.seconds) }
             }
         case .problem(let problem): SpotRow(symbol: mode.symbol, color: Theme.button, title: mode.label, note: problem.text)
         default:
@@ -91,5 +92,77 @@ struct WaysView: View {
                 ProgressView().frame(width: 24)
             }
         }
+    }
+
+    private func row(_ mode: TravelMode, note: String, seconds: Double) -> some View {
+        HStack {
+            SpotRow(symbol: mode.symbol, color: Theme.mode(mode), title: mode.label, note: note)
+            Spacer(minLength: 0)
+            Text(Units.duration(seconds)).font(.body.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize()
+        }
+    }
+}
+
+/// The next trips by public transport. The person chooses when to leave.
+struct DeparturesView: View {
+    let spot: Wrist.Spot
+    @Environment(WatchModel.self) private var model
+
+    var body: some View {
+        Group {
+            switch model.ways[.transit] ?? .looking {
+            case .looking: ProgressView("Searching")
+            case .noPhone: ProblemView.noPhone(again)
+            case .noPosition: ProblemView.noPosition(isDenied: model.position.isDenied, again)
+            case .problem(let problem): ProblemView(title: problem.text, text: "Your iPhone looked for buses and trains to \(spot.name).", again: again)
+            case .here(let way): TimelineView(.periodic(from: .now, by: 15)) { list(way, at: $0.date) }
+            }
+        }
+        .navigationTitle("Leave at")
+    }
+
+    private func again() { Task { await model.findDepartures(to: spot) } }
+
+    @ViewBuilder private func list(_ way: WatchModel.Way, at now: Date) -> some View {
+        // A minute late, most people still catch it
+        let trips = way.trips.filter { $0.leave ?? .distantPast > now.addingTimeInterval(-60) }
+        if trips.isEmpty { ProblemView(title: "These have left", text: "Your iPhone can look for the next ones.", again: again) } else {
+            List {
+                ForEach(trips, id: \.self) { trip in
+                    Button { Task { await model.go(trip, to: spot, zone: way.zone) } } label: { DepartureRow(trip: trip, zone: way.zone, now: now) }
+                }
+                if let day = way.ended.flatMap({ try? Date($0, strategy: .iso8601.year().month().day()) }) {
+                    Text("Some timetables ended in \(day.formatted(.dateTime.month(.wide).year())). Their times are those of their last weeks.").font(.footnote).foregroundStyle(Theme.muted).listRowBackground(Color.clear)
+                }
+            }
+        }
+    }
+}
+
+private struct DepartureRow: View {
+    let trip: Trip
+    let zone: TimeZone
+    let now: Date
+
+    var body: some View {
+        let lines = trip.rides.map(\.value)
+        VStack(alignment: .leading, spacing: 4) {
+            if let leave = trip.leave, let arrive = trip.arrive {
+                Text(Units.times(leave, arrive, in: zone, now: now)).font(.body.weight(.semibold)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.8)
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(lines.prefix(3).enumerated()), id: \.offset) { LineBadge(line: $0.element) }
+                if lines.count > 3 { Text("+\(lines.count - 3)").font(.footnote).foregroundStyle(Theme.muted) }
+                Spacer(minLength: 4)
+                Text(when).font(.footnote).foregroundStyle(Theme.muted).lineLimit(1).fixedSize()
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var when: String {
+        let seconds = trip.leave?.timeIntervalSince(now) ?? 0
+        return seconds < 30 ? "Now" : seconds < 5400 ? "In " + Units.duration(seconds) : ""
     }
 }

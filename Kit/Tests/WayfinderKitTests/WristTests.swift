@@ -38,7 +38,7 @@ import Testing
             cues.append(cue)
             prompts.append(Wrist.Prompt(cue, in: guide, to: "Giardini Margherita"))
         }
-        let turns = trip.steps.dropFirst().filter { $0.sign != .arrive }.map { Guide.Cue.turn($0.sign) }
+        let turns = trip.steps.dropFirst().filter { $0.sign != .arrive }.map { Guide.Cue.turn($0) }
         #expect(cues == turns + [.arrived])
         #expect(prompts.last?.title == "You have arrived" && prompts.last?.text == "Giardini Margherita")
         #expect(prompts.allSatisfy { !$0.text.isEmpty } && prompts.first?.title.hasSuffix(" now") == true)
