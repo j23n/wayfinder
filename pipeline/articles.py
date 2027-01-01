@@ -359,6 +359,9 @@ def tidy(text, lang=""):
     text = STUCK.sub(r"\1 ", text)  # opere d'arte.Sul lato
     text = re.sub(r"(?<![.,])(?:,,|,\.|\.\.)(?![.,])", lambda m: m[0][1], text)  # etc..
     text = SOUND.sub("", text)
+    # Swiss towns have how people there say their names, and the sounds are missing: Biel [ ], Bieler Dialekt: [ ]
+    text = re.sub(r"(?:(?<=\()|[,;])[^,;:()\[\]]{1,40}:\s*\[[\s,;]*\]", "", text)
+    text = re.sub(r"\s*\[[\s,;]*\]", "", text)
     text = re.sub(r"\((?:pronounced|\s*[;,:]\s*)+", "(", text)
     text = re.sub(r"(?:\s*[;,:])+\s*\)", ")", text)
     text = re.sub(r"(?:\s*;)+(?=\s*;)", "", text)
@@ -369,6 +372,8 @@ def tidy(text, lang=""):
 BOOK = re.compile(r"\b(?:ISBN|ISSN|OCLC|DOI|JSTOR)\b|https?://|\bdoi:", re.I)
 
 
+# Articles about mountains have their books and hiking maps together, as "Literatur und Karten" or "Sources and maps"
+BOOKS = re.compile(r"literature|(literatur[ae]?|quellen|sources|karten?|maps?) ?(und|and|&|/) ?(literatur[ae]?|quellen|sources|karten?|maps?)", re.I)
 ELSEWHERE = re.compile(r"(?:https?:)?//(?![\w.-]+\.(?:wikipedia|wikidata|wikimedia|wiktionary)\.org/)")
 
 
@@ -424,7 +429,7 @@ def text_of(article, lang):
         kind, inside = node.get("type"), node.get("has_parts") or []
         if kind == "section":
             name = tidy(node.get("name"), lang)
-            if name.lower() in SKIP or name.lower() == "literature" and is_list(node) or name.lower() != "abstract" and is_sources(node):
+            if name.lower() in SKIP or BOOKS.fullmatch(name) and is_list(node) or name.lower() != "abstract" and is_sources(node):
                 return
             if name and name.lower() != "abstract":
                 out.append({"h" if depth == 0 else "s": name})

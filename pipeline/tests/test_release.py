@@ -109,6 +109,38 @@ class Transit(Case):
         self.assertEqual((self.read("out", "west", "bus.zip", "transfers.txt")[1:], self.read("out", "east", "bus.zip", "transfers.txt")[1:]), (["s0.1,s0.9,2", ",,4"], ["s1.6,s1.7,2", ",,4"]))
         self.assertEqual((ids("west", "pathways.txt"), ids("east", "pathways.txt")), (["a"], ["b"]))
 
+    def test_leaves_out_stops_that_are_nowhere(self):
+        path = gtfs(self.at("coach.zip"), [("1", [0.1, 0.2, 0.3, 0.4, 0.5], [8]), ("2", [0.1, 0.2], [9])])
+        with zipfile.ZipFile(path) as z:
+            files = {n: z.read(n).decode() for n in z.namelist()}
+
+        def stops(minutes):
+            # Line 1's last four stops are at one point, and the coach takes `minutes` from one to the next
+            for x in (0.2, 0.3, 0.4, 0.5):
+                files["stops.txt"] = files["stops.txt"].replace(f"Stop {x},0.5,{x}", f"Stop {x},0.5,0.4")
+            rows = files["stop_times.txt"].split("\n")
+            rows = [",".join([p[0], *[f"08:{int(p[4]) * minutes:02}:00"] * 2, *p[3:]]) if (p := r.split(","))[0] == "1-8" else r for r in rows]
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in {**files, "stop_times.txt": "\n".join(rows)}.items():
+                    z.writestr(n, text)
+            with contextlib.redirect_stdout(io.StringIO()):
+                transit.split(path, "coach", [WEST, EAST], self.at("out"), TODAY)
+            return [r.split(",")[3] for r in self.read("out", "west", "coach.zip", "stop_times.txt")[1:]]
+
+        # A big station has several names too, but nobody rides for long between its platforms
+        self.assertEqual(stops(1), ["s0.1", "s0.2", "s0.3", "s0.4", "s0.5", "s0.1", "s0.2"])
+        self.assertEqual(stops(14), ["s0.1", "s0.2", "s0.3", "s0.4", "s0.5", "s0.1", "s0.2"])
+
+        self.assertEqual(stops(15), ["s0.1", "s0.1"])
+
+    def test_expects_nothing_of_a_file_after_its_last_day(self):
+        day = lambda d: datetime.datetime.combine(TODAY + datetime.timedelta(days=d), datetime.time(8), datetime.timezone.utc).timestamp()
+        end = (TODAY + datetime.timedelta(days=5)).isoformat()
+        later = (datetime.date.today() + datetime.timedelta(days=90)).isoformat()
+        with open(self.at("a.json"), "w") as f:
+            json.dump({"feed": "a", "last": end, "repeated": later, "like": [[44, 9, day(5), 1], [44, 9, day(6), 1]]}, f)
+        self.assertEqual(transit.like(self.at("")), [[44, 9, day(5), 1, "a"]])
+
     def test_leaves_out_names_that_are_no_names(self):
         self.assertEqual([transit.called(x) for x in ("NULL", "None", "8158_#1", "Linea Nonesuch", "12", None)], ["", "", "8158", "Linea Nonesuch", "12", ""])
         self.split("bus", [("None", [0.1, 0.2], [8])])
@@ -601,9 +633,11 @@ class Release(Case):
 
     def build(self, args, **more):
         """Stands in for build.py."""
-        name, out, only = args[2], args[args.index("--out") + 1], "--only" in args
+        name, out, only = args[2], args[args.index("--out") + 1], args[args.index("--only") + 1:] if "--only" in args else []
         folder, r = os.path.join(out, name), {"west": WEST, "east": EAST}[name]
-        self.built.append(name + (" timetable" if only else ""))
+        self.built.append(" ".join([name, *only]))
+        if only == ["articles"]:
+            return type("Done", (), {"returncode": 0})
         os.makedirs(os.path.join(folder, "timetable"), exist_ok=True)
         open(os.path.join(folder, "timetable", "tt.bin"), "w").write(self.version)
         for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar", *self.more):
@@ -642,7 +676,7 @@ class Release(Case):
         self.run_it()
         self.assertEqual(sorted(self.web()), ["west"])
         self.run_it(anyway=["east"])
-        self.assertEqual((self.built, sorted(self.web())), ([], ["east", "west"]))
+        self.assertEqual((self.built, sorted(self.web())), (["east articles"], ["east", "west"]))
 
     def test_builds_only_what_changed(self):
         self.assertEqual(self.run_it(), ["east", "west"])
@@ -658,6 +692,67 @@ class Release(Case):
         there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
         self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
 
+    def test_builds_a_map_again_when_another_region_is_behind_its_border(self):
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0], ["east", 12, 0, 0.5, 0.2]], "east": []}  # A road and a ferry
+        self.run_it(anyway=["west", "east"])
+        self.assertEqual(self.run_it(), [])
+        self.behind["west"] = [["east", 0, 0, 0.5, 0.2]]
+        self.run_it(maps=True, anyway=["west", "east"])
+        self.behind["west"] = [["east", 0, 0, 0.5, 1.0]]
+        self.assertEqual(self.run_it(dry=True), ["west"])
+        # A map that waits to be published is built again too
+        self.assertEqual(self.run_it(dry=True), ["west articles"])
+        path = self.at("work", "maps", "west", "manifest.json")
+        info = json.load(open(path))
+        info["crossings"]["points"] = [["gone", 0, 0, 0.5, 1.0]]
+        json.dump(info, open(path, "w"))
+        self.assertEqual(self.run_it(dry=True), ["west"])
+
+    def test_a_map_whose_region_is_gone_goes_off_the_list(self):
+        for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (release.Run, "network", lambda *a: None)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        self.run_it()
+        self.assertEqual(sorted(self.web()), ["east", "west"])
+        # Not while the map of a region is missing
+        for dry, others, left in ((False, [dict(WEST, id="north")], ["east", "west"]), (True, [], ["east", "west"]), (False, [], ["west"])):
+            run = release.Run(self.at("work"), dry, to=self.at("web"), today=TODAY)
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.listed = check.list_of(run.source)
+                run.retire("Italy", [WEST, *others])
+            self.assertEqual(sorted(self.web()), left)
+
+    def test_gives_published_maps_only_new_articles(self):
+        self.run_it()
+        first, text = self.web(), "one"
+
+        def build(args, **more):
+            self.assertEqual(args[args.index("--only") + 1], "articles")
+            folder = os.path.join(args[args.index("--out") + 1], args[2])
+            self.assertEqual(sorted(os.listdir(folder)), sorted(["manifest.json", "places.sqlite"] + ["articles.sqlite"] * ("articles" in self.web()[args[2]]["info"]["sizes"])))
+            open(os.path.join(folder, "articles.sqlite"), "w").write("two" if text == "two" and args[2] == "east" else "one")
+            return type("Done", (), {"returncode": 0})
+
+        def run(bad=()):
+            check.check_articles = lambda new, old: (["it's bad"] * (os.path.basename(new) in bad), [])
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.all_articles([WEST, EAST])
+                run.tidy()
+            return {k: v for k, v in run.counts.items() if v}
+
+        self.addCleanup(setattr, check, "check_articles", check.check_articles)
+        release.subprocess.run = build
+        self.assertEqual(run(bad=["west"]), {"published": ["East"], "held back": ["West"]})
+        self.assertEqual(run(), {"published": ["West"], "good": ["East"]})
+        text = "two"
+        self.assertEqual(run(), {"published": ["East"], "good": ["West"]})
+        files = lambda m: {f["path"]: f["sha256"] for f in m["files"]}
+        for name, m in self.web().items():
+            a, b = files(first[name]), files(m)
+            self.assertEqual({k for k in b if a.get(k) != b[k]}, {"manifest.json", "articles.sqlite"})
+            self.assertEqual(m["info"], {**first[name]["info"], "sizes": {**first[name]["info"]["sizes"], "articles": 3}})
+
     def test_names_timetables_that_grew_much(self):
         for version, grew in (("1" * 10, False), ("2" * 11, False), ("3" * 20, True)):
             self.version = version
@@ -671,15 +766,15 @@ class Release(Case):
         self.bad = {"west"}
         self.assertEqual(self.run_it(), ["east", "west"])
         self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
-        # It isn't built again to be published
-        self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+        # It isn't built again to be published, and only gets newer articles
+        self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), (["west articles"], ["east", "west"]))
 
     def test_holds_back_the_second_of_two_neighbors_whose_roads_differ(self):
-        self.behind = {"west": [["east", 0, 0, 44.5, 11.0]], "east": []}
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": []}
         self.run_it()
         self.assertEqual((len(self.web()), len(self.run.counts["held back"])), (1, 1))
         # Also in the next run, which builds neither again
-        self.assertEqual((self.run_it(), len(self.web()), len(self.run.counts["held back"])), ([], 1, 1))
+        self.assertEqual((self.run_it(), len(self.web()), len(self.run.counts["held back"])), (["east articles"], 1, 1))
         self.run_it(anyway=["west", "east"])
         self.assertEqual(sorted(self.web()), ["east", "west"])
 
@@ -722,7 +817,7 @@ class Release(Case):
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
         self.version = "2"  # Meanwhile an operator has a new file
-        self.assertEqual((self.run_it(), sorted(self.web())), (["east timetable", "west timetable"], ["east", "west"]))
+        self.assertEqual((self.run_it(), sorted(self.web())), (["east articles timetable", "west articles timetable"], ["east", "west"]))
 
     def left(self):
         """The files in the working folder, without those that every run leaves."""
@@ -759,7 +854,7 @@ class Release(Case):
         left = self.left()
         self.assertEqual({f.split(os.sep)[0] for f in left}, {"feeds", "split", "maps"})
         self.assertLessEqual({"maps/west.json", "maps/west/map.mbtiles", "maps/east.json"}, left)
-        self.assertEqual((self.run_it(), self.left()), ([], {"feeds/bus.zip"}))
+        self.assertEqual((self.run_it(), self.left()), (["east articles", "west articles"], {"feeds/bus.zip"}))
 
     def test_leaves_what_the_next_run_needs(self):
         self.work_files()
@@ -813,8 +908,8 @@ class Release(Case):
     def test_maps_next_to_one_that_was_split_are_built_again(self):
         self.behind = [["the old name of the south", 0, 0, 0.5, 0.5]]
         self.run_it()
-        self.behind = [["east", 0, 0, 0.5, 1]]
-        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": [["west", 0, 0, 0.5, 1.0]]}
+        self.assertEqual((self.run_it(), self.run.counts["held back"], self.run_it()), (["east", "west"], [], []))  # The old ones don't count as neighbors
 
     def test_makes_a_countrys_network_from_all_its_maps(self):
         made, wrong = [], []

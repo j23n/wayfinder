@@ -13,6 +13,7 @@ from importlib.util import find_spec
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import articles
+import check
 import pictures
 
 TODAY = datetime.date(2027, 1, 1)
@@ -187,6 +188,24 @@ class PicturesTests(unittest.TestCase):
         commons.asked.clear(), commons.loaded.clear()
         self.assertEqual(get(True), (found, wrong))
         self.assertEqual((set(commons.asked), commons.loaded), ({f"Q{n}" for n in range(22, 30)}, []))
+
+    def test_misses_no_article_about_who_a_street_is_named_after(self):
+        self.places(**{f"Q{n}": "street" if n < 8 else "church" for n in range(20)})
+        os.mkdir(self.at("old"))
+        for folder, ids in (("old", range(20)), ("", range(8, 20))):
+            with contextlib.closing(sqlite3.connect(os.path.join(self.at(folder), "articles.sqlite"))) as db:
+                db.execute("CREATE TABLE article(wikidata, lang)")
+                db.executemany("INSERT INTO article VALUES(?,'it')", [(f"Q{n}",) for n in ids])
+                db.commit()
+        self.addCleanup(setattr, pictures, "STORE", pictures.STORE)
+        found = []
+        for people in (8, 2):
+            store = pictures.STORE = self.at(f"{people}.sqlite")
+            with pictures.store(store) as db:
+                db.executemany("INSERT INTO entry VALUES(?,'2027-01-01',?,'')", [(f"Q{n}", "P31=Q5" if n < people else "P625") for n in range(20)])
+                db.commit()
+            found.append(check.compare_articles(self.at("articles.sqlite"), self.at("old/articles.sqlite")))
+        self.assertEqual(found, [[], ["12 articles in it, and 18 before"]])
 
     def test_reads_the_ranks(self):
         import gzip

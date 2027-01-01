@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -38,6 +39,9 @@ private struct ReviewRow: View {
     @Environment(AppModel.self) private var model
     let review: Review
     @State private var showsPictures = false
+    /// What the review is in, when the device can translate it for the person.
+    @State private var language: String?
+    @State private var translator = Translator()
 
     var body: some View {
         let isWaiting = model.community.isWaiting(review), isOwn = isWaiting || model.community.ownReviews.contains(review)
@@ -56,23 +60,61 @@ private struct ReviewRow: View {
                 }
             }
             if let stars = review.stars { Stars(count: stars) }
-            if !review.text.isEmpty { Text(review.text).font(.subheadline).textSelection(.enabled) }
+            if !review.text.isEmpty { Text(translator.texts[0] ?? review.text).font(.subheadline).textSelection(.enabled) }
+            if let language, !isOwn { translation(from: language) }
             if !review.pictures.isEmpty {
                 // Their server sees which ones someone opens, so that's up to the person. Waiting ones are on this device
                 if showsPictures || isWaiting { PictureStrip(pictures: review.pictures.map(model.community.stored)) } else {
                     Button { showsPictures = true } label: { Label(review.pictures.count == 1 ? "Show picture" : "Show \(review.pictures.count) pictures", systemImage: "photo") }
-                        .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
+                        .labelStyle(EvenLabel()).buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
                 }
             }
             Text(review.license.map { review.source.rawValue + ", " + $0 } ?? review.source.rawValue).font(.footnote).foregroundStyle(Theme.muted)
         }
         .padding(.vertical, 12)
+        .task(id: review.text) {
+            guard let found = Language.foreign(review.text, preferred: Locale.preferredLanguages), await Language.canTranslate(found, to: Language.own) else { return }
+            language = found
+        }
+        .translates(with: translator)
+    }
+
+    @ViewBuilder private func translation(from language: String) -> some View {
+        if translator.texts[0] != nil {
+            HStack {
+                Text("Translated from \(Language.name(language)) on this device").foregroundStyle(Theme.muted)
+                Spacer(minLength: 0)
+                Button("Show original") { translator.clear() }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect)
+            }
+            .font(.footnote)
+        } else {
+            Button {
+                // Not disabled, as that would dim the progress
+                if !translator.isBusy || translator.isWaiting { translator.translate([review.text], from: language) }
+            } label: {
+                Group {
+                    if let progress = translator.progress { Label { Text(progress) } icon: { ProgressView().tint(Theme.transit) } } else { Label("Translate to \(Language.name(Language.own))", systemImage: "translate") }
+                }
+                .labelStyle(EvenLabel()).frame(minHeight: 36).contentShape(.rect)
+            }
+            .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit)
+            if translator.progress == nil { TranslationNote(translator: translator) }
+        }
     }
 
     @ViewBuilder private var author: some View {
         if review.source == .mangrove { Text(review.handle.isEmpty ? "No name" : review.handle) } else if !review.id.isEmpty, let url = URL(string: "https://bsky.app/profile/" + review.author) {
             Link("@" + review.handle, destination: url).foregroundStyle(Theme.ink)
         } else { Text("@" + review.handle) }
+    }
+}
+
+/// Gives all icons the same width, so that the words of buttons below each other line up.
+private struct EvenLabel: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var width = 22.0
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon.frame(width: width); configuration.title }
     }
 }
 
@@ -147,6 +189,7 @@ struct ReviewView: View {
     @State private var text = ""
     @State private var picked: [PhotosPickerItem] = []
     @State private var pictures: [Data] = []
+    @State private var showsCamera = false
     @State private var isPosting = false
     @State private var account: Account?
 
@@ -188,6 +231,13 @@ struct ReviewView: View {
         .onChange(of: community.reviewer == nil) { _, isGone in if !isGone { (model.settings.reviewsOnMangrove, account) = (true, nil) } }
         .onChange(of: community.handle == nil) { _, isGone in if !isGone { (model.settings.reviewsOnCartes, account) = (true, nil) } }
         .onChange(of: picked) { if !picked.isEmpty { add(picked) } }
+        .fullScreenCover(isPresented: $showsCamera) {
+            CameraView { image in
+                showsCamera = false
+                if let image { Task { add(await Pictures.reduced(image)) } }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// Where the review goes. Without any account, the page looks as it does for Mangrove.
@@ -238,16 +288,22 @@ struct ReviewView: View {
                     }
                 }
                 if pictures.count < Mangrove.mostPictures {
-                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) {
-                        Image(systemName: "photo.badge.plus").font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
+                    if CameraView.isAvailable {
+                        Button(action: openCamera) { tile("camera") }.buttonStyle(.plain).accessibilityLabel("Take a picture")
                     }
-                    .accessibilityLabel("Add pictures")
+                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) { tile("photo.badge.plus") }
+                        .accessibilityLabel("Add pictures")
                 }
             }
             .padding(.top, 10)
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
+    }
+
+    /// Not tied to the main actor, because the label of `PhotosPicker` isn't either.
+    private nonisolated func tile(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
     }
 
     private func target(_ title: String, _ use: String, _ isOn: Binding<Bool>, _ name: String?, _ which: Account) -> some View {
@@ -278,8 +334,21 @@ struct ReviewView: View {
         picked = []
         Task {
             for item in items {
-                guard let data = try? await item.loadTransferable(type: Data.self), let small = await Pictures.reduced(data) else { model.say("A picture couldn’t be read"); continue }
-                if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+                if let data = try? await item.loadTransferable(type: Data.self) { add(await Pictures.reduced(data)) } else { add(nil) }
+            }
+        }
+    }
+
+    private func add(_ small: Data?) {
+        guard let small else { model.say("A picture couldn’t be read"); return }
+        if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+    }
+
+    private func openCamera() {
+        Task {
+            // The system asks the person once. After a no, its camera would only be black
+            if await AVCaptureDevice.requestAccess(for: .video) { showsCamera = true } else {
+                model.say("The camera is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
         }
     }
@@ -292,6 +361,34 @@ struct ReviewView: View {
             model.back()
             model.say(model.community.rejected.count > before ? "Not accepted. Your account says why." : isOut ? "Review posted" : "Saved, sends when online")
         }
+    }
+}
+
+/// The system's camera, for one picture. It doesn't go into the person's photos.
+private struct CameraView: UIViewControllerRepresentable {
+    /// Gets nil when the person took none.
+    let done: (UIImage?) -> Void
+
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        camera.delegate = context.coordinator
+        return camera
+    }
+
+    func updateUIViewController(_ camera: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        private let done: (UIImage?) -> Void
+
+        init(done: @escaping (UIImage?) -> Void) { self.done = done }
+
+        func imagePickerController(_ camera: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) { done(info[.originalImage] as? UIImage) }
+        func imagePickerControllerDidCancel(_ camera: UIImagePickerController) { done(nil) }
     }
 }
 

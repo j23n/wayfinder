@@ -141,10 +141,24 @@ def without_pictures(path):
     return os.path.getsize(path) - (int(rows(path, "SELECT total(length(data)) FROM picture")[0][0]) if has else 0)
 
 
+def not_about(places):
+    """The entries that pictures.py takes the articles away from, because they aren't about the place that names them."""
+    import pictures
+    if not os.path.exists(places) or not os.path.exists(pictures.STORE):
+        return set()
+    with pictures.store(pictures.STORE) as db:
+        return pictures.not_about(db, pictures.places_of(places))
+
+
 def compare_articles(new, old):
-    query = "SELECT lang, count(*) FROM article GROUP BY lang"
-    a, b = dict(rows(old, query)), dict(rows(new, query))
-    found = [f"{b.get(lang, 0):,} articles in {lang}, and {n:,} before" for lang, n in sorted(a.items()) if n >= 10 and b.get(lang, 0) < 0.9 * n]
+    def count(path, without=()):
+        return collections.Counter(lang for lang, id in rows(path, "SELECT lang, wikidata FROM article") if id not in without)
+
+    a, b = count(old), count(new)
+    fewer = lambda: [lang for lang, n in sorted(a.items()) if n >= 10 and b[lang] < 0.9 * n]
+    if fewer():  # A person whom a street is named after isn't missed
+        a = count(old, not_about(os.path.join(os.path.dirname(new), FILES["places"])))
+    found = [f"{b[lang]:,} articles in {lang}, and {a[lang]:,} before" for lang in fewer()]
     # Older maps have no pictures
     a, b = (rows(f, "SELECT count(*) FROM picture")[0][0] if rows(f, "SELECT 1 FROM sqlite_master WHERE name='picture'") else 0 for f in (old, new))
     return found + ([f"{b:,} pictures, and {a:,} before"] if a >= 10 and b < 0.8 * a else [])
@@ -461,6 +475,20 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         more = compare_app(new, old, tool or packcheck(), today, expected, like)
         problems += more[0]
         notes += more[1]
+    return problems, notes
+
+
+def check_articles(new, old):
+    """The same for a map with only new articles and pictures. Each folder has the manifest and the articles, if any."""
+    path, before = os.path.join(new, FILES["articles"]), os.path.join(old, FILES["articles"])
+    if not os.path.exists(path):
+        return [f"{NAMES['articles']}: missing"], []
+    problems, notes = read_articles(path)
+    if os.path.exists(before):
+        a, b = without_pictures(before), without_pictures(path)
+        if not SHRINK <= b / a <= GROW:
+            problems.append(f"{NAMES['articles']}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
+        problems += compare_articles(path, before)
     return problems, notes
 
 

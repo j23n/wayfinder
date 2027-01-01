@@ -88,7 +88,7 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 - The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings. So is one whose license asks for the author's name when nobody is named.
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
 - Nobody is asked about a place without an article, because the app shows the picture on the article's page.
-- When several maps ask Wikidata at once, it makes them wait for hours. So a release asks about a whole country before its first map, and only one map at a time gets its pictures. A country's first ones still take hours. `pipeline/pictures.py <places.sqlite>...` gets them ahead, for any number of maps: first the pictures of them all, for which it asks only about the most read places, and then the other entries. It says how long Wikimedia made it wait. `--stored-pictures` builds its maps without waiting for them, and `build.py <area> --only articles --stored-articles` adds them later.
+- When several maps ask Wikidata at once, it makes them wait for hours. So a release asks about a whole country before its first map, and only one map at a time gets its pictures. A country's first ones still take hours. `pipeline/pictures.py <places.sqlite>...` gets them ahead, for any number of maps: first the pictures of them all, for which it asks only about the most read places, and then the other entries. It says how long Wikimedia made it wait. `--stored-pictures` builds its maps without waiting for them, and `release.py --articles` adds them later. That only uploads the articles' file of each map, and the app only downloads that one.
 - `.build/pictures.sqlite` keeps the pictures and what Wikidata says. It asks again after 180 days, and gets only the pictures that have changed since. `.build/qrank.csv.gz` keeps the ranks for 30 days.
 
 In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
@@ -109,6 +109,7 @@ pipeline/release.py                          # every region
 pipeline/release.py molise corsica Austria   # some regions, or all of a country's
 pipeline/release.py --dry-run                # does everything but publish
 pipeline/release.py --timetables             # never builds a new map
+pipeline/release.py --articles Germany       # only the articles and pictures that are there now, for published maps
 pipeline/release.py --cores 6                # leaves the other cores alone
 pipeline/release.py --keep                   # leaves the working files there, to build the same maps again sooner
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
@@ -123,14 +124,14 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with. These stay:
 
 - `feeds/`, the operators' last good files, and `state.json`, which says what was published.
-- `maps/`, with maps that were held back or that a dry run built. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
+- `maps/`, with maps that were held back or that a dry run built. The next run brings their articles, pictures and timetables up to date, and builds nothing else of them again. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
 - After a run that failed or was stopped, also the downloads and the regions' OpenStreetMap files that the next run needs to carry on.
 
 `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `divide.py` proposes the parts of a region whose map is too large, with about as many places in each and a short border between them. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region. It only works out the regions that are new or named, and leaves the borders of all others exactly as they are, because each map whose border moves has to be built again.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 211 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `divide.py` proposes the parts of a region whose map is too large, with about as many places in each and a short border between them. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region. It only works out the regions that are new or named, and leaves the borders of all others exactly as they are, because each map whose border moves has to be built again.
 
 ### A country's network
 

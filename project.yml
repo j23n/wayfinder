@@ -92,7 +92,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Wayfinder
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.navigation
-        INFOPLIST_KEY_NSCameraUsageDescription: "Scans the code on your other device, to sync with it."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Takes pictures for your reviews, and scans the code on your other device to sync with it."
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Confirms changes to your devices and your recovery code."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Shows where you are and gives you directions. Your location stays on this device."
         # The trip on the lock screen and in the watch's Smart Stack.

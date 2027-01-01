@@ -14,6 +14,7 @@ once, packed with gzip and named by its SHA-256, so an update only uploads and d
 maps, maps.json, goes last. Until then the app sees the old one.
 """
 import argparse
+import concurrent.futures
 import datetime
 import fcntl
 import gzip
@@ -37,6 +38,7 @@ FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 NEW = "new-" + LIST
 LIMIT = 2 * 1024**3  # GitHub's, for one file
+AT_ONCE = 4  # Files of a map that are packed or uploaded
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
 NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
@@ -241,8 +243,7 @@ def publish(folders, place, say=print):
     """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
     that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
-    with tempfile.TemporaryDirectory() as work:
-        packed = os.path.join(work, "file.gz")
+    with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
             kind = "networks" if "regions" in info else "maps"
@@ -255,16 +256,19 @@ def publish(folders, place, say=print):
             files, new, store = {f["path"]: f for m in maps if same(m) for f in m["files"]}, 0, place.of(info["country"])
             names = sorted(n for n in os.listdir(at) if not n.startswith("."))
             wanted = {"manifest.json"} | {check.FILES[part] for part in info["sizes"]}
-            for name in names:
-                path = os.path.join(at, name)
-                sha = pack(path, packed)
-                size = os.path.getsize(packed)
+            packed = {name: os.path.join(work, name + ".gz") for name in names}
+            puts = {}
+            for name, sha in zip(names, pool.map(lambda name: pack(os.path.join(at, name), packed[name]), names)):
+                path, size = os.path.join(at, name), os.path.getsize(packed[name])
                 if size >= LIMIT:
                     raise RuntimeError(f"{path} is too big for GitHub, which takes files up to 2 GB. Make the area smaller.")
-                if not store.has(sha + ".gz"):
-                    store.put(packed, sha + ".gz")
+                if not store.has(sha + ".gz") and sha not in puts:
+                    puts[sha] = packed[name]
                     new += size
                 files[name] = {"path": name, "url": store.url(sha + ".gz"), "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
+            list(pool.map(lambda sha: store.put(puts[sha], sha + ".gz"), puts))
+            for path in packed.values():
+                os.remove(path)
             files = {name: f for name, f in files.items() if name in wanted}
             if len(files) != len(wanted):
                 raise RuntimeError(f"{info['id']} has no {', '.join(sorted(wanted - set(files)))}")
@@ -275,6 +279,18 @@ def publish(folders, place, say=print):
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
     place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
+    return lists
+
+
+def retire(ids, place):
+    """Takes maps off the list, such as one that was split. Their files go after a while, as `clean` says."""
+    lists = {"maps": [], "networks": [], **place.read_list()}
+    lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, LIST)
+        with open(path, "w") as f:
+            json.dump(lists, f, ensure_ascii=False, separators=(",", ":"))
+        place.write_list(path)
     return lists
 
 
