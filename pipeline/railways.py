@@ -160,10 +160,11 @@ def track(id, relations, ways):
 
 
 def calls(id, relations, stops):
-    """The names and points of a relation's stops, in order. Those on the track are better than the platforms'."""
-    members = relations[id][1]
+    """The names and points of a relation's stops, in order. Those on the track are better than the platforms'. Many of a boat's piers
+    have no role."""
+    tags, members = relations[id][:2]
     found = [(role, stops[kind, ref]) for kind, ref, role in members if (kind, ref) in stops and (kind == "n" or role.startswith(("platform", "stop"))) and stops[kind, ref][0]]
-    on = [s for role, s in found if role.startswith("stop")]
+    on = [s for role, s in found if role.startswith("stop") or tags["route"] == "ferry" and not role.startswith("platform")]
     out = on if len(on) >= 2 else [s for _, s in found]
     return [s for i, s in enumerate(out) if i == 0 or s[0] != out[i - 1][0]]
 

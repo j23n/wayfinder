@@ -301,6 +301,14 @@ extension Timetable {
         return found.flatMap { 2 * stops.count >= length($0) ? $0 : nil }
     }
 
+    /// A boat line of the map as the timetable has it, in the map's color. OpenStreetMap lacks some of a boat's stops, and two that go
+    /// around the same islands, one each way, are the same there. Nil when no such boat stops within some meters.
+    public func boat(_ line: TransitLine, near c: Coordinate, within meters: Double) -> TransitLine? {
+        guard line.line.mode == "ferry", let key = lines(near: c, within: meters).first(where: { railway(of: $0.line, among: [line]) != nil })?.line.key, var out = self.line(key) else { return nil }
+        out.line.color = line.line.color
+        return out
+    }
+
     /// How a line runs on one of its ways, from that way's first stop, on the day of a time. Days start at 3 in the morning, when
     /// the last trains of the night are home.
     public func service(of line: TransitLine, way: Int, at now: Date, in zone: TimeZone) -> Service? {

@@ -535,7 +535,7 @@ final class AppModel {
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
-                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.boat($0, near: c, within: 5000)?.from(map: id) ?? $0 }
                 // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
                 let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
                 guard rails.isEmpty, !texts.isEmpty else { return rails }
@@ -565,7 +565,13 @@ final class AppModel {
     func open(_ next: Timetable.Next, from c: Coordinate) {
         let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
-            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            let found = await Self.off {
+                let rail = next.railway.flatMap(railways.line)
+                // The timetable has all of a boat's stops
+                guard rail == nil || next.line.mode == "ferry", var line = next.line.key.flatMap({ timetable?.line($0) })?.from(map: id) else { return rail }
+                line.line.color = next.line.color
+                return line
+            }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
     }

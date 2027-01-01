@@ -151,6 +151,7 @@ struct TransitLineTests {
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: [named[0]]) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "ferry", color: ""), among: named) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "train", color: ""), among: [named[0]])?.id == "subway")
+        #expect(t.boat(metro, near: stop, within: 150) == nil)
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")
         signed.line.mode = "bus"

@@ -214,7 +214,11 @@ private struct Departures: View {
             let others = await model.buses(at: place)
             guard !Task.isCancelled else { return }
             // A large ferry stop has several piers, and the timetable knows which boats leave from this one
-            lines = isFerry && !others.isEmpty ? others.map { line in rails.first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } ?? line } : rails + others
+            lines = !isFerry || others.isEmpty ? rails + others : others.map { line in
+                var line = line
+                line.line.color = rails.first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame }?.line.color ?? line.line.color
+                return line
+            }
             guard let timetable else { return }
             let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c) }.value : isStation ? 200 : 40
             // What has left goes away, also while the page stays open

@@ -142,6 +142,14 @@ class Boats(unittest.TestCase):
         self.assertEqual([[m.stations[s]["name"] for s in way] for way in m.lines[0]["ways"]], [["Zattere", "Redentore", "Lido"]])
         self.assertEqual((m.lines[0]["mode"], m.boats, m.drawn()), ("ferry", {1, 2}, ["n1", "n2", "n4"]))
 
+    def test_a_pier_without_a_role_is_a_stop(self):
+        w = World().line(1, [up(0, 40)], [("Zattere", at(0)), ("Redentore", at(20)), ("Lido", at(40))], route="ferry", ref="6")
+        members = w.relations[1][1]
+        members[1] = (*members[1][:2], "")
+        self.assertEqual([name for name, _ in railways.calls(1, w.relations, w.stops)], ["Zattere", "Redentore", "Lido"])
+        w.relations[1][0]["route"] = "subway"
+        self.assertEqual([name for name, _ in railways.calls(1, w.relations, w.stops)], ["Zattere", "Lido"])
+
     def test_a_pier_at_a_station_is_a_place_of_its_own(self):
         w = self.world().line(2, [up(0, 40)], [("Zattere", at(0)), ("Lido", at(40))], ref="M")
         w.places = {"n9": ("Lido", at(40))}
