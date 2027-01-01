@@ -106,6 +106,12 @@ class Transit(Case):
             self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
             self.assertEqual(self.read("out", "west", feed + ".zip", "routes.txt")[1].split(",")[2], line)
 
+    def test_calls_a_train_by_its_company(self):
+        self.split("de_DELFI", [("DRF", [0.1, 0.2], [8])], kind=106)
+        agency = self.read("out", "west", "de_DELFI.zip", "agency.txt")[1].split(",")[1]
+        self.assertEqual(self.read("out", "west", "de_DELFI.zip", "routes.txt")[1].split(",")[2], agency)
+        self.assertEqual(json.load(open(self.at("out", "west", "de_DELFI.json")))["networks"][0]["lines"], [agency])
+
     def test_leaves_out_what_has_ended(self):
         self.assertEqual(self.split("old", [("1", [0.1, 0.2], [8])], last="20261201"), [])
 
