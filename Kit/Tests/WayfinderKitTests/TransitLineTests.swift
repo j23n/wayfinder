@@ -131,6 +131,13 @@ struct TransitLineTests {
         #expect(Timetable.Service(times, now: date("2027-01-13 20:00"))?.minutes == nil && Timetable.Service([], now: now) == nil)
     }
 
+    @Test func knowsThePiersOfAStation() throws {
+        let names = ["P.le Roma \"C\"", "San Zaccaria (M.V.E.) \"B1\"", "Rialto Mercato", "Porto “A”", "\"Le Vele\""].map(Timetable.station)
+        #expect(names == ["P.le Roma", "San Zaccaria (M.V.E.)", "Rialto Mercato", "Porto", "\"Le Vele\""])
+        // No boats leave from a bus stop
+        #expect(try #require(try Packs.bologna.get().timetable).reach(ofFerryStop: stop, named: "") == 40)
+    }
+
     @Test func knowsALineByItsStops() throws {
         let t = try #require(try Packs.bologna.get().timetable)
         var signed = try #require(t.lines(near: stop, within: 150).first { $0.ways[0].stops.count > 5 })

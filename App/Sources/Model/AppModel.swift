@@ -518,9 +518,9 @@ final class AppModel {
     func buses(at place: Place) async -> [TransitLine] {
         let modes = ["bus_stop": "bus", "ferry_stop": "ferry"]
         guard let mode = modes[place.kindID], let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
-        let c = place.coordinate, id = pack.id
+        let c = place.coordinate, id = pack.id, name = place.name
         return await Self.off {
-            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
+            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c, named: name) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
         }
     }
 
@@ -566,11 +566,9 @@ final class AppModel {
         let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
             let found = await Self.off {
-                let rail = next.railway.flatMap(railways.line)
+                guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
                 // The timetable has all of a boat's stops
-                guard rail == nil || next.line.mode == "ferry", var line = next.line.key.flatMap({ timetable?.line($0) })?.from(map: id) else { return rail }
-                line.line.color = next.line.color
-                return line
+                return timetable?.boat(rail, near: c, within: 300)?.from(map: id) ?? rail
             }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
@@ -579,9 +577,17 @@ final class AppModel {
     /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
     func open(sign line: TransitLine, from c: Coordinate) {
         guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
-        let before = screen
+        let railways = railways, before = screen
         Task {
-            if let found = await Self.off({ timetable.line(key)?.from(map: id) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
+            let found = await Self.off {
+                // A boat has the map's color
+                let rail = line.line.mode == "ferry" ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : nil
+                return (rail.flatMap { timetable.boat($0, near: c, within: 300) } ?? timetable.line(key))?.from(map: id)
+            }
+            if var found, screen == before {
+                found.line.color = line.line.color
+                open(found, to: line.ways.first?.to, at: c)
+            }
         }
     }
 

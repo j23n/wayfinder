@@ -207,7 +207,7 @@ private struct Departures: View {
         }
         // Again when a new timetable arrives, whose lines have other numbers
         .task(id: [AnyHashable(place.id), AnyHashable(model.library.pack(at: place.coordinate)?.timetable.map(ObjectIdentifier.init))]) {
-            let c = place.coordinate, railways = model.railways, id = place.id, isStation = place.kindID == "station", isFerry = place.kindID == "ferry_stop"
+            let c = place.coordinate, railways = model.railways, id = place.id, isStation = place.kindID == "station", isFerry = place.kindID == "ferry_stop", name = place.name
             let timetable = model.library.pack(at: c)?.timetable
             let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30, boats: isFerry) }.value
             lines = rails
@@ -220,7 +220,7 @@ private struct Departures: View {
                 return line
             }
             guard let timetable else { return }
-            let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c) }.value : isStation ? 200 : 40
+            let reach = isFerry ? await Task.detached { timetable.reach(ofFerryStop: c, named: name) }.value : isStation ? 200 : 40
             // What has left goes away, also while the page stays open
             repeat {
                 let time = Date()
