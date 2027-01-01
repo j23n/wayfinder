@@ -413,7 +413,11 @@ final class AppModel {
     // MARK: Going from screen to screen
 
     func open(_ place: Place) {
-        if let pack = library.pack(at: place.coordinate) { change(to: pack) }
+        if let pack = library.pack(at: place.coordinate) {
+            change(to: pack)
+            // The next search is for something in this town or around this address, which can be far from where its map starts
+            if place.kind.group == "place" { looked = place.coordinate }
+        }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
         if size != .middle { size = .middle }
         move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
