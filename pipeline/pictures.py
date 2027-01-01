@@ -70,10 +70,15 @@ def ranks(path=None, today=None):
         print("  downloading QRank", flush=True)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         part = f"{path}.{os.getpid()}.part"  # Several maps may be built at once
-        with urllib.request.urlopen(urllib.request.Request(SOURCE, headers={"User-Agent": AGENT}), timeout=300) as a, open(part, "wb") as b:
-            for piece in iter(lambda: a.read(1 << 20), b""):
-                b.write(piece)
-        os.replace(part, path)
+        try:
+            with urllib.request.urlopen(urllib.request.Request(SOURCE, headers={"User-Agent": AGENT}), timeout=300) as a, open(part, "wb") as b:
+                for piece in iter(lambda: a.read(1 << 20), b""):
+                    b.write(piece)
+            os.replace(part, path)
+        except OSError as e:
+            if not os.path.exists(path):
+                raise
+            print(f"  LOOK: QRank can't be reached, so the old file is used. {e}", flush=True)
     return path
 
 
@@ -105,10 +110,14 @@ def group_of(kind):
     return groups().get(kind)
 
 
+def is_sight(kind):
+    return kind in MORE or group_of(kind) in GROUPS and kind not in LESS
+
+
 def popular(kinds, views):
     """The entries that get a picture, most read first."""
     order = sorted((id for id in kinds if views.get(id)), key=lambda id: (-views[id], id))
-    sights = [id for id in order if kinds[id] in MORE or group_of(kinds[id]) in GROUPS and kinds[id] not in LESS]
+    sights = [id for id in order if is_sight(kinds[id])]
     towns = [id for id in order if kinds[id] in TOWNS]
     best = {id for some, least in ((sights, LEAST_SIGHTS), (towns, LEAST_TOWNS)) for id in some[:max(least, math.ceil(PART * len(some)))]}
     return [id for id in order if id in best]

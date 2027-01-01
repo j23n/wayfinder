@@ -53,6 +53,14 @@ A timetable in `timetables` with `isMinor` has few of the area's trips. The app 
 
 Format 4 brought both, and a timetable that is downloaded as one file.
 
+## What is there when someone zooms out
+
+Below zoom 13, a map has its main sights, stations, airports and neighborhoods, and no other places. On zoom 13, when the others come, more of the well-known ones are there before them. `mains.py` picks them by how often people read about them ([QRank](https://qrank.toolforge.org)), from `places.sqlite`, so a build makes that one first. A place needs a number of readers for each zoom, and no better known one of its sort may be close to it. Stations that only a metro has don't count. Nor do organizations, which many people read about, such as a brewery or a broadcaster at their offices. What Wikidata says tells them apart.
+
+In the layers `poi` and `place`, `from` is the zoom from which the app shows a place, and `known` is ten times the logarithm of how often people read about it. The app draws the best known first. Of the stations, all are in the tiles from zoom 10 on, because the public transport layer shows them. Those that are not main ones have only `from`, which is 13, where they are among the main sights, so that these leave them room.
+
+Older apps ignore both and show what there is. With an older map, the app shows all stations from zoom 10 on, and the sights from 13.
+
 ## The public transport lines
 
 `railways.py` makes the metro, tram, local train and boat lines from OpenStreetMap's routes, both for the drawn map and for `railways.sqlite`. Buses aren't among them: there are too many to tell them apart on a map, and the app takes a bus line's way and stops from the timetable.

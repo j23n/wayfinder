@@ -44,7 +44,7 @@ class World:
         return self
 
     def map(self):
-        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}, self.piers))
+        return railways.Map((self.relations, self.ways, self.stops, self.places, {"roma"}, self.piers, set()))
 
 
 def at(step, lon=12.05):
@@ -158,7 +158,7 @@ class Boats(unittest.TestCase):
         self.assertEqual({about["slot"] for _, about in m.features()}, {0}, "a metro below the water isn't next to a boat")
 
     def test_colors(self):
-        color = lambda boats, **tags: railways.Map((w := self.world(**tags)) and (w.relations, w.ways, w.stops, w.places, set(), w.piers), boats).lines[0]["color"]
+        color = lambda boats, **tags: railways.Map((w := self.world(**tags)) and (w.relations, w.ways, w.stops, w.places, set(), w.piers, set()), boats).lines[0]["color"]
         self.assertEqual([color({"4.1": "E3001B"}, colour="red"), color({"4.1": "E3001B"}), color({"2": "E3001B"})], ["E3000F", "E3001B", railways.COLORS["ferry"]])
         with tempfile.TemporaryDirectory() as folder:
             paths = [os.path.join(folder, name) for name in ("a.zip", "b.zip")]

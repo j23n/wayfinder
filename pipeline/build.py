@@ -211,14 +211,32 @@ def ground(osm, area, work):
     print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
 
 
-def build_map(osm, area, out, work, cores, lines):
-    """`lines` are the area's railways."""
+def main_places(path, metro, fetches):
+    """What mains.py finds in a map's places.sqlite. `metro` are the stations without trains. Without what it finds, the app shows all stations and no sights when someone zooms out."""
+    import articles
+    import mains
+    try:
+        if os.path.exists(path):
+            return mains.find(path, metro, ask=articles.wikidata if fetches else None)
+        error = "It has no places.sqlite yet"
+    except (OSError, EOFError, ValueError) as e:
+        error = e
+    print(f"  LOOK: the map doesn't know its main sights, stations and neighborhoods. {error}", flush=True)
+    return None
+
+
+def build_map(osm, area, out, work, cores, lines, known):
+    """`lines` are the area's railways, and `known` its main places."""
+    import mains
     import railways
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
     with open(kinds, "a") as f:
         f.write("DOTS={" + ",".join(f'["{id}"]=true' for id in lines.drawn()) + "}\n")
         f.write("BOATS={" + ",".join(f'["{id}"]=true' for id in sorted(lines.boats)) + "}\n")
+        if known is not None:
+            f.write(mains.lua(known))
+    mains.write_layers(known or [], work, lines.drawn())
     railways.write_layers(lines, work)
     contours(area, work)
     ground(osm, area, work)
@@ -226,7 +244,7 @@ def build_map(osm, area, out, work, cores, lines):
     config = os.path.join(work, "config.json")
     with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
         g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.')
-                .replace('"source": "railways', f'"source": "{work}/railways').replace('"source": "stations', f'"source": "{work}/stations').replace('"source": "badges', f'"source": "{work}/badges'))
+                .replace('"source": "railways', f'"source": "{work}/railways').replace('"source": "stations', f'"source": "{work}/stations').replace('"source": "badges', f'"source": "{work}/badges').replace('"source": "mains', f'"source": "{work}/mains'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
@@ -309,18 +327,18 @@ def main():
             if not os.path.exists(osm) or os.path.getmtime(osm) < os.path.getmtime(src):
                 cut(src, {osm: area})
     path = lambda part: os.path.join(out, FILES[part])
+    if "places" in a.only:
+        import places
+        places.build(osm, area, path("places"))
     if {"map", "railways"} & set(a.only):
         import railways
         lines = railways.Map(railways.read(osm), railways.boats([f["path"] for f in given_feeds(a.feeds, area) if os.path.exists(f["path"])]))
         if "railways" in a.only:
             railways.build(lines, area, path("railways"))
         if "map" in a.only:
-            build_map(osm, area, path("map"), work, a.cores, lines)
+            build_map(osm, area, path("map"), work, a.cores, lines, main_places(path("places"), lines.metro, not a.stored_pictures))
     if "directions" in a.only:
         build_directions(osm, area, path("directions"), work, a.cores)
-    if "places" in a.only:
-        import places
-        places.build(osm, area, path("places"))
     crossed = None
     if area.get("border") and from_osm and all(os.path.exists(path(part)) for part in ("places", "directions")):
         import crossings
