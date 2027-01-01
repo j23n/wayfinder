@@ -61,6 +61,18 @@ public struct Article: Hashable, Sendable {
     }
 }
 
+/// A picture of a place, from Wikimedia Commons. Only a map's most popular places have one.
+public struct Picture: Hashable, Sendable {
+    /// WebP, 800 pixels at most.
+    public var data: Data
+    public var author: String
+    /// Such as "CC BY-SA 4.0".
+    public var license: String
+    public var licenseURL: URL?
+    /// Its page on Wikimedia Commons.
+    public var page: URL?
+}
+
 /// One map's articles.sqlite.
 public final class ArticleIndex: Sendable {
     private let db: Database
@@ -78,6 +90,13 @@ public final class ArticleIndex: Sendable {
     /// The entry in Wikidata of a place that only names its page, such as "it:Pantheon (Roma)".
     func id(ofPage page: String) -> String? {
         (try? db.rows("SELECT wikidata FROM page WHERE name=?", [.text(page)]) { $0.text(0) })?.first
+    }
+
+    /// Nil in maps from before there were pictures, too.
+    public func picture(_ id: String) -> Picture? {
+        try? db.rows("SELECT data,author,license,license_url,page FROM picture WHERE wikidata=?", [.text(id)]) { r in
+            Picture(data: Data(r.bytes(0)), author: r.text(1), license: r.text(2), licenseURL: URL(string: r.text(3)), page: URL(string: r.text(4)))
+        }.first
     }
 
     public func article(_ id: String, in language: String) -> Article? {
@@ -141,6 +160,14 @@ public struct ArticleSearch: Sendable {
         return packs.lazy.compactMap { $0.articles?.article(id, in: language) }.first
     }
 
-    /// The place that an entry in Wikidata is about, if a map on the device has it.
-    public func place(_ id: String) -> Place? { packs.lazy.compactMap { $0.places.place(article: id) }.first }
+    public func picture(of place: Place) -> Picture? {
+        guard let id = id(of: place) else { return nil }
+        return packs.lazy.compactMap { $0.articles?.picture(id) }.first
+    }
+
+    /// The place that an entry in Wikidata is about, if a map on the device has it with an article. Without one, the entry may
+    /// be about the person that a street is named after.
+    public func place(_ id: String) -> Place? {
+        packs.lazy.compactMap { $0.articles?.languages(of: id).isEmpty == false ? $0.places.place(article: id) : nil }.first
+    }
 }

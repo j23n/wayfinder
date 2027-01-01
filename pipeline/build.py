@@ -92,6 +92,12 @@ def lines(border):
     return [[line(p.exterior.coords)] + [line(r.coords) for r in p.interiors] for p in border.geoms]
 
 
+def about(area):
+    """What a manifest says about an area itself."""
+    return {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], **({"region": area["region"]} if area.get("region") else {}), "bbox": area["bbox"],
+            **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"], "timezone": area["timezone"]}
+
+
 def cut(src, wanted, margin=0.01):
     """Cuts areas out of an OpenStreetMap file. `wanted` has the area for each new file. Directions and outlines need a
     little more than the area itself."""
@@ -335,8 +341,7 @@ def main():
     if from_osm:
         stamp = subprocess.run(["osmium", "fileinfo", "-g", "header.option.osmosis_replication_timestamp", src], capture_output=True, text=True).stdout.strip()
         date = (a.date or stamp or datetime.datetime.fromtimestamp(os.path.getmtime(src)).isoformat())[:10]
-    info = {"format": FORMAT, "id": area["id"], "name": area["name"], "country": area["country"], **({"region": area["region"]} if area.get("region") else {}), "bbox": area["bbox"], **({"border": lines(area["border"])} if area.get("border") else {}), "start": area["start"],
-            "timezone": area["timezone"], "date": date,
+    info = {**about(area), "date": date,
             "sizes": {part: size(path(part)) for part in PARTS if os.path.exists(path(part))},
             "timetables": old.get("timetables", []) if ends is None else ends, "timetables_from": old.get("timetables_from", "") if ends is None else datetime.date.today().isoformat()}
     crossed = crossed or old.get("crossings")

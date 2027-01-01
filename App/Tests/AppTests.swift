@@ -570,6 +570,15 @@ import WayfinderKit
         #expect(m.screen == .home && m.hits.map(\.place.name) == ["Firenze"])
     }
 
+    /// Nothing ends where one downloaded map goes on in the next.
+    @Test func drawsNoLineBetweenMaps() {
+        func square(_ x: Double) -> [[Coordinate]] { [[(0, 0), (0, 1), (1, 1), (1, 0), (0, 0)].map { Coordinate(lat: $0.0, lon: x + $0.1) }] }
+        let (one, next, far) = (square(0), square(1), square(5)), line = MapView.Coordinator.edges
+        #expect(line([one]) == one && line([one, far]) == one + far)
+        let both = line([one, next]).flatMap { zip($0, $0.dropFirst()).map { [$0, $1] } }
+        #expect(both.count == 6 && !both.contains { $0.allSatisfy { $0.lon == 1 } })
+    }
+
     // MARK: Trails
 
     /// A trail of 2 km to the north from the middle of the map, as a file.

@@ -37,7 +37,12 @@ public struct Catalog: Codable, Hashable, Sendable {
         }
 
         /// Whether it should replace a map on the device: its data or only its timetables are newer.
-        public func isNewer(than other: PackInfo) -> Bool { info != other && !other.isNewer(than: info) }
+        public func isNewer(than other: PackInfo) -> Bool {
+            // A network's regions are in its own manifest, and the list only has those without a map
+            var (new, old) = (info, other)
+            (new.regions, old.regions) = (nil, nil)
+            return new != old && !old.isNewer(than: new)
+        }
 
         /// Names become folders and files, so they can't lead anywhere else.
         var isSafe: Bool {
@@ -71,6 +76,46 @@ public struct Catalog: Codable, Hashable, Sendable {
     }
 }
 
+/// A file comes in parts, so that a download that broke off only takes the missing ones.
+extension Catalog.File {
+    /// How many bytes a part has, except the last one.
+    public static let partSize = 16 << 20
+
+    /// The bytes of each part. A file on this device, which only tests have, comes whole.
+    public func parts(of size: Int = partSize) -> [Range<Int>] {
+        guard download > 0, size > 0 else { return [] }
+        let size = url.isFileURL ? download : min(size, download)
+        return stride(from: 0, to: download, by: size).map { $0 ..< min($0 + size, download) }
+    }
+
+    /// What a part is called in the map's folder until the file is put together. It says which bytes it has, so that the size of the parts can change.
+    public func partName(_ range: Range<Int>) -> String { "\(sha256)-\(range.lowerBound)-\(range.upperBound)" }
+
+    /// Where the file is once it's put together.
+    public func whole(in folder: URL) -> URL { folder.appendingPathComponent(sha256 + ".gz") }
+
+    /// Puts the parts together and deletes them on the way, so that it takes the space of one more part only. It can go on after it was interrupted.
+    public func join(_ parts: [Range<Int>], in folder: URL) throws -> URL {
+        let files = FileManager.default, whole = whole(in: folder), place = { (part: Range<Int>) in folder.appendingPathComponent(partName(part)) }
+        if let first = parts.first, !files.fileExists(atPath: whole.path) { try files.moveItem(at: place(first), to: whole) }
+        let here = fileSize(whole), out = try FileHandle(forUpdating: whole)
+        defer { try? out.close() }
+        for part in parts where part.upperBound > here {
+            // Drops what an interrupted try wrote of this part
+            try out.truncate(atOffset: UInt64(part.lowerBound))
+            let source = try FileHandle(forReadingFrom: place(part))
+            defer { try? source.close() }
+            while let piece = try source.read(upToCount: 1 << 20), !piece.isEmpty { try out.write(contentsOf: piece) }
+            try out.synchronize()
+            try files.removeItem(at: place(part))
+        }
+        return whole
+    }
+}
+
+/// A file's size in bytes, 0 when there is none.
+public func fileSize(_ url: URL) -> Int { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0 }
+
 /// A region that has one map or several parts.
 public struct MapRegion: Hashable, Sendable, Identifiable {
     public var name: String
@@ -103,8 +148,9 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
     public init(name: String, here: [PackInfo] = [], others: [Catalog.Map] = []) { (self.name, self.here, self.others) = (name, here, others) }
 
     /// The countries of all these maps, by name.
-    public static func all(here: [PackInfo], others: [Catalog.Map]) -> [MapCountry] {
-        var countries: [String: MapCountry] = [:]
+    /// - Parameter more: countries that are there also without a map, because they have a network.
+    public static func all(here: [PackInfo], others: [Catalog.Map], more: [String] = []) -> [MapCountry] {
+        var countries = Dictionary(more.map { ($0, MapCountry(name: $0)) }) { a, _ in a }
         for info in here { countries[info.country, default: MapCountry(name: info.country)].here.append(info) }
         for map in others { countries[map.info.country, default: MapCountry(name: map.info.country)].others.append(map) }
         let isBefore = { (a: String, b: String) in a.localizedStandardCompare(b) == .orderedAscending }

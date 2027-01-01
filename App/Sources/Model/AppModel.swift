@@ -413,7 +413,11 @@ final class AppModel {
     // MARK: Going from screen to screen
 
     func open(_ place: Place) {
-        if let pack = library.pack(at: place.coordinate) { change(to: pack) }
+        if let pack = library.pack(at: place.coordinate) {
+            change(to: pack)
+            // The next search is for something in this town or around this address, which can be far from where its map starts
+            if place.kind.group == "place" { looked = place.coordinate }
+        }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
         if size != .middle { size = .middle }
         move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
@@ -1140,12 +1144,20 @@ final class AppModel {
     }
 
     private func answer(_ question: DirectionsEngine.Question) async -> Way {
+        let places = [question.from] + question.stops.map(\.coordinate) + [question.to]
         do {
-            let others = downloads.others, answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info))
-            let missing = answer.missing.compactMap { id in others.first { $0.id == id } }
+            let others = downloads.others, networks = downloads.otherNetworks
+            let answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info), beyond: networks.flatMap { $0.info.regions ?? [] })
+            let missing = answer.missing.reduce(into: [Catalog.Map]()) { all, id in
+                let map = others.first { $0.id == id } ?? networks.first { $0.info.regions?.contains { $0.id == id } == true }
+                if let map, !all.contains(map) { all.append(map) }
+            }
             if missing.isEmpty { return .found(answer.trips) }
-            return .needs(downloads.needed(missing, from: [question.from, question.to] + question.stops.map(\.coordinate), mode: question.mode), without: answer.trips)
-        } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
+            return .needs(downloads.needed(missing, from: places, mode: question.mode), without: answer.trips)
+        } catch let problem as DirectionsProblem {
+            let trains = problem == .noWay && question.mode == .transit ? downloads.trains(between: places) : []
+            return trains.isEmpty ? .failed(problem) : .needs(trains, without: [])
+        } catch { return .failed(.broken("\(error)")) }
     }
 
     /// Gets the list of maps, and looks again for the ones that the way needs.

@@ -73,7 +73,8 @@ private struct MapsView: View {
         @Bindable var settings = model.settings
         let downloads = model.downloads
         let countries = downloads.countries, updates = downloads.updates
-        let here = countries.filter { !$0.here.isEmpty }, more = countries.filter(\.here.isEmpty)
+        let isHere = { (country: MapCountry) in !country.here.isEmpty || model.library.networks.contains { $0.info.country == country.name } }
+        let here = countries.filter(isHere), more = countries.filter { !isHere($0) }
         let waiting = updates.filter { downloads.states[$0.id] == nil }
         List {
             Section("On this device") {
@@ -127,6 +128,7 @@ private struct CountryRow: View {
 
     private var count: String {
         let here = country.here.count, all = here + country.others.count
+        if all == 0 { return "Main roads and trains" }
         let maps = here == 0 || here == all ? Self.maps(all) : "\(here) of \(Self.maps(all))"
         return here == 0 ? maps : "\(maps), \(size(country.bytes))"
     }
@@ -178,7 +180,7 @@ private struct CountryView: View {
             }
             Section {
                 ForEach(country.regions) { region in if region.hasParts { RegionRow(region: region) } else { ForEach(region.maps) { OfferRow(map: $0, name: $0.info.name) } } }
-                if downloads.maps == nil { MissingList() } else if country.others.isEmpty { Text("You have all the maps of this country.").foregroundStyle(Theme.muted) }
+                if downloads.maps == nil { MissingList() } else if country.others.isEmpty { Text(country.here.isEmpty ? "There are no maps of this country yet." : "You have all the maps of this country.").foregroundStyle(Theme.muted) }
             } header: { Text(country.here.isEmpty ? "Maps" : "More maps") } footer: { Text(DownloadRow.note) }
         }
         .foregroundStyle(Theme.ink)
@@ -333,7 +335,7 @@ struct DownloadRow: View {
         switch model.downloads.link {
         case .none: "Waiting for a connection"
         case .metered where !model.settings.usesMobileData: "Waiting for Wi-Fi"
-        default: now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
+        default: model.downloads.isInLine(map.id) ? "Waiting for the other maps" : now.timeIntervalSince(model.downloads.lastNews[map.id] ?? now) > 15 ? "Waiting for GitHub to answer" : nil
         }
     }
 
@@ -357,7 +359,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -459,6 +461,7 @@ private struct AboutView: View {
                 if let url = URL(string: "https://mangrove.reviews") { Link("Reviews and pictures by their authors, from Mangrove, CC BY 4.0 unless a review says otherwise", destination: url) }
                 if let url = URL(string: "https://cartes.app") { Link("Reviews and pictures by their authors, from cartes.app and Wayfinder, ODbL 1.0", destination: url) }
                 if let url = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/") { Link("Articles from Wikipedia by their authors, shortened, CC BY-SA 4.0. Each has a link to the whole article", destination: url) }
+                if let url = URL(string: "https://commons.wikimedia.org") { Link("Their pictures from Wikimedia Commons, made smaller. Each names its author and its license", destination: url) }
                 if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with data from Microsoft, ODbL 1.0, and Esri Community Maps, LINZ and geoBoundaries, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }

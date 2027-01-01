@@ -35,6 +35,7 @@ enum TestMaps {
     /// The main roads and trains of a country with some maps. They are Bologna's whole roads and timetable.
     static func network(_ id: String, of regions: [PackInfo], in folder: URL) throws -> URL {
         var info = try Pack(folder: self.folder.appending(path: "bologna")).info
+        info.country = regions.first?.country ?? info.country
         (info.id, info.name, info.regions) = (id, info.country, regions)
         info.sizes = info.sizes.filter { ["directions", "timetable"].contains($0.key) }
         return try copy(info, in: folder) { ["routing.tar", "timetable"].contains($0) }

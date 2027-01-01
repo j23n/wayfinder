@@ -1,0 +1,141 @@
+"""Tests of pipeline/pictures.py: which places get a picture, and which pictures a map may have."""
+import contextlib
+import datetime
+import io
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+import urllib.parse
+from importlib.util import find_spec
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import articles
+import pictures
+
+TODAY = datetime.date(2027, 1, 1)
+HERE = {"P625": [{}]}
+
+
+def claims(file=None, **more):
+    return {**({"P18": [{"rank": "normal", "mainsnak": {"datavalue": {"value": file}}}]} if file else {}), **more}
+
+
+class Commons:
+    """Stands in for Wikidata and Wikimedia Commons."""
+
+    def __init__(self, entries, licenses):
+        self.entries, self.licenses, self.asked, self.loaded = entries, licenses, [], []
+
+    def ask(self, params):
+        ids = params["ids"].split("|")
+        self.asked += ids
+        return {id: {"claims": self.entries[id]} for id in ids if id in self.entries}
+
+    def load(self, url):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        if "titles" not in query:
+            self.loaded.append(url)
+            return picture()
+        pages = [{"title": t, "imageinfo": [{"thumburl": "https://upload.example/" + t[5:], "descriptionurl": "https://commons.example/" + t,
+                  "extmetadata": {"Artist": {"value": '<a href="//x">Ada &amp; Bo</a>'}, "LicenseShortName": {"value": self.licenses[t[5:]]}, "LicenseUrl": {"value": "//cc.example/by"}}}]}
+                 for t in query["titles"][0].split("|")]
+        return json.dumps({"query": {"pages": pages}}).encode()
+
+
+def picture(size=(1200, 600)):
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", size, "red").save(out, "PNG")
+    return out.getvalue()
+
+
+class PicturesTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.at = lambda name: os.path.join(folder.name, name)
+
+    def places(self, **kinds):
+        db = sqlite3.connect(self.at("places.sqlite"))
+        with contextlib.closing(db):
+            db.executescript("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT); CREATE TABLE article(wikidata TEXT, place INTEGER)")
+            for i, (id, kind) in enumerate(kinds.items()):
+                db.execute("INSERT INTO place VALUES(?,?)", (i, kind))
+                db.execute("INSERT INTO article VALUES(?,?)", (id, i))
+            db.commit()
+        return self.at("places.sqlite")
+
+    def test_an_entry_has_to_be_about_its_place(self):
+        about = lambda kind, *claims: pictures.is_about(kind, set(claims))
+        self.assertTrue(about("ruins", "P625"))
+        self.assertTrue(about("street", "P17"))  # A ring road without coordinates
+        self.assertFalse(about("street", "P27", "P569"))  # The writer it's named after
+        self.assertFalse(about("landmark", "P2067", *(f"P{i}" for i in range(1000, 1030))))  # The sun
+        self.assertTrue(about("theatre", "P31", "P856"))  # A small theater whose entry says little
+        self.assertFalse(about("building", "P31", "P279"))  # Water towers in general
+        self.assertTrue(about("embassy", "P17", "P159"))
+        self.assertTrue(about("landmark", "P17", "P131", "P159"))  # A laboratory
+        self.assertFalse(about("river", "P31", "P31=Q4167410"))  # "Barrule may refer to"
+        self.assertFalse(about("memorial", "P17", "P131", "P576"))  # A gang
+        self.assertFalse(about("street", "P625", "P17", "P1082"))  # The town it's named after
+        self.assertTrue(about("place:town", "P625", "P1082"))
+        self.assertFalse(about("clothes", "P17", "P159"))  # The company
+        self.assertTrue(about("museum", "P17", "P1454"))
+
+    def test_towns_dont_push_out_sights(self):
+        kinds = {f"Q{i}": "ruins" if i < 1000 else "place:village" if i < 2000 else "hospital" for i in range(1, 3000)}
+        best = pictures.popular(kinds, {id: int(id[1:]) for id in kinds})
+        self.assertEqual(sum(kinds[id] == "ruins" for id in best), 100)
+        self.assertEqual(sum(kinds[id] == "place:village" for id in best), 100)
+        self.assertEqual(len(best), 200)
+        self.assertEqual(best[0], "Q1999")
+        # A small map gets more than a tenth
+        few = {id: kinds[id] for id in list(kinds)[:80]}
+        self.assertEqual(len(pictures.popular(few, {id: 5 for id in few})), 50)
+        few = {id: kinds[id] for id in list(kinds)[980:1080]}  # 19 sights and 81 villages
+        self.assertEqual(len(pictures.popular(few, {id: 5 for id in few})), 19 + 20)
+
+    def test_reads_plain_authors(self):
+        self.assertEqual(pictures.plain('<bdi>Unknown author</bdi><span style="display: none;">Unknown author</span>'), "Unknown author")
+
+    def test_takes_free_licenses_only(self):
+        for name in ("CC BY-SA 4.0", "CC BY 2.0", "CC-BY-SA-3.0", "CC0", "Public domain", "CC BY-SA 3.0 de"):
+            self.assertTrue(pictures.FREE.match(name), name)
+        for name in ("CC BY-NC-SA 4.0", "CC BY-ND 2.0", "Fair use", "GFDL", ""):
+            self.assertFalse(pictures.FREE.match(name), name)
+
+    @unittest.skipUnless(find_spec("PIL"), "needs pillow")
+    def test_gets_the_pictures_of_a_map(self):
+        places = self.places(Q1="ruins", Q2="street", Q3="museum", Q4="church", Q5="park")
+        commons = Commons({"Q1": claims("Old walls.jpg", **HERE), "Q2": claims("Writer.jpg", P569=[{}]), "Q3": claims("Hall.jpg", **HERE), "Q4": claims(**HERE)},
+                          {"Old walls.jpg": "CC BY-SA 4.0", "Hall.jpg": "CC BY-NC 4.0"})
+        get = lambda today=TODAY, ask=commons.ask: pictures.get(places, self.at("store.sqlite"), today, ask, commons.load, {"Q1": 9, "Q2": 99, "Q3": 8, "Q4": 7, "Q5": 6})
+        found, wrong = get()
+        self.assertEqual((set(found), wrong), ({"Q1"}, {"Q2"}))
+        data, *credit = found["Q1"]
+        self.assertEqual(credit, ["Ada & Bo", "CC BY-SA 4.0", "https://cc.example/by", "https://commons.example/File:Old walls.jpg"])
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as p:
+            self.assertEqual((p.format, p.size), ("WEBP", (800, 400)))
+        # They stay for half a year. Only an entry that wasn't there is asked for again
+        commons.asked.clear(), commons.loaded.clear()
+        self.assertEqual(get(TODAY + datetime.timedelta(days=100)), (found, wrong))
+        self.assertEqual((commons.asked, commons.loaded), (["Q5"], []))
+
+        def closed(_):
+            raise articles.Failed(0, "no connection")
+
+        self.assertEqual(get(TODAY + datetime.timedelta(days=300), closed), (found, wrong))
+
+    def test_reads_the_ranks(self):
+        import gzip
+        with gzip.open(self.at("qrank.csv.gz"), "wt") as f:
+            f.write("Entity,QRank\nQ12,300\nQ1,20\n")
+        self.assertEqual(pictures.read_ranks({"Q1", "Q2"}, self.at("qrank.csv.gz")), {"Q1": 20})
+
+
+if __name__ == "__main__":
+    unittest.main()

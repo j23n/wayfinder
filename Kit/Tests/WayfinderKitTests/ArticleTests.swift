@@ -53,6 +53,19 @@ import Testing
         #expect(maps.languages(of: Place.point(tower.coordinate), preferred: ["en"]).isEmpty)
     }
 
+    @Test func hasPicturesOfTheBestKnownPlaces() throws {
+        let maps = ArticleSearch([try Packs.gordes.get(), try Packs.bologna.get()])
+        for id in ["Q810103", "Q143463"] {
+            let place = try #require(maps.place(id))
+            let picture = try #require(maps.picture(of: place))
+            #expect(picture.data.prefix(4) == Data("RIFF".utf8) && picture.data.dropFirst(8).prefix(4) == Data("WEBP".utf8))
+            #expect(!picture.author.isEmpty && !picture.license.isEmpty && picture.page?.host() == "commons.wikimedia.org")
+        }
+        // Le Soleil is a landmark that names the sun's entry, and Rue Molière the writer's
+        #expect(maps.place("Q525") == nil && maps.place("Q687") == nil)
+        #expect(maps.picture(of: Place.point(Coordinate(lat: 44, lon: 5))) == nil)
+    }
+
     @Test(arguments: [("christian", "Church"), ("muslim", "Mosque"), ("shinto", "Shrine"), ("hindu", "Temple"), ("unitarian", "Place of worship")])
     func namesAPlaceOfWorship(_ religion: String, _ label: String) {
         let place = Place(id: "n1", name: "", kind: "church", coordinate: Coordinate(lat: 0, lon: 0), tags: ["religion": religion])
