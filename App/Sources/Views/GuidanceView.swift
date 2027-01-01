@@ -22,7 +22,7 @@ struct GuidanceView: View {
                             }
                             Button("End") { model.endGuiding() }.buttonStyle(BoxButton(ink: Theme.red, isWide: false))
                         }
-                        if guide.trip.mode == .transit { TripStrip(guide: guide) } else if !guide.trip.ways.isEmpty { WayBar(trip: guide.trip, at: guide.progress.at) } else { bar(guide) }
+                        if guide.trip.mode == .transit { TripStrip(guide: guide) } else { bar(guide) }
                         if !guide.trip.isTrail, guide.trip.mode != .transit { OptionsRow() }
                     }
                 }
@@ -219,15 +219,7 @@ struct Banner: View {
                 }
                 .accessibilityLabel("Lanes")
             } else { then(within: 400) }
-        case .bike:
-            if let way = p.way {
-                divider
-                HStack(spacing: 8) {
-                    Capsule().fill(Color(hex: Theme.wayHex(way))).strokeBorder(.white, lineWidth: 1.5).frame(width: 22, height: 10)
-                    Text("\(way.label) for \(model.settings.units.distance(p.wayLeft))" + (p.nextWay.map { ", then " + $0.label.lowercased() } ?? "")).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                .font(.subheadline)
-            }
+        case .bike: if !guide.trip.isTrail { then(within: 200) }
         case .walk: if !guide.trip.isTrail { then(within: 130) }
         case .transit: EmptyView()
         }

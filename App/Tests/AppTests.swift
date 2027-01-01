@@ -299,6 +299,10 @@ import WayfinderKit
         for mode in [TravelMode.walk, .bike, .car] {
             guard case .found(let trips)? = m.ways[mode], let trip = trips.first else { Issue.record("no way for \(mode)"); continue }
             #expect(trip.meters > 1400 && trip.meters < 9000 && trip.steps.count > 1)
+            guard mode == .bike else { continue }
+            // What a bike's way is like only matters while planning
+            #expect(!trip.ways.isEmpty && MapLine.lines(of: trip, from: 0, isPlanning: true).map(\.color) == trip.ways.map { Theme.wayHex($0.value) })
+            #expect(MapLine.lines(of: trip, from: 0, isPlanning: false).map(\.color) == [Theme.accentHex])
         }
     }
 

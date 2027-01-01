@@ -20,10 +20,6 @@ public struct Guide: Sendable {
         /// The chosen stop where the person is, by its number. The guide waits there.
         public var stop: Int?
         public var limit: Int?
-        /// Bike: the stretch the person is on, how far it goes on, and the one after it.
-        public var way: WayKind?
-        public var wayLeft = 0.0
-        public var nextWay: WayKind?
         /// Transit: the stops still to come on this ride.
         public var stopsLeft: Int?
     }
@@ -355,11 +351,6 @@ public struct Guide: Sendable {
         let ride = steps.indices.contains(p.step) ? steps[p.step].ride.flatMap { at - steps[p.step].at < 30 ? $0 : nil } ?? (p.toNext < 30 && steps.indices.contains(p.step + 1) ? steps[p.step + 1].ride : nil) : nil
         if let ride, ride.stops.count > 1 { p.heading = p.place.bearing(to: ride.stops[1].coordinate) }
         if let l = trip.limits.last(where: { $0.from <= at }), l.value > 0 { p.limit = l.value }
-        if let i = trip.ways.lastIndex(where: { $0.from <= at }) {
-            p.way = trip.ways[i].value
-            p.wayLeft = trip.ways[i].to - at
-            p.nextWay = trip.ways.indices.contains(i + 1) ? trip.ways[i + 1].value : nil
-        }
         return p
     }
 

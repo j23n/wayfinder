@@ -77,7 +77,7 @@ struct RootView: View {
         case .bar: 70
         case .button: 126
         case .small:
-            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else if model.guide?.trip.mode == .transit { 112 } else { model.guide?.trip.ways.isEmpty == false ? 142 : 128 }
+            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else if model.guide?.trip.mode == .transit { 112 } else { 128 }
         // The ways by public transport may be more than fit, and the route needs its place on the map too
         case .middle: model.screen == .directions ? min(model.headHeight, total * (model.settings.mode == .transit ? 0.7 : 0.8)) - below : nil
         case .large: nil
