@@ -90,9 +90,9 @@ final class TourTests: XCTestCase {
         picture("81-put-the-pin", after: 3)
         tap("Next")
         picture("82-what-is-it")
-        let search = app.textFields["Search, such as bakery or barber"]
-        search.tap()
-        search.typeText("bak")
+        let types = app.textFields["Search, such as bakery or barber"]
+        types.tap()
+        types.typeText("bak")
         picture("83-what-is-it-search")
         tap("Bakery")
         XCTAssertTrue(app.buttons["How to write opening hours"].waitForExistence(timeout: 5))
