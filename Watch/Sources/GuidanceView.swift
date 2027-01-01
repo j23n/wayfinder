@@ -5,6 +5,9 @@ struct GuidanceView: View {
     let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
+    /// The screen has the accent behind it then, and pink can't be read on that.
+    private var isGettingOff: Bool { if !going.guide.progress.isOff, case .getOff = going.guide.moment() { true } else { false } }
+
     var body: some View {
         if let turn = model.turn { TurnView(step: turn) } else {
             NavigationStack {
@@ -13,7 +16,7 @@ struct GuidanceView: View {
                     StepsView(going: going)
                 }
                 .tabViewStyle(.verticalPage)
-                .navigationTitle { Text(going.spot.name).foregroundStyle(Theme.pink) }
+                .navigationTitle { Text(going.spot.name).foregroundStyle(isGettingOff ? .white : Theme.pink) }
             }
         }
     }

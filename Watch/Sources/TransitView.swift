@@ -55,7 +55,7 @@ struct TransitView: View {
             if let last = ride.stops.last { stop(last.name, last.time, isBold: true) }
         case .getOff(let ride, let then):
             Image(systemName: "figure.walk.departure").font(.system(size: 30, weight: .bold)).accessibilityHidden(true)
-            Text("Get off at the next stop").font(.headline).lineLimit(2)
+            Text("Get off at the next stop").font(.headline).fixedSize(horizontal: false, vertical: true)
             Text(ride.stops.last?.name ?? "").font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.7)
             Spacer(minLength: 0)
             switch then?.kind {
