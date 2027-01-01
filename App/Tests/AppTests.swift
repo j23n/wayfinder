@@ -678,6 +678,10 @@ import WayfinderKit
         // From below the buttons
         #expect(shift(390, 500) == CGVector(dx: -62, dy: 0))
         #expect(shift(-900, 2000) == CGVector(dx: 1100, dy: -1670))
+        // From under an iPad's panel, which is at the side
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800), beside = CGRect(x: 416, y: 44, width: 584, height: 732)
+        #expect(MapView.Coordinator.shift(CGPoint(x: 200, y: 300), to: beside, in: screen) == CGVector(dx: 216, dy: 0))
+        #expect(MapView.Coordinator.shift(CGPoint(x: 500, y: 300), to: beside, in: screen) == .zero)
     }
 
     @Test func readsAnArticleAndComesBackFromALink() throws {

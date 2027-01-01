@@ -44,9 +44,14 @@ final class TourTests: XCTestCase {
         field.typeText(text + "\n")
     }
 
-    /// Pulls a place's card up to the rest of its page. A swipe in the middle of the screen would move the map.
+    /// Whether the panel is at the side.
+    @MainActor private var isWide: Bool { app.windows.firstMatch.frame.width > 620 }
+
+    /// Pulls a place's card up to the rest of its page. A swipe in the middle of the screen would move the map. An iPad shows
+    /// all of the page at the side.
     @MainActor private func pullUp() {
         let window = app.windows.firstMatch, top = app.buttons["Close"].firstMatch
+        guard !isWide else { return }
         XCTAssertTrue(top.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1)
         window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.midX, dy: top.frame.midY)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
@@ -228,8 +233,8 @@ final class TourTests: XCTestCase {
         let map = app.windows.firstMatch
         picture("60-map", after: 3)
         let before = mapPicture()
-        for (name, y) in [("free", 0.35), ("covered", 0.86)] {
-            map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y)).press(forDuration: 0.8)
+        for (name, at) in [("free", CGVector(dx: 0.6, dy: 0.35)), ("covered", isWide ? CGVector(dx: 0.2, dy: 0.5) : CGVector(dx: 0.4, dy: 0.86))] {
+            map.coordinate(withNormalizedOffset: at).press(forDuration: 0.8)
             XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
             picture("61-\(name)")
             pullUp()

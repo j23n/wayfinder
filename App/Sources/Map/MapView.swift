@@ -255,7 +255,8 @@ struct MapView: UIViewRepresentable {
             let y = min(p.y, free.maxY - 48)
             // The map's buttons are on the right, above the card
             let right = y > free.maxY - 220 ? free.maxX - 72 : free.maxX
-            return CGVector(dx: min(0, right - p.x), dy: y - p.y)
+            // On an iPad, the panel is on the left
+            return CGVector(dx: max(free.minX, min(right, p.x)) - p.x, dy: y - p.y)
         }
 
         /// Where the person is on screen while the map follows them.
