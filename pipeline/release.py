@@ -5,6 +5,7 @@
     pipeline/release.py molise corsica Austria   some regions, or all of a country's
     pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
     pipeline/release.py --timetables             never builds a new map
+    pipeline/release.py --articles Germany       only the articles and pictures that are there now, for published maps
     pipeline/release.py --maps                   builds every map again, however new it is
     pipeline/release.py --networks Austria       only a country's main roads and trains, also when its maps aren't published
     pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
@@ -372,6 +373,43 @@ class Run:
             if os.path.exists(path):
                 os.remove(path)
 
+    def articles(self, r):
+        """Builds, checks and publishes only the articles and pictures of a published map. An update of the map in the app
+        then only downloads that file."""
+        name, new, old = r["id"], self.at("maps", r["id"]), self.at("old", r["id"], "map")
+        check.published(name, old, self.at("old", name, "files"), self.source, only=("manifest.json", "places.sqlite", "articles.sqlite"))
+        if os.path.exists(self.at("maps", name + ".json")):
+            os.remove(self.at("maps", name + ".json"))  # Of a whole map that wasn't published
+        shutil.rmtree(new, ignore_errors=True)
+        shutil.copytree(old, new)
+        args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--only", "articles", "--stored-articles"]
+        with open(self.at("logs", name + ".txt"), "a") as log:
+            if subprocess.run([sys.executable, *args, *["--stored-pictures"] * self.stored_pictures], stdout=log, stderr=log).returncode:
+                raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
+        path, before = (os.path.join(f, "articles.sqlite") for f in (new, old))
+        unchanged = os.path.exists(path) == os.path.exists(before) and (not os.path.exists(path) or check.same(path, before))
+        problems, notes = ([], []) if unchanged else check.check_articles(new, old)
+        for n in notes:
+            self.say(f"{r['name']}: {n}")
+        for p in problems:
+            self.say(f"{r['name']}: {p}", look=True)
+        if problems and name not in self.anyway:
+            self.counts["held back"].append(r["name"])
+            return self.say(f"{r['name']}: held back. Its new articles are in {new}. If they're meant to be like this, run again with --anyway {name}", look=True)
+        if unchanged or self.dry:
+            self.counts["good"].append(r["name"])
+            self.say(f"{r['name']}: {'the same articles and pictures as before' if unchanged else 'good, and not published because of --dry-run'}")
+        else:
+            # What the published list has of the other files stays
+            info = next(m["info"] for m in self.listed if m["info"]["id"] == name and m["info"]["format"] == build.FORMAT)
+            self.write(f"maps/{name}/manifest.json", {**info, "sizes": {**info["sizes"], "articles": os.path.getsize(path)}})
+            os.remove(os.path.join(new, "places.sqlite"))
+            with self.publishing, publish.lock(waits=True):
+                self.lists = publish.publish([new], self.place or publish.GitHub(), self.say)
+            self.counts["published"].append(r["name"])
+        for folder in (new, self.at("old", name)):
+            shutil.rmtree(folder, ignore_errors=True)
+
     @staticmethod
     def stub(folder):
         """A map with only a new timetable is checked without its other files, which didn't change. An empty drawn map
@@ -458,6 +496,22 @@ class Run:
                 os.remove(path)
 
     # All of them
+
+    def all_articles(self, chosen):
+        """New articles and pictures for the published maps."""
+        self.listed = check.list_of(self.source)
+        there = {m["info"]["id"] for m in self.listed if m["info"]["format"] == build.FORMAT}
+
+        def one(r):
+            try:
+                self.articles(r)
+            except Exception as e:
+                traceback.print_exc()
+                self.counts["failed"].append(r["name"])
+                self.say(f"{r['name']}: it failed. {e}", look=True)
+
+        with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
+            list(pool.map(one, [r for r in chosen if r["id"] in there]))
 
     def all(self, chosen, maps=False, only_timetables=False):
         """`maps` builds every map again, and `only_timetables` none."""
@@ -584,6 +638,7 @@ def main():
     p.add_argument("--dry-run", action="store_true")
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--timetables", action="store_true", help="only new timetables")
+    kind.add_argument("--articles", action="store_true", help="only the articles and pictures of the published maps")
     kind.add_argument("--maps", action="store_true", help="build every map again")
     kind.add_argument("--networks", action="store_true", help="only countries' main roads and trains, also of those whose maps aren't published")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
@@ -614,7 +669,10 @@ def main():
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False
     try:
-        run.all(chosen, a.maps, a.timetables)
+        if a.articles:
+            run.all_articles(chosen)
+        else:
+            run.all(chosen, a.maps, a.timetables)
     except Exception as e:
         stopped = True
         traceback.print_exc()

@@ -464,6 +464,20 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     return problems, notes
 
 
+def check_articles(new, old):
+    """The same for a map with only new articles and pictures. Each folder has the manifest and the articles, if any."""
+    path, before = os.path.join(new, FILES["articles"]), os.path.join(old, FILES["articles"])
+    if not os.path.exists(path):
+        return [f"{NAMES['articles']}: missing"], []
+    problems, notes = read_articles(path)
+    if os.path.exists(before):
+        a, b = without_pictures(before), without_pictures(path)
+        if not SHRINK <= b / a <= GROW:
+            problems.append(f"{NAMES['articles']}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
+        problems += compare_articles(path, before)
+    return problems, notes
+
+
 def report(name, problems, notes):
     print(f"{name}: " + ("fine" if not problems else f"{len(problems)} problem{'s' if len(problems) > 1 else ''}"), flush=True)
     for p in problems:

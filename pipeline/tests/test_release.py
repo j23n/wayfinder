@@ -658,6 +658,37 @@ class Release(Case):
         there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
         self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
 
+    def test_gives_published_maps_only_new_articles(self):
+        self.run_it()
+        first, text = self.web(), "one"
+
+        def build(args, **more):
+            self.assertEqual(args[args.index("--only") + 1], "articles")
+            folder = os.path.join(args[args.index("--out") + 1], args[2])
+            self.assertEqual(sorted(os.listdir(folder)), sorted(["manifest.json", "places.sqlite"] + ["articles.sqlite"] * ("articles" in self.web()[args[2]]["info"]["sizes"])))
+            open(os.path.join(folder, "articles.sqlite"), "w").write("two" if text == "two" and args[2] == "east" else "one")
+            return type("Done", (), {"returncode": 0})
+
+        def run(bad=()):
+            check.check_articles = lambda new, old: (["it's bad"] * (os.path.basename(new) in bad), [])
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.all_articles([WEST, EAST])
+                run.tidy()
+            return {k: v for k, v in run.counts.items() if v}
+
+        self.addCleanup(setattr, check, "check_articles", check.check_articles)
+        release.subprocess.run = build
+        self.assertEqual(run(bad=["west"]), {"published": ["East"], "held back": ["West"]})
+        self.assertEqual(run(), {"published": ["West"], "good": ["East"]})
+        text = "two"
+        self.assertEqual(run(), {"published": ["East"], "good": ["West"]})
+        files = lambda m: {f["path"]: f["sha256"] for f in m["files"]}
+        for name, m in self.web().items():
+            a, b = files(first[name]), files(m)
+            self.assertEqual({k for k in b if a.get(k) != b[k]}, {"manifest.json", "articles.sqlite"})
+            self.assertEqual(m["info"], {**first[name]["info"], "sizes": {**first[name]["info"]["sizes"], "articles": 3}})
+
     def test_names_timetables_that_grew_much(self):
         for version, grew in (("1" * 10, False), ("2" * 11, False), ("3" * 20, True)):
             self.version = version
