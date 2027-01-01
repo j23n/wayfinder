@@ -558,7 +558,7 @@ final class AppModel {
         searching = Task {
             let foundTrails = await Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
             guard !Task.isCancelled else { return }
-            let found = asks ? [] : await Self.off {
+            let found: [Hit] = asks ? [] : await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
                 if Task.isCancelled { return [] }
