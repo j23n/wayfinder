@@ -241,6 +241,7 @@ class Weekly(Case):
         run.area = lambda area: built.append(area["id"]) or self.fine
         with contextlib.redirect_stdout(io.StringIO()):
             run.all(self.areas)
+            run.tidy()
         self.run = run
         return built
 
@@ -266,6 +267,14 @@ class Weekly(Case):
         self.run_it()
         gtfs(self.at("web.zip"), [("4", 3, 10)])
         self.assertEqual((self.run_it(["Bus"]), self.good()), (["town"], 10))
+
+    def test_leaves_the_last_good_files_and_unpublished_maps(self):
+        gtfs(self.at("web.zip"), [("4", 3, 100)])
+        for name in ("published/town/places.sqlite", "files/1.gz", "chosen/Bus.zip", "build/town/nigiri.log", "maps/town/manifest.json"):
+            os.makedirs(os.path.dirname(self.at("work", name)), exist_ok=True)
+            open(self.at("work", name), "w").close()
+        self.run_it()
+        self.assertEqual({os.path.relpath(os.path.join(d, f), self.at("work")) for d, _, fs in os.walk(self.at("work")) for f in fs}, {"good/Bus.zip", "maps/town/manifest.json"})
 
     def test_a_bad_map_is_tried_again(self):
         gtfs(self.at("web.zip"), [("4", 3, 100)])

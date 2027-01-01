@@ -13,7 +13,7 @@ pipeline/build.py gordes --only timetable      # builds one part again
 pipeline/build.py gordes --only articles       # needs a sign-in, see "The articles"
 ```
 
-It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
+It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. At its end, a build deletes what it worked with in `.build/maps/<area>`, also the OpenStreetMap file that it downloaded. `--keep` leaves it all there, to build one part after the other from the same file. The operators' files always stay, because older ones can't be downloaded again. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
 
 ## What is in a map
 
@@ -90,6 +90,7 @@ pipeline/release.py molise corsica Austria   # some regions, or all of a country
 pipeline/release.py --dry-run                # does everything but publish
 pipeline/release.py --timetables             # never builds a new map
 pipeline/release.py --cores 6                # leaves the other cores alone
+pipeline/release.py --keep                   # leaves the working files there, to build the same maps again sooner
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
@@ -98,7 +99,13 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 
-It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
+It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with. These stay:
+
+- `feeds/`, the operators' last good files, and `state.json`, which says what was published.
+- `maps/`, with maps that were held back or that a dry run built. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
+- After a run that failed or was stopped, also the downloads and the regions' OpenStreetMap files that the next run needs to carry on.
+
+`report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 
 ### The regions
 
@@ -257,7 +264,7 @@ A map lives longer than its timetables. After the first of them has ended, the a
 2. For an area with a new file it takes the published map and builds only the timetable again. That needs no OpenStreetMap file.
 3. The checks above run, and `publish.py` publishes the map.
 
-`pipeline/weekly.py --install` runs it each Monday at 6 on a Mac, and `--remove` ends that. It uses the clone that it was installed from, with the tools that are on the `PATH` then, so pull there after a change to `areas.json` or the pipeline. A notification comes only when something needs a look, and `.build/weekly/report.txt` says what. After a look, `--anyway "ZOU! buses"` takes that operator's new file, and `--anyway rome` publishes that map. `--dry-run` does everything but publish. It never touches `Maps` or `TestMaps`.
+`pipeline/weekly.py --install` runs it each Monday at 6 on a Mac, and `--remove` ends that. It uses the clone that it was installed from, with the tools that are on the `PATH` then, so pull there after a change to `areas.json` or the pipeline. A notification comes only when something needs a look, and `.build/weekly/report.txt` says what. After a look, `--anyway "ZOU! buses"` takes that operator's new file, and `--anyway rome` publishes that map. `--dry-run` does everything but publish. It never touches `Maps` or `TestMaps`. At its end it keeps only the last good files and the maps that it didn't publish.
 
 What is missing: the local trains around Bologna that Trenitalia Tper runs, such as those to Porretta, Vignola and Portomaggiore. No open file has them. Cotral's regional buses around Rome and the Metromare train to Ostia are missing too. Buses that only come when called are left out too, when their file has no real times.
 
