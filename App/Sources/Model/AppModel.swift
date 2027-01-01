@@ -546,11 +546,11 @@ final class AppModel {
         case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
         }
-        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable, now = Date(), zone = zone
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
-                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.boat($0, near: c, within: 5000)?.from(map: id) ?? $0 }
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { railways.current($0, in: timetable, near: c, at: now, in: zone)?.from(map: id) ?? $0 }
                 // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
                 let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
                 guard rails.isEmpty, !texts.isEmpty else { return rails }
@@ -578,12 +578,11 @@ final class AppModel {
 
     /// Opens the page of a line that leaves from a stop.
     func open(_ next: Timetable.Next, from c: Coordinate) {
-        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable, now = Date(), zone = zone
         Task {
             let found = await Self.off {
                 guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
-                // The timetable has all of a boat's stops
-                return timetable?.boat(rail, near: c, within: 300)?.from(map: id) ?? rail
+                return railways.current(rail, in: timetable, near: c, at: now, in: zone)?.from(map: id) ?? rail
             }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
@@ -591,17 +590,19 @@ final class AppModel {
 
     /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
     func open(sign line: TransitLine, from c: Coordinate) {
-        guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
-        let railways = railways, before = screen
+        guard let pack = line.map.flatMap(library.pack) ?? library.pack(at: c), let timetable = pack.timetable else { return open(line, at: c) }
+        let railways = railways, before = screen, id = pack.id, now = Date(), zone = zone
         Task {
             let found = await Self.off {
-                // A boat has the map's color
-                let rail = line.line.mode == "ferry" ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : nil
-                return (rail.flatMap { timetable.boat($0, near: c, within: 300) } ?? timetable.line(key))?.from(map: id)
+                // A boat's sign is from the timetable, and the map has its other lines and its color
+                let isBoat = line.line.key != nil && line.line.mode == "ferry"
+                let rail = isBoat ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : line
+                return (rail.flatMap { railways.current($0, in: timetable, near: c, at: now, in: zone) } ?? line.line.key.flatMap(timetable.line))?.from(map: id)
             }
-            if var found, screen == before {
+            if screen == before {
+                var found = found ?? line
                 found.line.color = line.line.color
-                open(found, to: line.ways.first?.to, at: c)
+                open(found, to: line.line.key == nil ? nil : line.ways.first?.to, at: c)
             }
         }
     }

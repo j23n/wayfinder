@@ -36,6 +36,15 @@ struct TransitLineTests {
         #expect(try Self.rome().lines(at: stop, place: "", within: 300).isEmpty)
     }
 
+    @Test func knowsTheChangesAtAStopOfTheTimetable() throws {
+        let rome = try Self.rome()
+        var a = try #require(rome.line("r207973"))
+        let i = try #require(a.ways[0].stops.firstIndex { $0.name.contains("Termini") })
+        for j in a.ways[0].stops.indices { (a.ways[0].stops[j].changes, a.ways[0].stops[j].place) = ([], nil) }
+        let found = rome.withChanges(a).ways[0].stops
+        #expect(found[i].changes.contains { $0.ref == "B" } && !found[i].changes.contains { $0.ref == "A" } && found[i - 1].changes.isEmpty)
+    }
+
     @Test func opensTheWayToAnEnd() {
         let line = TransitLine(id: "1", line: .init(ref: "1", name: "", mode: "subway", color: ""), ways: [way("Laurentina", "Roma Termini", "Rebibbia"), way("Rebibbia", "Roma Termini", "Laurentina")])
         #expect(line.way(to: "Laurentina", at: nil) == 1 && line.way(to: "REBIBBIA (MB)", at: nil) == 0 && line.way(to: nil, at: nil) == 0 && line.way(to: "Elsewhere", at: nil) == 0)
@@ -102,6 +111,7 @@ struct TransitLineTests {
         }
         let bus = line("190F", 0, way("A", "B", "C", "D"))
         // Some of its trips end before, or go the other way
+        #expect(Timetable.isSame(line("RB 58", 0, way("A", "B")), line("RB58", 1, way("A", "B"))))
         #expect(Timetable.isSame(bus, line("190f_OP1", 1, way("A", "B", "C"))) && Timetable.isSame(line("190F", 1, way("D", "C", "B", "A")), bus))
         #expect(!Timetable.isSame(bus, line("190F", 0, way("A", "B"))) && !Timetable.isSame(bus, line("190", 1, way("A", "B"))) && !Timetable.isSame(bus, line("190F", 1, way("A", "B"), mode: "tram")))
         // Another town's bus only comes to the same station
@@ -158,10 +168,41 @@ struct TransitLineTests {
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: [named[0]]) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "ferry", color: ""), among: named) == nil)
         #expect(t.railway(of: .init(ref: "1", name: "", mode: "train", color: ""), among: [named[0]])?.id == "subway")
-        #expect(t.boat(metro, near: stop, within: 150) == nil)
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")
         signed.line.mode = "bus"
         #expect(t.railway(of: signed.line, among: [other, metro]) == nil)
+    }
+
+    @Test func comparesSigns() {
+        #expect(Timetable.plain("RB 58") == Timetable.plain("rb58") && Timetable.plain("5.") == "5" && Timetable.plain("2/") != Timetable.plain("2"))
+    }
+
+    /// OpenStreetMap can lack a line's new end, or have one that it no longer goes to.
+    @Test func takesTheStopsFromTheTimetable() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
+        let here = Coordinate(lat: 44.5056, lon: 11.3430)
+        let real = try #require(t.lines(near: here, within: 600).filter { $0.line.mode == "train" }.compactMap { $0.line.key.flatMap(t.line) }
+            .first { line in line.ways[0].stops.count > 5 && line.ways.indices.contains { t.service(of: line, way: $0, at: now, in: zone) != nil } })
+        var map = real
+        (map.id, map.line) = ("r1", .init(ref: real.line.ref.lowercased() + " ", name: "", mode: "train", color: "123456"))
+        #expect(t.current(map, near: here, at: now, in: zone) == nil)
+        // Without its last stops
+        let c = try #require(real.ways[0].stops.first).coordinate
+        map.ways = [.init(stops: Array(real.ways[0].stops.dropLast(2)))]
+        let found = try #require(t.current(map, near: c, at: now, in: zone))
+        #expect(found.ways == real.ways && found.line.color == "123456" && found.line.key == real.line.key)
+        // Some operators don't say where a line goes between its stops, but the map does
+        map.track = [real.ways[0].stops.map(\.coordinate) + [here]]
+        let drawn = try #require(t.current(map, near: c, at: now, in: zone))
+        #expect(zip(drawn.ways, real.ways).allSatisfy { $0.path == ($1.path == $1.stops.map(\.coordinate) ? [] : $1.path) } && drawn.track == map.track && !drawn.path(of: 0).isEmpty)
+        // Opened at a station that the timetable doesn't have, which is on many ways
+        let closed = TransitLine.Stop(name: "Closed", coordinate: real.ways[0].stops[3].coordinate.moved(2000, bearing: 90))
+        var branched = map
+        branched.ways = (0 ..< 8).map { _ in .init(stops: [closed] + map.ways[0].stops) }
+        #expect(t.current(branched, near: closed.coordinate, at: now, in: zone) != nil || t.service(of: branched, way: 0, at: now, in: zone) != nil)
+        // Another line with the same number, which only shares a station
+        map.ways = [.init(stops: [real.ways[0].stops[0]] + way("X", "Y", "Z", "A", "B").stops)]
+        #expect(t.current(map, near: c, at: now, in: zone) == nil)
     }
 }

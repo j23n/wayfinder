@@ -27,6 +27,7 @@ import math
 import multiprocessing
 import os
 import random
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -46,6 +47,7 @@ TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
 ONCE = 50  # Stops to look for doubles at
+SIGNS = 400  # Stops to collect the signs of trams and metros at
 SAME_PLACE = 100  # Meters between a road's points on a border in two maps
 UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
 UNLIKE_TRAINS = 0.3  # Of the trains in all files together. Five files have Trenitalia's, and some are a few weeks old
@@ -327,6 +329,19 @@ def unlike(like, found, zone):
             for (whose, mode, day), (n, lost, where) in count.items() if n >= 10 and lost > (UNLIKE_ONE if whose else UNLIKE_TRAINS if mode == 4 else UNLIKE) * n]
 
 
+def metros_and_trams(folder):
+    """The IDs of the map's lines with a sign, and the signs."""
+    path = os.path.join(folder, FILES["railways"])
+    return rows(path, "SELECT id, ref FROM line WHERE mode IN ('subway', 'tram') AND ref != '' ORDER BY id") if os.path.exists(path) else []
+
+
+def unknown(signs, known):
+    """Those signs of the timetable's trams and metros that no line of the map has. Naples' metro 1 is L1 in its timetable."""
+    plain = lambda sign: re.sub(r"[\s.-]", "", sign).lower()
+    known = {plain(x) for x in known}
+    return [x for x in signs if plain(x) not in known and re.sub(r"^[a-z](?=\d+$)", "", plain(x)) not in known]
+
+
 def compare_app(new, old, tool, today, expected=(), like=()):
     """Asks the old and the new map the same. `expected` has departures from the operators' files, as transit.py picks them,
     and `like` some of every file, also of those that the map leaves out."""
@@ -344,6 +359,8 @@ def compare_app(new, old, tool, today, expected=(), like=()):
         expected = [e for e in expected if datetime.datetime.fromtimestamp(e[2], zone).date().isoformat() <= min(ends)]
         questions.update(served=stops(new), hours=[morning - 2 * 3600, morning + 4 * 3600, morning + 8 * 3600], expected=[e[:3] for e in expected])
         like = [e for e in like if datetime.datetime.fromtimestamp(e[2], zone).date().isoformat() <= min(ends)]
+        rails, at = metros_and_trams(new), rows(os.path.join(new, FILES["places"]), "SELECT lat, lon FROM place WHERE kind IN ('bus_stop', 'station') ORDER BY id")
+        questions.update(rails=[id for id, _ in rails], signs=[list(x) for x in at[::max(1, math.ceil(len(at) / SIGNS))]])
         questions.update(like=[e[:4] for e in like], once=[e[:2] for e in like[::max(1, len(like) // ONCE)]])
     try:
         b = ask(tool, new, questions)
@@ -367,6 +384,15 @@ def compare_app(new, old, tool, today, expected=(), like=()):
     if b["served"]:
         part, where = unserved(questions["served"], b["served"], new)
         notes.append(f"{part:.0%} of the stops in OpenStreetMap have no timetable" + (f", and most of those in {', '.join(where[:12])}{f' and {len(where) - 12} more towns' if len(where) > 12 else ''}" if where else ""))
+    untimed = []
+    if b.get("rails"):
+        untimed = [sign for (_, sign), ok in zip(rails, b["rails"]) if not ok]
+        if untimed:
+            notes.append(f"{len(untimed)} of {len(rails)} metro and tram lines have no times next week: {', '.join(untimed[:12])}")
+    if b.get("signs"):
+        odd = unknown(b["signs"], [sign for _, sign in rails])
+        if len(odd) > max(10, len(b["signs"]) / 2):
+            problems.append(f"public transport: the map knows no metro or tram called {', '.join(odd[:5])} and {len(odd) - 5} more of the timetable's {len(b['signs'])}. They may be buses")
     try:
         a = ask(tool, old, questions) if old else None
     except ValueError as e:
@@ -381,6 +407,10 @@ def compare_app(new, old, tool, today, expected=(), like=()):
         lost = [t for t in where if t not in there]
         if part > before + 0.03 or lost:
             problems.append(f"public transport: {part:.0%} of the stops have no timetable, and {before:.0%} before" + (f". Most in {', '.join(lost[:5])} lost theirs" if lost else ""))
+    if a.get("rails"):
+        lost = [sign for (_, sign), had, ok in zip(rails, a["rails"], b["rails"]) if had and not ok]
+        if len(lost) > max(2, 0.1 * sum(a["rails"])):
+            problems.append(f"public transport: {len(lost)} of {sum(a['rails'])} metro and tram lines have no times next week any more, such as {', '.join(lost[:5])}")
     n = len(questions["trips"])
     for i, day in enumerate(days):
         for mode, count in sorted(a["departures"][i].items()):

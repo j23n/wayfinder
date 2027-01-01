@@ -162,7 +162,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 - When only one operator's buses, trams, metro and so on end in a file, as Rome's metro did at the end of 2026, they repeat theirs. Buses that only replace trains or trams for a while end as their file says. The app says that times are from earlier weeks.
 - Trips are kept whole, so a journey can go beyond the map.
 - A few files list stops in the wrong order or have a stop in the wrong place. `netex.py` mends the order where the times tell it. gtfsclean drops the trips that are still too fast.
-- After a change to `netex.py` or `transit.py`, delete `feeds/`, `split/` and `maps/` in `.build/release`. They are only made again for files that changed.
+- After a change that gives other trips from the same files, in `transit.py`, `versions.py`, `changes.py` or `network.py`, raise `RULES` in `transit.py` by one. The next run, also one with `--timetables`, then cuts the files again and makes every timetable anew. After a change to `netex.py`, delete the files with `_nap-` in their names in `feeds/` too, because they are converted when they are downloaded.
 - Italo's file has trips with a change as one train, such as 8953/8905, next to both trains. `changes.py` takes them apart, so that each train is on a stop's board once and the app says where to change.
 - An operator's trips are often in its own file, the region's and the country's. A file is left out when at least 95% of its departures are in the larger ones: the same minute, at most 150 m away, and the same at the next stop. That has to be so on each day of a week, and for its metro, trams, funiculars, trains and ferries alone. nigiri joins the other doubles, if their times are the same.
 - Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Trains of two operators are only the same when they leave at the same minutes. Lines, weekdays and single dates that only the other one has stay.
@@ -180,7 +180,7 @@ Transitous comes first. A region needs another source when more than 20% of its 
 The hiking layer uses two of the tiles' layers. An older app ignores them, and the app shows less with a map that lacks them.
 
 - `hike` comes from OpenStreetMap: `route`, a marked hiking route with its `name` and its `rank` from 1 (crosses countries) to 4 (local), `path`, how `hard` a path is from 1 to 6 by the Swiss Alpine Club's scale, and `pass`.
-- `contour` has a line for every 20 m of height, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
+- `contour` has a line for every 20 m of height above the sea, `ele`. GDAL draws them from the [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) that the directions take their heights from.
 
 ## Trails
 
@@ -261,6 +261,8 @@ The app frames the area of each map and grays out the world around it. For that,
 | Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of one weekday have none like them within half an hour, or only as another kind. For trains it's 30% and 5 minutes. For a single file, more than 70% |
 | Departures at 50 stops | More than 5% are there twice |
 | OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
+| Metro and tram lines on the map | More than 2, and more than 10%, have no times in the next week any more. The report names all without times |
+| Signs of the timetable's metros and trams, at 400 stops | More than 10, and more than half, aren't a metro or a tram on the map. Then a file calls its buses trams |
 | Trips of a map that is new | More than a quarter have no way |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
 
