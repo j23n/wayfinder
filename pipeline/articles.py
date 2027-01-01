@@ -310,15 +310,20 @@ def tidy(text, lang=""):
 BOOK = re.compile(r"\b(?:ISBN|ISSN|OCLC|DOI|JSTOR)\b|https?://|\bdoi:", re.I)
 
 
+ELSEWHERE = re.compile(r"(?:https?:)?//(?![\w.-]+\.(?:wikipedia|wikidata|wikimedia|wiktionary)\.org/)")
+
+
 def is_sources(section):
-    """Whether a section mostly lists web pages and books, whatever its heading and its language."""
+    """Whether a section mostly lists web pages and books, whatever its heading and its language. A text about a museum that
+    also has a link to its page isn't one: a source is a book's number, or a link that is a good part of the line."""
     found = [0, 0, 0]  # Lines, lines with a source, and paragraphs without one
 
     def look(node):
-        kind = node.get("type")
-        if kind in ("paragraph", "list_item", "definition") and (node.get("value") or "").strip():
-            outside = any(re.match(r"(?:https?:)?//", x.get("url") or "") and not re.match(r"(?:https?:)?//[\w.-]+\.(?:wikipedia|wikidata|wikimedia|wiktionary)\.org/", x["url"]) for x in node.get("links") or [])
-            source = outside or bool(BOOK.search(node["value"]))
+        kind, text = node.get("type"), (node.get("value") or "").strip()
+        if kind in ("paragraph", "list_item", "definition") and text:
+            shown = [x.get("text") or "" for x in node.get("links") or [] if ELSEWHERE.match(x.get("url") or "")]
+            numbered = any(not m[0].startswith("http") for m in BOOK.finditer(text))
+            source = numbered or re.match(r"\S*\s*https?://", text) is not None or bool(shown) and sum(map(len, shown)) >= 0.3 * len(text)
             found[0] += 1
             found[1] += source
             found[2] += kind == "paragraph" and not source
@@ -326,7 +331,7 @@ def is_sources(section):
             look(x)
 
     look(section)
-    return found[1] > 0.5 * found[0] and found[2] <= 1
+    return found[1] > 0.5 * found[0] and not found[2]
 
 
 def words(node, lang):

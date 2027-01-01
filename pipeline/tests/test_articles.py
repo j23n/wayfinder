@@ -124,7 +124,9 @@ class Articles(unittest.TestCase):
                        listed("Książki", item("A. Author, A book, ISBN 978-2-07-028669-0")),
                        listed("Hamlets", item("Les Imberts", SITE + "Les_Imberts"), item("Fontanille")),
                        section("Today", paragraph("It has a page.", ), paragraph("It is old."), {"type": "paragraph", "value": "See this.", "links": [{"url": "https://example.org", "text": "this"}]}))
-        self.assertEqual([p["h"] for p in articles.text_of(page, "pl") if "h" in p], ["Hamlets", "Today"])
+        # Real text with one link to a page elsewhere
+        page["sections"].append(section("Museum", {"type": "paragraph", "value": "The museum celebrates a painter of the village, and opened in 1987.", "links": [{"url": "https://example.org/en", "text": "museum"}]}))
+        self.assertEqual([p["h"] for p in articles.text_of(page, "pl") if "h" in p], ["Hamlets", "Today", "Museum"])
 
     def test_starts_after_a_poem(self):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
