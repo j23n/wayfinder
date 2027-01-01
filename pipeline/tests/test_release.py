@@ -106,6 +106,11 @@ class Transit(Case):
             self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
             self.assertEqual(self.read("out", "west", feed + ".zip", "routes.txt")[1].split(",")[2], line)
 
+    def test_calls_romes_metro_as_its_signs_do(self):
+        for line, kind, name in (("MEA", 1, "A"), ("MEB1", 1, "B1"), ("MEA", 3, "MEA"), ("M1", 1, "M1")):
+            self.split("rome", [(line, [0.1, 0.2], [8])], kind=kind)
+            self.assertEqual(self.read("out", "west", "rome.zip", "routes.txt")[1].split(",")[2], name)
+
     def test_calls_a_train_by_its_company(self):
         self.split("de_DELFI", [("DRF", [0.1, 0.2], [8])], kind=106)
         agency = self.read("out", "west", "de_DELFI.zip", "agency.txt")[1].split(",")[1]

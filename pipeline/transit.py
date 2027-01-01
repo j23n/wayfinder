@@ -232,7 +232,9 @@ def called(name):
 
 
 def with_kind(line, route_type, feed):
-    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE."""
+    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE. Rome's calls the metro's line A MEA."""
+    if route_type in ("1", "400", "401", "402"):
+        return re.sub(r"^ME(?=[A-Z]\d?$)", "", line)
     return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
 
 
