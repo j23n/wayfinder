@@ -15,8 +15,13 @@ place is between two maps.
 
 A map should be about 100 MB to download. A larger region is split into parts, which have its name as their `region`, and
 the app lists them together. divide.py proposes the parts. Where CoMaps has no smaller borders, `provinces` names a part's provinces by their codes in
-ISO 3166-2, or Germany's districts as DE- and their official number. The osmium tool makes the file from a country's:
-`osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries.
+ISO 3166-2, or the districts of Germany, Austria and Switzerland as DE-, AT- or CH- and their official number. Each part
+has to be in one piece on land, or trips within it have no way. The osmium tool makes the file from a country's:
+`osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries. States and
+cantons are at admin_level=4, and Liechtenstein at 2.
+
+CoMaps' borders aren't always the countries'. `takes` names the provinces that a region gets whole, such as Zurich's canton,
+because CoMaps has its north in Germany, whose file has no roads there.
 """
 import json
 import os
@@ -29,6 +34,7 @@ TOWNS = os.path.join(os.path.dirname(HERE), "Kit/Sources/WayfinderKit/Resources/
 STEP = 0.003  # How much a border may move, in degrees: about 300 m
 ROUND = 0.0001  # Borders have four decimals, which are 10 m
 TINY = 1e-9  # Square degrees: about 10 m²
+DISTRICTS = (("DE-", "de:amtlicher_gemeindeschluessel"), ("AT-", "ref:at:gkz"), ("CH-", "ref:CH:bezirksnum"), ("CH-", "swisstopo:BEZIRKSNUM"))
 SLIVER = 1e-5  # Square degrees: about 8 hectares
 
 
@@ -68,7 +74,10 @@ def read(path):
 
 def code_of(tags):
     """A province's or a district's code, or None."""
-    return tags.get("ISO3166-2") or ("DE-" + tags["de:amtlicher_gemeindeschluessel"] if "de:amtlicher_gemeindeschluessel" in tags else None)
+    for key in ("ISO3166-2", "ISO3166-1"):  # Liechtenstein is a part like a canton
+        if key in tags:
+            return tags[key]
+    return next((country + tags[key] for country, key in DISTRICTS if key in tags), None)
 
 
 def provinces(path, codes):
@@ -188,12 +197,19 @@ def main():
     groups = {}
     for i, f in enumerate(features):
         groups.setdefault(tuple(f["properties"]["borders"]), []).append(i)
+    takes = {i: features[i]["properties"]["takes"] for i in new if "takes" in features[i]["properties"]}
+    codes = provinces(sys.argv[2], {c for i in new for k in groups[tuple(features[i]["properties"]["borders"])] for c in features[k]["properties"].get("provinces", [])} | {c for some in takes.values() for c in some})
+    for i, some in takes.items():
+        taken = unary_union([codes[c] for c in some])
+        from_comaps = [b.union(taken) if k == i else b.difference(taken) if b.intersects(taken) else b for k, b in enumerate(from_comaps)]
     borders = list(from_comaps)
-    codes = provinces(sys.argv[2], {c for i in new for k in groups[tuple(features[i]["properties"]["borders"])] for c in features[k]["properties"].get("provinces", [])})
     for same in groups.values():
         if set(same) & new and "provinces" in features[same[0]]["properties"]:
             for i, piece in zip(same, parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])):
                 borders[i] = piece
+        elif not set(same) & new and len(same) > 1:  # Parts that stay all have the whole region's shape in CoMaps
+            for i in same:
+                borders[i] = shape(features[i]["geometry"])
     # Only the new ones' surroundings matter
     near = sorted(new | {int(i) for i in STRtree(from_comaps).query([from_comaps[k] for k in new], "dwithin", distance=2 * STEP)[1]})
     land = unary_union([from_comaps[i] for i in near])
