@@ -101,17 +101,24 @@ struct LineView: View {
                 Circle().fill(.white).strokeBorder(Theme.ink, lineWidth: 2.5).frame(width: 14, height: 14)
             }
             .frame(width: 16)
-            Text(stop.name).font(.subheadline.weight(isFirst || isLast ? .semibold : .regular)).lineLimit(1)
+            Text(stop.name).font(.subheadline.weight(isFirst || isLast ? .semibold : .regular)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                ForEach(Array(stop.changes.prefix(4).enumerated()), id: \.offset) { LineBadge(line: $1) }
-                if stop.changes.count > 4 { Text("+\(stop.changes.count - 4)").font(.footnote).foregroundStyle(Theme.muted) }
+            if !stop.changes.isEmpty {
+                // As many signs as there is room for next to the name
+                ViewThatFits(in: .horizontal) { ForEach((0 ... min(4, stop.changes.count)).reversed(), id: \.self) { signs($0, of: stop.changes) } }
             }
-            .fixedSize()
         }
         .frame(height: 42)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+
+    private func signs(_ count: Int, of lines: [Journey.Line]) -> some View {
+        HStack(spacing: 4) {
+            ForEach(Array(lines.prefix(count).enumerated()), id: \.offset) { LineBadge(line: $1) }
+            if lines.count > count { Text("+\(lines.count - count)").font(.footnote).foregroundStyle(Theme.muted) }
+        }
+        .fixedSize()
     }
 }
 
