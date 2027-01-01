@@ -503,7 +503,7 @@ class Release(Case):
     def setUp(self):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.trails = "1", set(), [], "2026-12-30", ["trails.sqlite"]
-        self.crossings = True
+        self.crossings, self.behind = True, []
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
@@ -522,7 +522,7 @@ class Release(Case):
         path = os.path.join(folder, "manifest.json")
         date = json.load(open(path))["date"] if only else self.date
         info = {"format": build.FORMAT, "id": name, "name": r["name"], "country": "Italy", "bbox": r["bbox"], "border": build.lines(r["border"]), "date": date, "timetables": [], "timetables_from": "2026-12-31", "start": r["start"],
-                **({"crossings": {"points": [], "minutes": ""}} if self.crossings else {}),
+                **({"crossings": {"points": self.behind, "minutes": ""}} if self.crossings else {}),
                 "sizes": {part: build.size(os.path.join(folder, file)) for part, file in check.FILES.items() if os.path.exists(os.path.join(folder, file))}}
         json.dump(info, open(path, "w"))
         return type("Done", (), {"returncode": 0})
@@ -689,6 +689,12 @@ class Release(Case):
         self.crossings = False
         self.run_it()
         self.crossings = True
+        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
+
+    def test_maps_next_to_one_that_was_split_are_built_again(self):
+        self.behind = [["the old name of the south", 0, 0, 0.5, 0.5]]
+        self.run_it()
+        self.behind = [["east", 0, 0, 0.5, 1]]
         self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
 
     def test_makes_a_countrys_network_from_all_its_maps(self):

@@ -407,7 +407,15 @@ class Run:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or "crossings" not in best[r["id"]] or best[r["id"]].get("border") != build.lines(r["border"])
+        ids = {r["id"] for r in regions.load()} | {r["id"] for r in chosen}
+
+        def is_old(r):
+            info = best.get(r["id"])
+            if info is None or maps or info["date"] < oldest or "trails" not in info["sizes"] or "crossings" not in info or info.get("border") != build.lines(r["border"]):
+                return True
+            # Its roads lead into a map that is now several, or has another ID
+            return any(p[0] not in ids for p in info["crossings"]["points"])
+
         whole = [] if only_timetables or self.networks else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if not self.networks and r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
