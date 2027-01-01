@@ -83,10 +83,10 @@ struct GuidanceView: View {
 
     /// With a timetable, waiting for the next bus takes time too.
     private func left(_ guide: Guide) -> TimeInterval {
-        guide.trip.arrive.map { Units.seconds(from: model.clock, to: $0) } ?? guide.progress.secondsLeft
+        guide.arrival(at: model.clock).map { Units.seconds(from: model.clock, to: $0) } ?? guide.progress.secondsLeft
     }
 
-    private func arrival(_ guide: Guide) -> Date { guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
+    private func arrival(_ guide: Guide) -> Date { guide.arrival(at: model.clock) ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
 
     private func bar(_ guide: Guide) -> some View {
         GeometryReader { g in
@@ -148,7 +148,7 @@ struct Banner: View {
     let guide: Guide
 
     var body: some View {
-        if let moment = guide.moment(at: model.clock) { TransitBanner(moment: moment) } else { banner }
+        if let moment = guide.moment(at: model.clock) { TransitBanner(moment: moment, rides: guide.coming(at: model.clock).compactMap(\.ride)) } else { banner }
     }
 
     private var banner: some View {
@@ -253,6 +253,8 @@ struct Banner: View {
 private struct TransitBanner: View {
     @Environment(AppModel.self) private var model
     let moment: TransitMoment
+    /// The rides from now on, with the times to expect. They aren't the planned ones after a missed train.
+    let rides: [Ride]
 
     /// What is below the line.
     private enum More {
@@ -274,7 +276,7 @@ private struct TransitBanner: View {
                     RideBadge(line: ride.line, isLarge: true, isOnDark: true)
                     texts("Ride \(stops) \(stops == 1 ? "stop" : "stops")", "Get off at " + (ride.stops.last?.name ?? ""))
                 // What to do counts more here than how far it is
-                case .getOff(let ride, _): head(symbol: "figure.walk.departure", "Get off at the next stop", (ride.stops.last?.name ?? "") + ", " + clock(ride.end), isLast: true)
+                case .getOff(let ride, _): head(symbol: "figure.walk.departure", "Get off at the next stop", (ride.stops.last?.name ?? "") + ", " + clock((rides.first ?? ride).end), isLast: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -331,13 +333,13 @@ private struct TransitBanner: View {
     private var more: More? {
         func to(_ ride: Ride) -> String { ride.headsign.isEmpty ? "from " + (ride.stops.first?.name ?? "") : "towards " + ride.headsign }
         switch moment {
-        case .walk(_, _, _, let then): return then.map { .line($0, text: to($0)) }
-        case .change(let ride, _): return .line(ride, text: to(ride))
+        case .walk(_, _, _, let then): return then.map { .line(rides.first ?? $0, text: to($0)) }
+        case .change(let ride, _): return .line(rides.first ?? ride, text: to(ride))
         case .wait(let ride): return .text(ride.stops.first?.name ?? "", time: ride.departures(from: model.clock).prefix(3).map(clock).joined(separator: ", "))
-        case .ride(_, _, let next): return .text("Next: " + next.name, time: clock(next.time))
+        case .ride(let ride, _, let next): return .text("Next: " + next.name, time: clock(ride.stops.firstIndex(of: next).flatMap { rides.first?.stops[$0].time } ?? next.time))
         case .getOff(_, let then):
             switch then?.kind {
-            case .change(let ride): return .line(ride, text: "Then change to the " + ride.line.sign)
+            case .change(let ride): return .line(rides.dropFirst().first ?? ride, text: "Then change to the " + ride.line.sign)
             case .walk: return then.map { .text("Then walk " + Units.duration($0.seconds)) }
             case .ride, .stop, nil: return nil
             }
