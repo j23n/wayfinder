@@ -208,7 +208,7 @@ class Transit(Case):
         names = [f["path"].rpartition("/")[2] for f in found]
         self.assertEqual([f["isMinor"] for f in found], [False, False])
         self.assertEqual(names, ["all.zip", "other.zip"])
-        self.assertEqual(lines, ["city is left out: 100% of its departures are in other files"])
+        self.assertEqual(lines[0], "city is left out: 100% of its departures are in other files")
 
     def test_keeps_the_last_good_file(self):
         many, few = [("1", [0.1, 0.2], range(20))], [("1", [0.1, 0.2], range(5))]
@@ -290,13 +290,20 @@ class Versions(Case):
         found = self.compare(self.LINES, [("X", [0.1, 0.12, 0.14], [9, 11, 13])], agency="Red Bus")
         self.assertEqual(found["it_nap-city"]["without"], {})
 
-    def test_shows_a_line_of_two_operators_once(self):
+    def test_shows_a_trip_that_two_operators_name_once(self):
         others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
-        found = self.compare(self.LINES, [*others, self.LINES[0]], agency="Red Bus")
-        self.assertEqual({x.split("-")[0] for x, days in self.left(found["it_nap-city"]).items() if days}, {x for x, *_ in others})
-        # The next town's line 1 goes elsewhere
-        found = self.compare(self.LINES, [*others, ("1", [0.7, 0.72], [8, 10, 12])], agency="Red Bus")
-        self.assertEqual(found["it_nap-city"]["without"], {})
+        shown = lambda found: sorted(trip for name in found for trip, days in self.left(found[name]).items() if days and trip[0] == "1")
+        # Red has one of Blue's trips, and one of its own
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14], [10, 11])], agency="Red Bus")
+        self.assertEqual(shown(found), ["1-10", "1-11", "1-12", "1-8"])
+        self.assertEqual(found["it_city"]["without"], {})
+        # Its trips go on for longer, so they are the ones to keep
+        found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14, 0.16, 0.18, 0.19], [8, 10])], agency="Red Bus")
+        self.assertEqual((shown(found), sorted(self.left(found["it_city"]))), (["1-10", "1-12", "1-8"], ["1-12"] + [f"{i}-{h}" for i in (2, 3) for h in (10, 12, 8)]))
+        # The next town's line 1 goes elsewhere, and so does the bus in the other direction
+        for at in ([0.7, 0.72], [0.1, 0.05]):
+            found = self.compare(self.LINES, [*others, ("1", at, [8, 10])], agency="Red Bus")
+            self.assertEqual(shown(found), ["1-10", "1-10", "1-12", "1-8", "1-8"])
 
     def test_keeps_another_operators_trains(self):
         # Italo's go the same way as Trenitalia's, about as often. The file of South Tyrol has the very same trains

@@ -140,6 +140,7 @@ Transitous has a list of open timetables all over the world, and its volunteers 
 - Two files can have different versions of one network, such as Rome's own file and the one in Italy's catalog. `versions.py` compares where and how often they go on each day of a week. The trips come from the file that is good for longer, then from Transitous's. Trains of two operators are only the same when they leave at the same minutes. Lines, weekdays and single dates that only the other one has stay.
 - The lines on the map keep a point where they bend by 3 m. Operators record up to five times as many.
 - Two operators can share a line, and each file names another one, as with R15 from Osnabrück to Ibbenbüren. A line of the same name that goes the same way as often is shown once.
+- Two operators can share a line, and each file names another one, as with R15 from Osnabrück to Ibbenbüren. So two trips of a line with the same name are shown once when they leave at half of the shorter one's stops in the same minutes. Real doubles have nearly all of them, and others none.
 - Planes are left out, also people who offer a seat in their own car (types 1550 to 1599), and files that are wrong as a whole. `UNUSED` in `netex.py` names them.
 
 Not every operator has an open file. The report says for each region how many of OpenStreetMap's stops have no timetable, and in which towns most don't.
