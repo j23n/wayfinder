@@ -66,8 +66,10 @@ def build(feeds, area, out, work, run):
                 feed["expected"] = [e for e in feed["expected"] if base.get(e[5], 0) >> (datetime.date.fromisoformat(e[6]) - first).days & 1]
                 if not base:
                     continue
+            # transit.py has cut its files already, and a train that goes on behind the border would be lost
+            inside = [] if "day" in feed else ["--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}"]
             run(os.environ.get("GTFSCLEAN", "gtfsclean"), source, "--fix-zip", "--check-null-coords", "--fix", "--delete-orphans", "--min-shapes", "--remove-red-shapes",
-                "--drop-single-stop-trips", "--drop-too-fast-trips", "--complete-filtered-trips", "--bounding-box", f"{s},{w},{n},{e}", "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                "--drop-single-stop-trips", "--drop-too-fast-trips", *inside, "-o", path, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             left = trips(path)
             if "expected" in feed:
                 # gtfsclean drops a trip whose stops and times don't fit together. release.py looks at how many those are

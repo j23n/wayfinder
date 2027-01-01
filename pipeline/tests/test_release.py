@@ -101,6 +101,24 @@ class Transit(Case):
         self.split("bus", [("1", [0.1, 0.2], [8])], kind=715)
         self.assertEqual(self.read("out", "west", "bus.zip", "routes.txt")[1].split(",")[-1], "715")
 
+    def test_keeps_a_train_that_goes_on_behind_the_border(self):
+        """Austria's file has Munich to Bologna as three trips, and the last one is all in Italy."""
+        def trains(kind=2, block="7", go="09:30"):
+            path = gtfs(self.at("rail.zip"), [("1", [0.1, 1.5], [8]), ("2", [1.5, 5, 6], [9]), ("3", [5, 6], [9])], kind=kind)
+            with zipfile.ZipFile(path) as z:
+                files = {n: z.read(n).decode() for n in z.namelist()}
+            files["trips.txt"] = "\n".join(r + "," + ("block_id" if i == 0 else block if "1-8" in r or "2-9" in r else "") for i, r in enumerate(files["trips.txt"].strip().split("\n"))) + "\n"
+            files["stop_times.txt"] = files["stop_times.txt"].replace("2-9,09:00:00,09:00:00", f"2-9,{go}:00,{go}:00").replace("1-8,08:10:00,08:10:00", "1-8,09:10:00,09:10:00")
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in files.items():
+                    z.writestr(n, text)
+            shutil.rmtree(self.at("out"), ignore_errors=True)
+            transit.split(path, "rail", [WEST, EAST], self.at("out"), TODAY)
+            return [r.split(",")[2] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
+        self.assertEqual(trains(), ["1-8", "2-9"])
+        # Not a bus that goes on as another line, another train, or one that leaves much later
+        self.assertEqual((trains(kind=3), trains(block=""), trains(go="09:50")), (["1-8"], ["1-8"], ["1-8"]))
+
     def test_says_which_kind_of_train_it_is(self):
         for kind, feed, line in ((101, "de_DELFI", "ICE 25"), (102, "de_DELFI", "IC 25"), (106, "de_DELFI", "25"), (101, "it_Italo", "25")):
             self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
