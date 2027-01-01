@@ -27,6 +27,7 @@ What the maps are made from stays in `~/wayfinder-data`, outside of the clones, 
 | `pictures.sqlite` | The pictures of places, and what Wikidata says about them | After 180 days, each on its own |
 | `qrank.csv.gz` | How often people read about a place | After 30 days |
 | `comaps/` | CoMaps' borders, for `regions.py`. They are put there by hand | Never |
+| `divisions-regions/` | The districts and provinces cut out of OpenStreetMap's files, for `regions.py`. They are put there by hand | Never |
 | `world/`, `divisions/` | What `world.py` and `towns.py` read | Never |
 
 An older clone may still have some of it in `.build`. Then the pipeline stops and says what to move. Another file from OpenStreetMap, such as one from a faster server, can take the place of one in `osm/`, with the same name.
