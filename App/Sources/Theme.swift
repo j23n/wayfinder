@@ -19,6 +19,31 @@ enum Theme {
     static let star = Color(red: 0xe0 / 255, green: 0xa1 / 255, blue: 0x00 / 255)
 
     static let accentHex = "B3126B"
+    static let inkHex = "14202B"
+
+    /// A kind of trail. The same as its layer in Resources/Style/style.json.
+    static func trailHex(_ kind: Trail.Kind) -> String {
+        switch kind {
+        case .hiking: "D9540B"
+        case .biking: "7A3FC4"
+        case .mountainBiking: "A8326F"
+        }
+    }
+
+    /// The ways and surfaces of a trail.
+    static func trailWayHex(_ way: String) -> String {
+        switch way {
+        case "path": "B7791F"
+        case "mountain": "C92A2A"
+        case "alpine": "1C4FD8"
+        case "track": "6F7F3A"
+        case "cycleway", "paved": "1F7A4D"
+        case "quiet": "8FA0AD"
+        case "road": "5C6670"
+        case "unpaved": "C98A3A"
+        default: "C9C6BE"
+        }
+    }
 
     static func pin(_ color: PinColor) -> Color { Color(hex: color.hex) }
 

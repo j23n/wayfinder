@@ -305,7 +305,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -350,19 +350,21 @@ private struct TransferView: View {
             }
             Section {
                 Button("Import places…") { isImporting = true }.foregroundStyle(Theme.transit)
-                if !model.store.saved.all.isEmpty { ShareLink("Export places", item: Export(saved: model.store.saved), preview: SharePreview("Wayfinder places")).labelStyle(.titleOnly).foregroundStyle(Theme.transit) }
-            } footer: { Text("Reads GeoJSON and KML, from this app and others.") }
+                if !model.store.saved.isEmpty { ShareLink("Export places", item: Export(saved: model.store.saved), preview: SharePreview("Wayfinder places")).labelStyle(.titleOnly).foregroundStyle(Theme.transit) }
+            } footer: { Text("Reads GeoJSON and KML, from this app and others, and GPX files with a trail.") }
         }
         .foregroundStyle(Theme.ink)
         .navigationTitle("Import and export")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, .xml, UTType(filenameExtension: "geojson") ?? .json, UTType(filenameExtension: "kml") ?? .xml]) { result in
+        .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json, .xml, .gpx, UTType(filenameExtension: "geojson") ?? .json, UTType(filenameExtension: "kml") ?? .xml]) { result in
             guard case .success(let url) = result else { return }
+            // Its trails show on the map first
+            if url.pathExtension.lowercased() == "gpx" { Task { await model.open(file: url) }; return }
             let open = url.startAccessingSecurityScopedResource()
             defer { if open { url.stopAccessingSecurityScopedResource() } }
             do {
                 let new = try model.store.saved.add(from: Data(contentsOf: url))
-                message = new == 1 ? "1 place added" : "\(new) places added"
+                message = "\(new) added"
             } catch { message = "There are no places in this file." }
         }
         .alert(message, isPresented: .init(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) { Button("OK") {} }
@@ -404,6 +406,7 @@ private struct AboutView: View {
                 LabeledContent("License", value: "ODbL 1.0")
                 if let url = URL(string: "https://mangrove.reviews") { Link("Reviews and pictures by their authors, from Mangrove, CC BY 4.0 unless a review says otherwise", destination: url) }
                 if let url = URL(string: "https://cartes.app") { Link("Reviews and pictures by their authors, from cartes.app and Wayfinder, ODbL 1.0", destination: url) }
+                if let url = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/") { Link("Articles from Wikipedia by their authors, shortened, CC BY-SA 4.0. Each has a link to the whole article", destination: url) }
                 if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with data from Microsoft, ODbL 1.0, and Esri Community Maps, LINZ and geoBoundaries, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }

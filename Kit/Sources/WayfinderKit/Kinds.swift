@@ -30,7 +30,7 @@ public struct Kind: Decodable, Hashable, Sendable, Identifiable {
     /// Settlements, streets and points that aren't in kinds.json, since nobody searches for them by kind.
     private static let others: [Kind] = [
         ("place:city", "City", "building.2"), ("place:town", "Town", "building.2"), ("place:village", "Village", "house"),
-        ("place:suburb", "District", "building.2"), ("place:quarter", "District", "building.2"),
+        ("place:borough", "District", "building.2"), ("place:suburb", "District", "building.2"), ("place:quarter", "District", "building.2"),
         ("place:neighbourhood", "Neighbourhood", "building.2"), ("place:hamlet", "Hamlet", "house"),
         ("place:locality", "Locality", "mappin"), ("place:square", "Square", "square.dashed"),
         ("street", "Street", "road.lanes"), ("address", "Address", "mappin"), ("point", "Point on the map", "mappin"),

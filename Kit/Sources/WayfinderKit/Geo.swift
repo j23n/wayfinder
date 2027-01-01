@@ -24,6 +24,11 @@ public struct Coordinate: Codable, Hashable, Sendable {
         return degrees < 0 ? degrees + 360 : degrees
     }
 
+    /// "northeast", for the direction to another point.
+    public func compass(to other: Coordinate) -> String {
+        ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Int((bearing(to: other) / 45).rounded()) % 8]
+    }
+
     /// Where a straight line of so many meters in a compass direction ends.
     public func moved(_ meters: Double, bearing: Double) -> Coordinate {
         let r = bearing * .pi / 180

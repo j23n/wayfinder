@@ -12,6 +12,7 @@ struct PanelView: View {
             case .home: HomeView()
             case .layers: LayersView()
             case .place(let place): PlaceView(place: model.community.fixed(place)).id(place.id)
+            case .article(let place): ArticleView(place: place).id(place.id)
             case .directions: DirectionsView()
             case .choose(let spot): ChooseView(spot: spot)
             case .pickOnMap(let spot): PickView(spot: spot)
@@ -20,6 +21,9 @@ struct PanelView: View {
             case .edit(let place): FixView(place: place)
             case .list(let id): ListView(id: id).id(id)
             case .editList(let id): EditListView(id: id)
+            case .trail(let trail): TrailView(trail: trail).id(trail.id)
+            case .trails(let trails): TrailsHereView(trails: trails)
+            case .addTrails(let trails, let file): AddTrailsView(trails: trails, file: file)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -28,7 +32,7 @@ struct PanelView: View {
         .fullScreenCover(isPresented: $model.showsSettings) {
             SettingsView().environment(model).preferredColorScheme(.light).tint(Theme.accent)
         }
-        .sheet(item: $model.editsSaved) { SavedPlaceView(place: $0).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
+        .sheet(item: $model.editsSaved) { SavedItemView(item: $0).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
     }
 }
 

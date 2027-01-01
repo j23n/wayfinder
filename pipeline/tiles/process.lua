@@ -42,18 +42,29 @@ local function first(table)
   end
 end
 
-local function kind()
+local function kind_in(keys, rules, any)
   local best
-  for _, key in ipairs(KIND_KEYS) do
+  for _, key in ipairs(keys) do
     local v = Find(key)
-    if v ~= "" then
-      for one in string.gmatch(v, "[^;]+") do
-        local k = KIND_RULES[key .. "=" .. one]
+    if v ~= "" and v ~= "no" then
+      for one in string.gmatch(any and "*" or v, "[^;]+") do
+        local k = rules[key .. "=" .. one]
         if k and (not best or k.order < best.order) then best = k end
       end
     end
   end
   return best
+end
+
+-- The same as notable_kind in places.py: what only counts with a name and an article
+local function notable()
+  if Find("name") == "" or (Find("wikidata") == "" and Find("wikipedia") == "") then return nil end
+  if (Find("office") ~= "" or Find("shop") ~= "") and Find("historic") == "" and Find("tourism") == "" then return nil end
+  return kind_in(NOTABLE_KEYS, NOTABLE_RULES) or kind_in(NOTABLE_KEYS, NOTABLE_RULES, true)
+end
+
+local function kind()
+  return kind_in(KIND_KEYS, KIND_RULES) or notable()
 end
 
 local function poi(prefix)
@@ -62,6 +73,8 @@ local function poi(prefix)
   local name = Find("name")
   if name == "" and not k.nameless then return end
   if Find("access") == "private" or Find("access") == "no" then return end
+  -- Bologna's porticoes are protected too, in many small pieces
+  if k.id == "reserve" and prefix ~= "n" and Area() < 50000 then return end
   local rank = k.rank
   if Find("wikidata") ~= "" then rank = rank - 1 end
   LayerAsCentroid("poi")
@@ -111,7 +124,7 @@ function relation_scan_function()
   if Find("type") ~= "route" then return end
   local r = Find("route")
   if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "bicycle"
-    or r == "hiking" or r == "foot" then Accept() end
+    or r == "hiking" or r == "foot" or r == "mtb" then Accept() end
 end
 
 -- Hiking routes, from those that cross countries to local ones, and the zoom from which each is on the map
@@ -140,8 +153,8 @@ function way_function()
   local highway, waterway, railway = Find("highway"), Find("waterway"), Find("railway")
   local closed = IsClosed()
 
-  -- Bus, tram, train, cycle and hiking routes that use this way
-  local refs, mode, order, cycle, hike, hikes = {}, nil, 9, nil, nil, {}
+  -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
+  local refs, mode, order, cycle, mtb, hike, hikes = {}, nil, 9, nil, nil, nil, {}
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -149,6 +162,8 @@ function way_function()
     local r = FindInRelation("route")
     if r == "bicycle" then
       cycle = cycle or (FindInRelation("ref") ~= "" and FindInRelation("ref") or FindInRelation("name"))
+    elseif r == "mtb" then
+      mtb = mtb or (FindInRelation("ref") ~= "" and FindInRelation("ref") or FindInRelation("name"))
     elseif r == "hiking" or r == "foot" then
       local rank = HIKE[FindInRelation("network")] or 4
       hike = math.min(hike or 4, rank)
@@ -175,6 +190,12 @@ function way_function()
     Attribute("class", "route")
     if cycle ~= "" then Attribute("ref", cycle) end
     MinZoom(9)
+  end
+  if mtb and highway ~= "" then
+    Layer("cycle", false)
+    Attribute("class", "mtb")
+    if mtb ~= "" then Attribute("ref", mtb) end
+    MinZoom(11)
   end
 
   if hike and highway ~= "" then
@@ -245,6 +266,8 @@ function way_function()
     if Find("name") ~= "" and a > 20000 then
       LayerAsCentroid("place"); Attribute("class", "lake"); Attribute("name", Find("name")); AttributeNumeric("rank", 6); AttributeNumeric("people", 0); MinZoom(12)
     end
+    -- The basin of a fountain, or a lake to swim in
+    if kind_in(KIND_KEYS, KIND_RULES) then poi(Find("type") == "multipolygon" and "r" or "w") end
     return
   end
 

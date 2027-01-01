@@ -3,14 +3,18 @@
 // The settings are the area's box and the meters of a degree each way, on one line, and then one of these on each line:
 //   border <the area's shape as WKB in hex>
 //   rule <key>=<value>      what makes something a place, from kinds.json
+//   notable <key>=<value>   the same for something with a name and an article on Wikipedia or an entry in Wikidata. The value
+//                           can be *
+//   town <value>            what makes a `place` a town
 //   area <key>              an area without any of these isn't read, so that plain houses are left out
 //   relation <key>          the same for areas that are drawn as relations
 //
 // A row ends with 0x1E and its fields are separated by 0x1F, which OpenStreetMap's text can't have:
 //   P  ID, square meters, longitude, latitude, flags, town, then each tag's key and value
 //   N  street, house number, given town, longitude, latitude, 0, town
-//   S  street, meters, kind of road, longitude, latitude, 0, town
-//   T  ID, longitude, latitude, 0, town, then the tags of a town
+//   S  street, meters, kind of road, longitude, latitude, 0, town, then its wikidata, wikipedia and bridge
+//   T  ID, longitude, latitude, 0, town, then the tags of a town, a district or a square
+//   L  ID, meters, longitude, latitude, 0, town, then the tags of a notable line, such as a river's or a bridge's
 // The flags are those in places.py.
 #include <osmium/area/assembler.hpp>
 #include <osmium/area/multipolygon_manager.hpp>
@@ -38,17 +42,19 @@ static double W, S, E, N, KX, KY;
 static GEOSContextHandle_t G;
 template <class T> static T* must(T* x) { if (!x) throw runtime_error("GEOS can't work with a shape"); return x; }
 static const GEOSPreparedGeometry* border = nullptr;
-static unordered_map<string, unordered_set<string>> rules;  // key -> values
+typedef unordered_map<string, unordered_set<string>> Rules;  // key -> values
+static Rules rules, notable;
+static unordered_set<string> town_values;
 
 static bool inside(double lon, double lat) { return W <= lon && lon <= E && S <= lat && lat <= N && (!border || GEOSPreparedContainsXY_r(G, border, lon, lat) == 1); }
 static const char* tag(const osmium::TagList& t, const char* k) { const char* v = t.get_value_by_key(k); return v ? v : ""; }
 static bool is(const char* v, initializer_list<const char*> of) { for (auto x : of) if (!strcmp(v, x)) return true; return false; }
-static bool kind(const osmium::TagList& t) {
-    if (!strcmp(tag(t, "disused"), "yes") || !strcmp(tag(t, "abandoned"), "yes")) return false;
+static bool fits(const osmium::TagList& t, const Rules& rules) {
     for (const auto& x : t) {
         auto r = rules.find(x.key());
         if (r == rules.end()) continue;
         string v = x.value();
+        if (r->second.count("*") && v != "no") return true;
         for (size_t a = 0; a <= v.size();) {
             size_t b = v.find(';', a); if (b == string::npos) b = v.size();
             size_t i = a, j = b; while (i < j && isspace((unsigned char)v[i])) i++; while (j > i && isspace((unsigned char)v[j - 1])) j--;
@@ -58,6 +64,13 @@ static bool kind(const osmium::TagList& t) {
     }
     return false;
 }
+static bool has_article(const osmium::TagList& t) { return *tag(t, "wikidata") || *tag(t, "wikipedia"); }
+static bool is_notable(const osmium::TagList& t) { return *tag(t, "name") && has_article(t) && fits(t, notable); }
+static bool kind(const osmium::TagList& t) {
+    if (!strcmp(tag(t, "disused"), "yes") || !strcmp(tag(t, "abandoned"), "yes")) return false;
+    return fits(t, rules) || is_notable(t);
+}
+static bool town(const osmium::TagList& t) { return *tag(t, "name") && town_values.count(tag(t, "place")); }
 
 struct Shapes {  // Finds shapes near a point
     vector<GEOSGeometry*> all; vector<const GEOSPreparedGeometry*> ready; GEOSSTRtree* tree = nullptr;
@@ -82,6 +95,7 @@ struct Row { char type; string head, tail; double lon, lat; };
 static vector<Row> rows;
 
 static string num(double v) { char b[32]; snprintf(b, sizeof b, "%.17g", v); return b; }
+static string field(const char* k, const char* v) { return string("\x1f") + k + '\x1f' + v; }
 static string all(const osmium::TagList& t) { string s; for (const auto& x : t) { s += '\x1f'; s += x.key(); s += '\x1f'; s += x.value(); } return s; }
 static void add(const string& osm, const osmium::TagList& t, double lon, double lat, double size, bool is_kind) {
     bool number = *tag(t, "addr:housenumber") && *tag(t, "addr:street");
@@ -93,6 +107,18 @@ static GEOSGeometry* moved(const GEOSGeometry* g) {
     return GEOSGeom_transformXY_r(G, g, [](double* x, double* y, void*) { *x = (*x - W) * KX; *y = (*y - S) * KY; return 1; }, nullptr);
 }
 
+// A river's article is often only on the relation that holds all of it
+struct Rivers : osmium::handler::Handler {
+    unordered_map<osmium::object_id_type, string> articles;  // way -> tags
+    void relation(const osmium::Relation& o) {
+        const auto& t = o.tags();
+        if (strcmp(tag(t, "type"), "waterway") || !has_article(t)) return;
+        string s; for (auto k : {"wikidata", "wikipedia"}) if (*tag(t, k)) s += field(k, tag(t, k));
+        for (const auto& m : o.members()) if (m.type() == osmium::item_type::way) articles.emplace(m.ref(), s);
+    }
+};
+static Rivers rivers;
+
 struct Main : osmium::handler::Handler {
     void node(const osmium::Node& o) {
         const auto& t = o.tags(); if (t.empty()) return;
@@ -101,7 +127,7 @@ struct Main : osmium::handler::Handler {
         add(id, t, lon, lat, 0, kind(t));
         if (!strcmp(tag(t, "tourism"), "viewpoint")) views.all.push_back(GEOSGeom_createPointFromXY_r(G, (lon - W) * KX, (lat - S) * KY));
         const char* p = tag(t, "place");
-        if (*tag(t, "name") && is(p, {"city", "town", "village", "suburb", "quarter", "neighbourhood", "hamlet", "locality", "square"}) && inside(lon, lat)) {
+        if (town(t) && inside(lon, lat)) {
             rows.push_back({'T', id, all(t), lon, lat});
             if (is(p, {"city", "town", "village"})) big.push_back({tag(t, "name"), lon, lat});
         }
@@ -112,7 +138,10 @@ struct Main : osmium::handler::Handler {
         bool river = is(ww, {"river", "canal"}) && !is(tag(t, "tunnel"), {"yes", "culvert"});
         bool noisy = is(hw, {"motorway", "trunk", "primary", "secondary", "motorway_link", "trunk_link", "primary_link"});
         bool street = *hw && *name && !is(hw, {"proposed", "construction", "platform"});
-        if (!river && !noisy && !street) return;
+        // What is drawn as an outline is in Areas. A railway's bridges have the whole line's article
+        auto whole = *ww && !has_article(t) ? rivers.articles.find(o.id()) : rivers.articles.end();
+        bool known = !o.is_closed() && *name && !t.has_key("railway") && fits(t, notable) && (has_article(t) || whole != rivers.articles.end());
+        if (!river && !noisy && !street && !known) return;
         vector<osmium::Location> p; for (const auto& n : o.nodes()) if (n.location().valid()) p.push_back(n.location());
         if (p.size() < 2) return;
         auto line = [&] {
@@ -123,9 +152,11 @@ struct Main : osmium::handler::Handler {
         if (river) water.all.push_back(line());
         if (noisy) loud.all.push_back(line());
         auto mid = p[p.size() / 2];
-        if (street && inside(mid.lon(), mid.lat())) {
+        if ((street || known) && inside(mid.lon(), mid.lat())) {
             auto* g = line(); double length; GEOSLength_r(G, g, &length); GEOSGeom_destroy_r(G, g);
-            rows.push_back({'S', string(name) + '\x1f' + num(length) + '\x1f' + hw, "", mid.lon(), mid.lat()});
+            string article; for (auto k : {"wikidata", "wikipedia", "bridge"}) if (*tag(t, k)) article += field(k, tag(t, k));
+            if (street) rows.push_back({'S', string(name) + '\x1f' + num(length) + '\x1f' + hw, article, mid.lon(), mid.lat()});
+            if (known) rows.push_back({'L', "w" + to_string(o.id()) + '\x1f' + num(length), all(t) + (whole != rivers.articles.end() ? whole->second : ""), mid.lon(), mid.lat()});
         }
     }
 };
@@ -139,7 +170,7 @@ struct Areas : osmium::handler::Handler {
         bool wet = is(nat, {"water", "beach"}) || !strcmp(tag(t, "waterway"), "riverbank");
         bool green = is(leis, {"park", "garden", "nature_reserve"}) || is(land, {"forest", "recreation_ground", "village_green"}) || !strcmp(nat, "wood");
         bool admin = !strcmp(tag(t, "boundary"), "administrative") && !strcmp(tag(t, "admin_level"), "8");
-        bool is_kind = kind(t), wanted = is_kind || t.has_key("addr:housenumber");
+        bool is_kind = kind(t), is_town = town(t), wanted = is_kind || is_town || t.has_key("addr:housenumber");
         if (!wet && !green && !admin && !wanted) return;
         string wkb; try { wkb = factory.create_multipolygon(o); } catch (const osmium::geometry_error&) { return; }
         auto* g = GEOSWKBReader_read_r(G, reader, (const unsigned char*)wkb.data(), wkb.size());
@@ -148,9 +179,11 @@ struct Areas : osmium::handler::Handler {
         if (wet && size > 400) water.all.push_back(GEOSTopologyPreserveSimplify_r(G, m, 3));
         if (green && size > 1500) parks.all.push_back(GEOSTopologyPreserveSimplify_r(G, m, 3));
         if (admin) { communes.all.push_back(GEOSGeom_clone_r(G, m)); commune_names.push_back(tag(t, "name")); }
-        if (wanted && !(!strcmp(nat, "water") && (!*tag(t, "name") || size < 5000))) {
+        if (wanted && !(!strcmp(nat, "water") && !*tag(t, "name"))) {
             auto* c = must(GEOSPointOnSurface_r(G, g)); double x, y; GEOSGeomGetX_r(G, c, &x); GEOSGeomGetY_r(G, c, &y); GEOSGeom_destroy_r(G, c);
-            add((o.from_way() ? "w" : "r") + to_string(o.orig_id()), t, x, y, size, is_kind);
+            string id = (o.from_way() ? "w" : "r") + to_string(o.orig_id());
+            add(id, t, x, y, size, is_kind);
+            if (is_town && inside(x, y)) rows.push_back({'T', id, all(t), x, y});
         }
         GEOSGeom_destroy_r(G, m); GEOSGeom_destroy_r(G, g);
     }
@@ -166,7 +199,8 @@ int main(int count, char** argv) try {
     while (getline(in, line)) {
         size_t a = line.find(' '); what = line.substr(0, a); string rest = line.substr(a + 1);
         if (what == "border") { auto* r = GEOSWKBReader_create_r(G); border = must(GEOSPrepare_r(G, must(GEOSWKBReader_readHEX_r(G, r, (const unsigned char*)rest.data(), rest.size())))); }
-        else if (what == "rule") { size_t b = rest.find('='); rules[rest.substr(0, b)].insert(rest.substr(b + 1)); }
+        else if (what == "rule" || what == "notable") { size_t b = rest.find('='); (what == "rule" ? rules : notable)[rest.substr(0, b)].insert(rest.substr(b + 1)); }
+        else if (what == "town") town_values.insert(rest);
         else if (what == "area") filter.add_rule(true, rest);
         else if (what == "relation") areas.relation_keys.push_back(rest);
     }
@@ -175,6 +209,7 @@ int main(int count, char** argv) try {
     osmium::io::File file{argv[1]};
     osmium::area::MultipolygonManager<osmium::area::Assembler> manager{osmium::area::AssemblerConfig{}, filter};
     osmium::relations::read_relations(file, manager);
+    { osmium::io::Reader reader{file, osmium::osm_entity_bits::relation, osmium::io::read_meta::no}; osmium::apply(reader, rivers); reader.close(); }
     osmium::index::map::SparseMemArray<osmium::unsigned_object_id_type, osmium::Location> index;
     osmium::handler::NodeLocationsForWays<decltype(index)> locations{index}; locations.ignore_errors();
     osmium::io::Reader reader{file, osmium::io::read_meta::no};

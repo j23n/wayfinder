@@ -5,6 +5,7 @@
     pipeline/build.py gordes --osm file.osm.pbf   uses one you have
     pipeline/build.py gordes --only map places    rebuilds some parts
     pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
+    pipeline/build.py gordes --only articles      nor does this
 
 The areas are in areas.json and regions.geojson. release.py builds the regions, and finds their timetables.
 """
@@ -24,8 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 FORMAT = 4  # Pack.swift has the newest that the app can read
-PARTS = ["map", "directions", "places", "timetable"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable"}
+PARTS = ["map", "directions", "places", "trails", "timetable", "articles"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
 
 
 def run(*cmd, **kw):
@@ -110,32 +111,39 @@ def cut(src, wanted, margin=0.03):
 def kinds_lua(path):
     kinds = json.load(open(os.path.join(ROOT, "Kit/Sources/WayfinderKit/Resources/kinds.json")))
     from places import NAMELESS_OK
-    skip = {"bench", "water"}
-    lines, keys = [], []
+    # A river, a canal and a coast have their names on the map already
+    skip = {"bench", "water", "river", "canal", "coast"}
+    tables = {"match": ({}, []), "notable": ({}, [])}  # The keys of each, in order, and the rules
     for i, k in enumerate(kinds):
         if k["id"] in skip:
             continue
-        for rule in k["match"]:
-            key = rule.split("=")[0]
-            keys.append(key) if key not in keys else None
-            lines.append(f'["{rule}"]={{id="{k["id"]}",group="{k["group"]}",rank={k["rank"]},order={i},nameless={"true" if k["id"] in NAMELESS_OK else "false"}}}')
+        for field, (keys, lines) in tables.items():
+            for rule in k.get(field, []):
+                keys[rule.split("=")[0]] = True
+                lines.append(f'["{rule}"]={{id="{k["id"]}",group="{k["group"]}",rank={k["rank"]},order={i},nameless={"true" if k["id"] in NAMELESS_OK else "false"}}}')
     with open(path, "w") as f:
-        f.write("KIND_KEYS={" + ",".join(f'"{k}"' for k in keys) + "}\nKIND_RULES={" + ",\n".join(lines) + "}\n")
+        for name, (keys, lines) in zip(("KIND", "NOTABLE"), tables.values()):
+            f.write(f"{name}_KEYS={{" + ",".join(f'"{k}"' for k in keys) + f"}}\n{name}_RULES={{" + ",\n".join(lines) + "}\n")
+
+
+def height(lat, lon, work):
+    """The file with the heights of one degree. All areas share the folder."""
+    row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
+    name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
+    path = os.path.join(os.path.dirname(work), "heights", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", path)
 
 
 def heights(area, work):
-    """The heights around an area, as files of one degree each. All areas share the folder."""
-    folder = os.path.join(os.path.dirname(work), "heights")
+    """The heights around an area, as files of one degree each."""
     w, s, e, n = area["bbox"]
     m = 0.1
     files = []
     for lat in range(math.floor(s - m), math.floor(n + m) + 1):
         for lon in range(math.floor(w - m), math.floor(e + m) + 1):
-            row = f"{'N' if lat >= 0 else 'S'}{abs(lat):02d}"
-            name = f"{row}/{row}{'E' if lon >= 0 else 'W'}{abs(lon):03d}.hgt.gz"
-            os.makedirs(os.path.join(folder, row), exist_ok=True)
-            files.append(fetch(f"https://elevation-tiles-prod.s3.amazonaws.com/skadi/{name}", os.path.join(folder, name)))
-    return folder, files
+            files.append(height(lat, lon, work))
+    return os.path.join(os.path.dirname(work), "heights"), files
 
 
 def contours(area, work):
@@ -248,6 +256,7 @@ def main():
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
+    p.add_argument("--stored-articles", action="store_true", help="takes the articles that were fetched before, and doesn't sign in for more")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
@@ -256,7 +265,7 @@ def main():
     work, out = os.path.join(a.work, a.area), os.path.join(a.out, a.area)
     os.makedirs(work, exist_ok=True)
     os.makedirs(out, exist_ok=True)
-    from_osm = set(a.only) != {"timetable"}
+    from_osm = bool(set(a.only) - {"timetable", "articles"})
     if from_osm:
         src = osm = a.osm or fetch(area["osm"], os.path.join(work, "source.osm.pbf"))
         if not a.is_cut:
@@ -271,6 +280,12 @@ def main():
     if "places" in a.only:
         import places
         places.build(osm, area, path("places"))
+    if "trails" in a.only:
+        import trails
+        trails.build(osm, area, path("trails"), lambda lat, lon: height(lat, lon, work))
+    if "articles" in a.only:
+        import articles
+        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles)
     ends = None
     if "timetable" in a.only:
         import timetable

@@ -6,11 +6,12 @@
     pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
     pipeline/release.py --timetables             never builds a new map
     pipeline/release.py --maps                   builds every map again, however new it is
+    pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
 
 1. It looks at what is published. A map that is missing or older than 30 days is built again from OpenStreetMap.
-   Geofabrik (https://download.geofabrik.de) has the files, one for each country.
+   Geofabrik (https://download.geofabrik.de) has the files, one for each country. articles.py gets the Wikipedia articles.
 2. transit.py gets the operators' files from Transitous and cuts them up. A region with other files than last time gets
    a new timetable. For that, its map isn't built again.
 3. check.py compares each result with the published map. One with a problem is held back, and the others go on.
@@ -34,6 +35,7 @@ import threading
 import time
 import traceback
 
+import articles
 import build
 import check
 import native
@@ -58,9 +60,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
+        self.stored_articles = stored_articles
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -177,6 +180,18 @@ class Run:
         for x in names:
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
 
+    def read_up(self, country, wanted):
+        """Gets the articles about a country's places. Before the first map, so that they can link to each other."""
+        wanted = [r for r in wanted if os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
+        if not wanted or self.stored_articles:
+            return
+        try:
+            ids = set().union(*(articles.ids_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted))
+            with articles.Store() as store:
+                articles.refresh(store, ids, articles.languages(country), self.today, say=self.say)
+        except Exception as e:
+            self.say(f"{country}: some articles are missing or old. {e}", look=True)
+
     def sources(self, r, spots):
         """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
         folder, notes = self.at("split", r["id"]), []
@@ -228,6 +243,8 @@ class Run:
                 shutil.rmtree(new, ignore_errors=True)
             self.write(f"maps/{name}.feeds.json", feeds)
             args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
+            # The country's are there by now, or there was a reason
+            args.append("--stored-articles")
             if again:
                 args += ["--only", "timetable"]
             elif whole:
@@ -293,7 +310,8 @@ class Run:
             db.execute("CREATE TABLE tiles(zoom_level, tile_column, tile_row, tile_data)")
             db.commit()
             db.close()
-        open(os.path.join(folder, "routing.tar"), "a").close()
+        for name in ("routing.tar", "trails.sqlite"):
+            open(os.path.join(folder, name), "a").close()
 
     def unstub(self, new, old):
         """Leaves only what changed, and the manifest of the whole map."""
@@ -302,7 +320,7 @@ class Run:
         info["sizes"] = {**{k: v for k, v in before["sizes"].items() if k != "timetable"}, **{k: v for k, v in info["sizes"].items() if k == "timetable"}}
         with open(path, "w") as f:
             json.dump(info, f, ensure_ascii=False, indent=2)
-        for name in ("map.mbtiles", "places.sqlite", "routing.tar"):
+        for name in ("map.mbtiles", "places.sqlite", "routing.tar", "trails.sqlite"):
             os.remove(os.path.join(new, name))
 
     # All of them
@@ -315,7 +333,7 @@ class Run:
             if m["info"]["format"] == build.FORMAT:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
-        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or best[r["id"]].get("border") != build.lines(r["border"])
+        is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or best[r["id"]].get("border") != build.lines(r["border"])
         whole = [] if only_timetables else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
         rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
@@ -341,6 +359,7 @@ class Run:
             for country in sorted({r["country"] for r in whole}):
                 here = [r for r in whole if r["country"] == country]
                 self.cut([r for r in here if not self.is_built(r)])
+                self.read_up(country, [r for r in here if not self.is_built(r)])
                 # The largest first, so that none is left for the end
                 size = lambda r: os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
                 list(pool.map(lambda r: one(r, True), sorted(here, key=size, reverse=True)))
@@ -386,6 +405,7 @@ def main():
     kind.add_argument("--timetables", action="store_true", help="only new timetables")
     kind.add_argument("--maps", action="store_true", help="build every map again")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions or operators' files to take in spite of their problems")
+    p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help=f"how many cores to use. It builds as many maps at once, as long as there are {MEMORY // 10 ** 9} GB of memory for each")
     p.add_argument("--work", default=os.path.join(ROOT, ".build/release"))
@@ -405,7 +425,7 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory())
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     try:

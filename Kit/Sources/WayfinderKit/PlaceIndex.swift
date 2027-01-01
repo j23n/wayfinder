@@ -53,6 +53,11 @@ public final class PlaceIndex: Sendable {
         (try? db.rows("SELECT \(Self.columns) FROM place p WHERE osm=?", [.text(id)], Self.place))?.first
     }
 
+    /// The place that an entry in Wikidata is about. Older maps don't know.
+    public func place(article id: String) -> Place? {
+        (try? db.rows("SELECT \(Self.columns) FROM article a JOIN place p ON p.id=a.place WHERE a.wikidata=?", [.text(id)], Self.place))?.first
+    }
+
     /// What is at a point: the street it's on, or the closest town.
     public func near(_ c: Coordinate) -> Place? {
         let d = 0.004
@@ -64,6 +69,24 @@ public final class PlaceIndex: Sendable {
     public func places(ofKinds kinds: [String]) -> [Place] {
         let marks = kinds.map { _ in "?" }.joined(separator: ",")
         return (try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN (\(marks))", kinds.map { .text($0) }, Self.place)) ?? []
+    }
+
+    /// The places of some kinds next to a trail, in the order that the trail passes them.
+    ///
+    /// - Parameter apart: places of one kind without a name that are closer together than this count once, such as the tables of a picnic site.
+    public func places(ofKinds kinds: [String], along line: TrailLine, within meters: Double, apart: Double = 0) -> [(place: Place, at: Double, off: Double)] {
+        guard let box = line.box?.grown(byMeters: meters) else { return [] }
+        let marks = kinds.map { _ in "?" }.joined(separator: ",")
+        let near = (try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN (\(marks)) AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                                 kinds.map { .text($0) } + [.real(box.south), .real(box.north), .real(box.west), .real(box.east)], Self.place)) ?? []
+        let passed = near.compactMap { p in line.nearest(to: p.coordinate).flatMap { $0.off <= meters ? (place: p, at: $0.at, off: $0.off) : nil } }.sorted { $0.at < $1.at }
+        var last: [String: Double] = [:]
+        return passed.filter { p in
+            guard p.place.name.isEmpty else { return true }
+            if let before = last[p.place.kindID], p.at - before < apart { return false }
+            last[p.place.kindID] = p.at
+            return true
+        }
     }
 
     // MARK: Reading a question

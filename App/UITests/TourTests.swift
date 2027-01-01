@@ -147,6 +147,45 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// Reads the article about a church in two languages, and goes to another church that it names.
+    @MainActor func testArticle() {
+        look(at: "Bologna")
+        search("Basilica di San Petronio")
+        button(startingWith: "1, Basilica di San Petronio").tap()
+        XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
+        picture("12-about")
+        tap("Read more")
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
+        picture("13-article")
+        tap("Language")
+        tap("Italiano")
+        picture("14-article-italian")
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS 'San Pietro'")).firstMatch
+        for _ in 0 ..< 8 where !link.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        link.tap()
+        XCTAssertTrue(app.staticTexts["Cattedrale di San Pietro"].waitForExistence(timeout: 5))
+        picture("15-linked-place")
+        app.buttons["Back to Basilica di San Petronio"].tap()
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 5))
+        picture("16-back-in-the-article")
+        tap("Contents")
+        picture("17-contents")
+        tap("La facciata")
+        picture("18-section")
+        XCTAssertTrue(app.staticTexts["La facciata"].isHittable)
+        // From far down in the article and back to the same place
+        let museum = app.links.matching(NSPredicate(format: "label CONTAINS 'Museo diocesano'")).firstMatch
+        for _ in 0 ..< 8 where !museum.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        picture("19-far-down")
+        let before = museum.frame.minY
+        museum.tap()
+        XCTAssertTrue(app.staticTexts["Museo di San Petronio"].waitForExistence(timeout: 5))
+        app.buttons["Back to Basilica di San Petronio"].tap()
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 5))
+        picture("20-back-far-down")
+        XCTAssertEqual(museum.frame.minY, before, accuracy: 3)
+    }
+
     @MainActor func testTownWithoutAMap() {
         // Not look(at:), because the page with the maps already gets the list
         search("Florence")
@@ -305,6 +344,45 @@ final class TourTests: XCTestCase {
         tap("End")
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove '")).element(boundBy: 1).tap()
         picture("39-one-stop", after: 3)
+    }
+
+    @MainActor func testTrails() {
+        look(at: "Gordes", in: "France")
+        app.textFields["Search"].tap()
+        tap("Hiking and bike trails")
+        tap("Hiking")
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        picture("50-trails", after: 3)
+        first.tap()
+        tap("Save")
+        picture("51-trail", after: 3)
+        app.swipeUp()
+        picture("52-trail-details")
+        app.swipeUp()
+        picture("53-trail-facts")
+        app.swipeDown()
+        app.swipeDown()
+        tap("Preview")
+        picture("54-following", after: 8)
+        // Pulls up the panel. A swipe in the middle of the screen would move the map
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' left, arrive '")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Height along the trail'")).firstMatch.waitForExistence(timeout: 5))
+        picture("55-following-more", after: 2)
+        tap("End")
+        tap("Close")
+        tap("Clear search")
+        button(startingWith: "Want to go").tap()
+        XCTAssertTrue(app.staticTexts["1 trail"].waitForExistence(timeout: 5))
+        picture("56-list-with-a-trail", after: 2)
+        tap("Back")
+        tap("Cancel")
+        tap("Map layers")
+        app.switches["Hiking"].firstMatch.tap()
+        app.switches["Cycling"].firstMatch.tap()
+        tap("Back")
+        picture("57-trails-on-the-map", after: 4)
     }
 
     @MainActor func testLayersAndSettings() {

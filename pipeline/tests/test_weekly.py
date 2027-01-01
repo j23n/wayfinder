@@ -1,6 +1,7 @@
 """The checks of new timetables and maps, with small made-up ones. `make test-pipeline` runs them. They need no tools."""
 import contextlib
 import datetime
+import gzip
 import io
 import json
 import os
@@ -106,25 +107,37 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, timetable=b"one", day="2026-12-31"):
+def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna."):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
     db.executemany("INSERT INTO place(kind, name, lat, lon, weight) VALUES ('cafe', 'Bar', 0, 0, 1)", [()] * cafes)
     db.commit()
     db.close()
+    if trails:
+        db = sqlite3.connect(os.path.join(folder, "trails.sqlite"))
+        db.execute("CREATE TABLE trail(n INTEGER PRIMARY KEY, kind TEXT)")
+        db.executemany("INSERT INTO trail(kind) VALUES ('hiking')", [()] * trails)
+        db.commit()
+        db.close()
     db = sqlite3.connect(os.path.join(folder, "map.mbtiles"))
     db.execute("CREATE TABLE tiles(zoom_level, tile_data)")
     db.executemany("INSERT INTO tiles VALUES (14, 'x')", [()] * tiles)
     db.commit()
     db.close()
+    if articles:
+        db = sqlite3.connect(os.path.join(folder, "articles.sqlite"))
+        db.execute("CREATE TABLE article(wikidata, lang, title, lead, body)")
+        db.executemany("INSERT INTO article VALUES ('Q1', 'it', 'Torre', ?, ?)", [(lead if i < 5 else "Una torre di Bologna.", gzip.compress(b'[{"p": "Una torre di Bologna."}]')) for i in range(articles)])
+        db.commit()
+        db.close()
     with tarfile.open(os.path.join(folder, "routing.tar"), "w") as t:
         for i in range(squares):
             t.addfile(tarfile.TarInfo(f"2/000/{i}.gph"))
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if (trails or p != "trails") and (articles or p != "articles")}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 
@@ -151,6 +164,31 @@ class Maps(Case):
 
     def test_tiles_gone(self):
         self.assertIn("50 drawn tiles at zoom 14, and 100 before", self.problems(tiles=50))
+
+    def test_articles_gone(self):
+        self.assertIn("80 articles in it, and 100 before", self.problems(articles=80))
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(articles=0), ["the articles: missing"])
+
+    def test_broken_articles(self):
+        for lead, sign in (("Una torre di {{Bologna}}.", "code"), ("Una torre ( , ) di Bologna.", "empty brackets"), ("Una torre di Bologna.Sul lato.", "sentences stuck together"), ("Una torre è:", "an odd first line")):
+            shutil.rmtree(self.at("new"), ignore_errors=True)
+            self.assertEqual(self.problems(lead=lead), [f"5 of 100 articles in it have {sign}, such as Torre, Torre, Torre"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(lead="Torre de' Pignattari (1109), alta 97,20 m [L F COS]."), [])
+
+    def test_the_first_articles(self):
+        self.old = make_map(self.at("older", "town"), articles=0)
+        self.assertEqual(self.problems(), [])
+
+    def test_trails_gone(self):
+        self.assertIn("8 trails of the kind hiking, and 20 before", self.problems(trails=8))
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(trails=0), ["the trails: missing"])
+
+    def test_the_first_trails(self):
+        new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trails=0)
+        self.assertEqual(check.check(new, old, today=TODAY)[0], [])
 
     def test_older_timetable(self):
         self.assertEqual(len(self.problems(timetable=b"old", day="2026-12-01")), 1)
