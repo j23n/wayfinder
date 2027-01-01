@@ -38,8 +38,8 @@ from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
-NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "timetable": "the timetable", "articles": "the articles"}
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
+NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "timetable": "the timetable", "articles": "the articles"}
 SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
@@ -148,6 +148,13 @@ def read_articles(new):
             text = f"{len(titles):,} of {count:,} articles in {lang} have {sign}, such as {', '.join(titles[:3])}"
             (problems if len(titles) > max(3, ODD * count) else notes).append(text)
     return problems, notes
+
+
+def compare_trails(new, old):
+    query = "SELECT kind, count(*) FROM trail GROUP BY kind"
+    a, b = dict(rows(old, query)), dict(rows(new, query))
+    return [f"{b.get(kind, 0):,} trails of the kind {kind}, and {n:,} before" for kind, n in sorted(a.items())
+            if (n >= 50 and b.get(kind, 0) < 0.9 * n) or (n >= 10 and b.get(kind, 0) < 0.5 * n)]
 
 
 def compare_tiles(new, old):
@@ -370,8 +377,9 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     info = json.load(open(os.path.join(new, "manifest.json")))
     before = json.load(open(os.path.join(old, "manifest.json"))) if old else None
     path = lambda folder, part: os.path.join(folder, FILES[part])
-    has = lambda p: any(x and (x["timetables"] if p == "timetable" else p in x["sizes"]) for x in (info, before))
-    parts = [p for p in FILES if p not in ("timetable", "articles") or has(p)]
+    # Older maps have no trails and no articles
+    has = {"timetable": lambda i: i["timetables"], "trails": lambda i: "trails" in i["sizes"], "articles": lambda i: "articles" in i["sizes"]}
+    parts = [p for p in FILES if p not in has or has[p](info) or (before and has[p](before))]
     missing = [p for p in parts if not os.path.exists(path(new, p))]
     if missing:
         return [f"{NAMES[p]}: missing" for p in missing], []
@@ -402,7 +410,7 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         if not SHRINK <= b / a <= GROW:
             problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
         try:
-            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "articles": compare_articles}[p](path(new, p), path(old, p))
+            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "trails": compare_trails, "articles": compare_articles}[p](path(new, p), path(old, p))
             if p == "directions":
                 problems += compare_roads(path(new, p), path(old, p), pairs(towns(old)))
         except (sqlite3.Error, tarfile.TarError) as e:

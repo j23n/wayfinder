@@ -280,7 +280,7 @@ import WayfinderKit
         m.edit(coffee)
         m.delete(coffee, movingPlacesTo: first)
         #expect(m.screen == .home && m.marks.isEmpty && m.store.saved.places(in: first).count == 2)
-        #expect(m.notice?.text == "Its places are now in Want to go, which is hidden on the map")
+        #expect(m.notice?.text == "Everything in it is now in Want to go, which is hidden on the map")
         m.unsave([one.id, two.id])
         #expect(m.store.saved.all.isEmpty)
         m.noticeTapped()
@@ -463,6 +463,101 @@ import WayfinderKit
         #expect(m.store.saved.all.isEmpty)
         m.noticeTapped()
         #expect(m.store.saved.all.count == 1)
+    }
+
+    // MARK: Trails
+
+    /// A trail of 2 km to the north from the middle of the map, as a file.
+    private func gpx(from c: Coordinate, named name: String = "To the hut") throws -> URL {
+        let points = (0 ... 20).map { i in c.moved(Double(i) * 100, bearing: 0) }.map { "<trkpt lat=\"\($0.lat)\" lon=\"\($0.lon)\"/>" }.joined()
+        let file = URL.temporaryDirectory.appending(path: UUID().uuidString + "/Inbox/hut.gpx")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("<gpx><trk><name>\(name)</name><trkseg>\(points)</trkseg></trk></gpx>".utf8).write(to: file)
+        return file
+    }
+
+    @Test func aSharedFileBecomesASavedTrail() async throws {
+        let m = try model(), file = try gpx(from: m.center)
+        m.showsSettings = true
+        await m.open(file: file)
+        guard case .addTrails(let trails, "hut.gpx") = m.screen, let trail = trails.first else { Issue.record("\(m.screen)"); return }
+        #expect(!m.showsSettings && trail.name == "To the hut" && m.lines.count == 1)
+        // The system's copy is gone
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let added = m.addList(named: "Weekend", color: .teal), list = try #require(added)
+        m.add([trail], to: list)
+        #expect(m.screen == .trail(trail) && m.lines.first?.color == PinColor.teal.hex)
+        #expect(m.store.saved.trails(in: list).map(\.title) == ["To the hut"])
+        m.goHome()
+        #expect(m.lines.count == 1 && m.marks.map(\.place.id) == [trail.id])
+        // The same file again only shows it
+        await m.open(file: try gpx(from: m.center))
+        #expect(m.screen == .trail(trail) && m.store.saved.trails.count == 1)
+        m.unsave([trail.id])
+        #expect(m.store.saved.trails.isEmpty)
+        m.noticeTapped()
+        #expect(m.store.saved.trails.count == 1)
+    }
+
+    @Test func aFileWithoutATrailChangesNothing() async throws {
+        let m = try model(), file = URL.temporaryDirectory.appending(path: UUID().uuidString + ".gpx")
+        try Data("<gpx></gpx>".utf8).write(to: file)
+        await m.open(file: file)
+        #expect(m.screen == .home && m.notice?.text == "There’s no trail in this file")
+        // Somebody's own file isn't deleted
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func followsATrailAndLeadsBackToIt() async throws {
+        let m = try model(), start = m.center
+        await m.open(file: try gpx(from: start))
+        let trail = try #require(m.screen.trails.first)
+        m.add([trail], to: try #require(m.store.saved.lists.first))
+        stand(m, at: start.moved(20, bearing: 180))
+        m.follow(trail)
+        #expect(m.screen == .navigation && !m.isPreview && m.guide?.trip.isTrail == true)
+        for i in 1 ... 5 { stand(m, at: start.moved(Double(i) * 100, bearing: 0)) }
+        #expect(abs((m.guide?.progress.at ?? 0) - 500) < 5 && m.lines.count == 1)
+        for _ in 0 ..< 5 { stand(m, at: start.moved(600, bearing: 0).moved(150, bearing: 90)) }
+        // No new route, only the way back
+        #expect(m.guide?.progress.isOff == true && m.guide?.trip.isTrail == true && m.lines.count == 2)
+        for i in 7 ... 20 { stand(m, at: start.moved(Double(i) * 100, bearing: 0)) }
+        #expect(m.guide?.progress.hasArrived == true)
+        m.endGuiding()
+        #expect(m.screen == .trail(trail) && m.guide == nil && m.ways.isEmpty)
+    }
+
+    @Test func findsTrailsAroundHere() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("gordes")))
+        try #require(m.hasTrails)
+        m.search(for: AppModel.allTrails)
+        try await wait { !m.isSearching && !m.trailHits.isEmpty }
+        #expect(m.asksForTrails && m.hits.isEmpty && !m.lines.isEmpty && m.marks.count == min(25, m.trailHits.count))
+        m.trailFilter.isBike = false
+        try await wait { !m.isSearching && m.trailHits.allSatisfy { $0.trail.kind == .hiking } }
+        let trail = try #require(m.trailHits.first).trail
+        m.openResult(trail)
+        #expect(m.screen == .trail(trail) && m.settings.recents.searches.isEmpty)
+        m.back()
+        #expect(m.screen == .home && m.asksForTrails)
+        m.query = "café"
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        #expect(!m.asksForTrails && m.trailFilter == TrailFilter())
+    }
+
+    @Test func aTapFindsTheTrail() async throws {
+        let m = try model(), pack = try #require(m.library.pack("gordes"))
+        m.look(at: pack)
+        let near = TrailSearch([try #require(pack.trails)]).trails(near: pack.info.start.coordinate, TrailFilter(isBike: false)), trail = try #require(near.first).trail, path = try #require(trail.line.parts.first)
+        // Without the layer, nobody sees it
+        m.tapped(at: path.point(at: path.length / 2), within: 20, zoom: 15)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(m.screen == .home)
+        m.settings.overlays = [.hiking]
+        m.tapped(at: path.point(at: path.length / 2), within: 20, zoom: 15)
+        try await wait { m.screen != .home }
+        #expect(m.screen.trails.contains { $0.id == trail.id })
     }
 
     @Test func searchesAsThePersonTypes() async throws {

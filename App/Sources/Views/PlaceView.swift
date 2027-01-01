@@ -127,14 +127,15 @@ struct PlaceView: View {
 }
 
 /// Offers the map that a place without one needs. It only asks for the list of maps when the person wants it.
-private struct MapOffer: View {
+struct MapOffer: View {
     @Environment(AppModel.self) private var model
     let place: Place
+    var text = "You have no offline map of this place, so there are no directions. You can save it for later."
 
     var body: some View {
         let downloads = model.downloads
         VStack(alignment: .leading, spacing: 10) {
-            Text("You have no offline map of this place, so there are no directions. You can save it for later.").foregroundStyle(Theme.muted)
+            Text(text).foregroundStyle(Theme.muted)
             if let map = downloads.map(at: place.coordinate) {
                 Text(map.info.name).font(.headline)
                 DownloadRow(map: map, label: "Download map").buttonStyle(BoxButton())

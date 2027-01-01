@@ -405,7 +405,7 @@ class Release(Case):
 
     def setUp(self):
         super().setUp()
-        self.version, self.bad, self.built, self.date = "1", set(), [], "2026-12-30"
+        self.version, self.bad, self.built, self.date, self.trails = "1", set(), [], "2026-12-30", ["trails.sqlite"]
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
@@ -419,7 +419,7 @@ class Release(Case):
         self.built.append(name + (" timetable" if only else ""))
         os.makedirs(os.path.join(folder, "timetable"), exist_ok=True)
         open(os.path.join(folder, "timetable", "tt.bin"), "w").write(self.version)
-        for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar"):
+        for part in () if only else ("map.mbtiles", "places.sqlite", "routing.tar", *self.trails):
             open(os.path.join(folder, part), "w").write(name + self.date)
         path = os.path.join(folder, "manifest.json")
         date = json.load(open(path))["date"] if only else self.date
@@ -525,6 +525,13 @@ class Release(Case):
         self.date = "2026-12-30"
         self.run_it()
         self.assertEqual((self.run_it(), self.run_it(maps=True)), ([], ["east", "west"]))
+
+    def test_maps_without_trails_are_built_again(self):
+        self.trails = []
+        self.bad = {"west", "east"}  # The trails are missing
+        self.run_it(anyway=["west", "east"])
+        self.trails, self.bad = ["trails.sqlite"], set()
+        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
 
 
 if __name__ == "__main__":

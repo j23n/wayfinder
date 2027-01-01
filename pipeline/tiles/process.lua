@@ -122,7 +122,7 @@ function relation_scan_function()
   if Find("type") ~= "route" then return end
   local r = Find("route")
   if r == "bus" or r == "tram" or r == "train" or r == "subway" or r == "light_rail" or r == "monorail" or r == "trolleybus" or r == "bicycle"
-    or r == "hiking" or r == "foot" then Accept() end
+    or r == "hiking" or r == "foot" or r == "mtb" then Accept() end
 end
 
 -- Hiking routes, from those that cross countries to local ones, and the zoom from which each is on the map
@@ -151,8 +151,8 @@ function way_function()
   local highway, waterway, railway = Find("highway"), Find("waterway"), Find("railway")
   local closed = IsClosed()
 
-  -- Bus, tram, train, cycle and hiking routes that use this way
-  local refs, mode, order, cycle, hike, hikes = {}, nil, 9, nil, nil, {}
+  -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
+  local refs, mode, order, cycle, mtb, hike, hikes = {}, nil, 9, nil, nil, nil, {}
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -160,6 +160,8 @@ function way_function()
     local r = FindInRelation("route")
     if r == "bicycle" then
       cycle = cycle or (FindInRelation("ref") ~= "" and FindInRelation("ref") or FindInRelation("name"))
+    elseif r == "mtb" then
+      mtb = mtb or (FindInRelation("ref") ~= "" and FindInRelation("ref") or FindInRelation("name"))
     elseif r == "hiking" or r == "foot" then
       local rank = HIKE[FindInRelation("network")] or 4
       hike = math.min(hike or 4, rank)
@@ -186,6 +188,12 @@ function way_function()
     Attribute("class", "route")
     if cycle ~= "" then Attribute("ref", cycle) end
     MinZoom(9)
+  end
+  if mtb and highway ~= "" then
+    Layer("cycle", false)
+    Attribute("class", "mtb")
+    if mtb ~= "" then Attribute("ref", mtb) end
+    MinZoom(11)
   end
 
   if hike and highway ~= "" then

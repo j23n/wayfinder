@@ -166,7 +166,8 @@ final class SyncStore {
     }
 
     fileprivate var contents: SyncContents? {
-        let count = store.saved.all.count
+        let count = store.saved.all.count, trails = store.saved.trails.count
+        if trails > 0 { return SyncContents(Saved.count(places: count, trails: trails)) }
         return count == 0 ? nil : SyncContents(count == 1 ? "1 saved place" : "\(count) saved places")
     }
 }

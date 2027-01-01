@@ -126,7 +126,7 @@ struct DirectionsView: View {
             out.append(units.distance(trip.steps.filter { $0.line == nil }.reduce(0) { $0 + $1.meters }) + " on foot")
         } else {
             out.append(units.distance(trip.meters))
-            if let climb = trip.climb, climb >= 20, trip.mode != .car { out.append("\(Int(model.settings.miles ? climb * 3.281 : climb)) \(model.settings.miles ? "ft" : "m") up") }
+            if let ascent = trip.ascent, ascent >= 20, trip.mode != .car { out.append(model.settings.units.height(ascent) + " ascent") }
             if trip.mode == .car { out.append(trip.hasToll ? "with tolls" : "parking not included") }
             if trip.hasFerry { out.append("with a ferry") }
         }

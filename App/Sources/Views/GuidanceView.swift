@@ -18,14 +18,18 @@ struct GuidanceView: View {
                                 Text("\(model.settings.units.distance(guide.progress.left)) left, arrive \(Units.time(arrival(guide), in: model.zone))").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             Spacer(minLength: 0)
-                            Button { model.skipStep() } label: { Image(systemName: "forward.end").font(.system(size: 15, weight: .semibold)) }
-                                .buttonStyle(BoxButton(isWide: false))
-                                .accessibilityLabel("Skip to the next step")
+                            if !guide.trip.isTrail {
+                                Button { model.skipStep() } label: { Image(systemName: "forward.end").font(.system(size: 15, weight: .semibold)) }
+                                    .buttonStyle(BoxButton(isWide: false))
+                                    .accessibilityLabel("Skip to the next step")
+                            }
                             Button("End") { model.endGuiding() }.buttonStyle(BoxButton(fill: Theme.red, ink: .white, isWide: false))
                         }
                         if !guide.trip.ways.isEmpty { WayBar(trip: guide.trip, at: guide.progress.at) } else { bar(guide) }
-                        if guide.trip.mode != .transit { OptionsRow() }
-                        StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
+                        if guide.trip.isTrail { along(guide).opacity(isLow ? 0 : 1).accessibilityHidden(isLow) } else {
+                            if guide.trip.mode != .transit { OptionsRow() }
+                            StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
+                        }
                     }
                 }
                 .padding(.horizontal, 20)
@@ -69,13 +73,33 @@ struct GuidanceView: View {
         StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
     }
 
+    /// How the trail goes on: up or down, and what is still to come.
+    @ViewBuilder private func along(_ guide: Guide) -> some View {
+        if let heights = guide.trip.heights, heights.count > 1 {
+            HeightProfile(heights: heights, meters: guide.trip.meters, color: Theme.accent, at: guide.progress.at).padding(.top, 6)
+        }
+        VStack(spacing: 0) {
+            ForEach(model.alongTrail.filter { $0.at > guide.progress.at }.prefix(20), id: \.place.id) { next in
+                Line()
+                HStack(spacing: 12) {
+                    KindIcon(kind: next.place.kind)
+                    Text(next.place.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("in " + model.settings.units.distance(next.at - guide.progress.at)).font(.subheadline).foregroundStyle(Theme.muted)
+                }
+                .frame(minHeight: 48)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     private var arrived: some View {
-        let place = model.destination
+        let isTrail = model.guide?.trip.isTrail == true, place = isTrail ? nil : model.destination
         return HStack {
-            Text(place.map(model.title) ?? "").font(.title3.bold()).lineLimit(2)
+            Text(isTrail ? "The end of the trail" : place.map(model.title) ?? "").font(.title3.bold()).lineLimit(2)
             Spacer()
             if let place, place.isOnOpenStreetMap, place.kind.group != "place" { Button("Review") { model.goHome(); model.open(place); model.review(place) }.buttonStyle(BoxButton(isWide: false)) }
-            Button("Done") { model.goHome() }.buttonStyle(BoxButton(fill: Theme.ink, ink: .white, isWide: false))
+            Button("Done") { if isTrail { model.endGuiding() } else { model.goHome() } }.buttonStyle(BoxButton(fill: Theme.ink, ink: .white, isWide: false))
         }
     }
 }
@@ -110,7 +134,8 @@ struct Banner: View {
 
     private var symbol: String {
         if guide.progress.hasArrived { return "flag.fill" }
-        if guide.progress.isOff { return "arrow.triangle.2.circlepath" }
+        if guide.progress.isOff { return guide.trip.isTrail ? "arrow.uturn.backward" : "arrow.triangle.2.circlepath" }
+        if guide.trip.isTrail { return model.nextOnTrail?.place.kind.symbol ?? (guide.trip.mode == .bike ? "bicycle" : "figure.hiking") }
         if isRiding { return guide.current?.sign.symbol ?? "bus.fill" }
         return guide.next?.sign.symbol ?? "arrow.up"
     }
@@ -119,7 +144,8 @@ struct Banner: View {
         let p = guide.progress
         if p.hasArrived { return "You have arrived" }
         if let stop = p.stop { return "You’re at stop \(stop)" }
-        if p.isOff { return guide.trip.mode == .transit ? "Off the route" : "New route" }
+        if p.isOff { return guide.trip.isTrail ? "Off the trail" : guide.trip.mode == .transit ? "Off the route" : "New route" }
+        if guide.trip.isTrail { return model.settings.units.distance(model.nextOnTrail?.meters ?? p.left) }
         if isRiding, let n = p.stopsLeft { return n == 1 ? "1 stop" : "\(n) stops" }
         return model.settings.units.distance(p.toNext)
     }
@@ -127,6 +153,11 @@ struct Banner: View {
     private var text: String {
         let p = guide.progress
         if p.hasArrived { return guide.trip.steps.last.map { String($0.text.dropFirst("Arrive at ".count)) } ?? "" }
+        if p.isOff, guide.trip.isTrail {
+            guard let back = p.back, let c = model.location.coordinate else { return "Go back to the line on the map" }
+            return "It’s \(model.settings.units.distance(c.distance(to: back))) to the \(c.compass(to: back))"
+        }
+        if guide.trip.isTrail { return model.nextOnTrail.map { "to " + ($0.place.name.isEmpty ? "the " + $0.place.kind.label.lowercased() : $0.place.name) } ?? "to the end of the trail" }
         if p.isOff { return guide.trip.mode == .transit ? "Go back to the line on the map" : "Looking for another way" }
         if isRiding { return "Get off at " + (guide.current?.stops.last?.name ?? "") }
         if case .stop(let n) = guide.next?.sign { return (p.stop == nil ? "Stop \(n): " : "") + (guide.next?.text ?? "") }
