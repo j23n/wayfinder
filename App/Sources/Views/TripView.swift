@@ -92,7 +92,7 @@ struct RideBadge: View {
         .background(Color(hex: hex), in: .rect(cornerRadius: isLarge ? 11 : 6))
         .overlay { if isOnDark { RoundedRectangle(cornerRadius: isLarge ? 11 : 6).strokeBorder(.white.opacity(0.55), lineWidth: isLarge ? 1.5 : 1) } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.sign)
+        .accessibilityLabel(line.mode.capitalizedFirst + " " + line.sign)
     }
 }
 
@@ -379,6 +379,8 @@ struct HereDot: View {
 /// A trip as one strip, each part about as long as it takes, with the person on it.
 struct TripStrip: View {
     @Environment(AppModel.self) private var model
+    /// How wide a digit of a line's name is.
+    @ScaledMetric(relativeTo: .footnote) private var letter = 9.0
     let guide: Guide
 
     private struct Piece: Identifiable {
@@ -393,27 +395,30 @@ struct TripStrip: View {
         let now = guide.part(at: model.clock)?.id ?? 0
         return guide.parts.filter { $0.meters > 0 }.map { part in
             let along = part.id == now ? min(1, max(0, (guide.progress.at - part.at) / part.meters)) : nil
-            // The shortest ones need room for a dot, and a line for its name
-            return Piece(id: part.id, ride: part.ride, share: max(part.ride == nil ? 2 : 4, part.seconds / 60), along: along, isPast: part.id < now)
+            return Piece(id: part.id, ride: part.ride, share: max(1, part.seconds / 60), along: along, isPast: part.id < now)
         }
     }
 
+    /// About as wide as a line's name.
+    private func name(_ ride: Ride) -> Double { letter * Double(min(8, ride.line.sign.count)) + 12 }
+
     var body: some View {
-        let pieces = pieces, all = pieces.reduce(0) { $0 + $1.share }, gap = 4.0
+        let pieces = pieces, gap = 4.0
         GeometryReader { g in
-            let unit = (g.size.width - gap * Double(max(0, pieces.count - 1))) / max(1, all)
+            // The shortest walks need room for a dot, and a ride for its name next to it
+            let widths = Trip.widths(pieces.map(\.share), least: pieces.map { $0.ride.map { name($0) + 24 } ?? 14 }, in: max(0, g.size.width - gap * Double(max(0, pieces.count - 1))))
             HStack(spacing: gap) {
-                ForEach(pieces) { piece in
+                ForEach(Array(zip(pieces, widths)), id: \.0.id) { piece, width in
                     Group {
-                        if let ride = piece.ride { bar(ride, piece.along) } else { Dots().stroke(Color(hex: "8A9199"), style: StrokeStyle(lineWidth: 4.4, lineCap: .round, dash: [0.1, 9])) }
+                        if let ride = piece.ride { bar(ride, piece.along, in: width) } else { Dots().stroke(Color(hex: "8A9199"), style: StrokeStyle(lineWidth: 4.4, lineCap: .round, dash: [0.1, 9])) }
                     }
-                    .frame(width: max(0, piece.share * unit), height: 22)
+                    .frame(width: width, height: 22)
                     .opacity(piece.isPast ? 0.55 : 1)
                 }
             }
             .overlay(alignment: .leading) {
-                let n = pieces.firstIndex { $0.along != nil } ?? 0, before = pieces.prefix(n).reduce(0) { $0 + $1.share * unit + gap }
-                let x = pieces.indices.contains(n) ? before + pieces[n].share * unit * (pieces[n].along ?? 0) : 0
+                let n = pieces.firstIndex { $0.along != nil } ?? 0, before = widths.prefix(n).reduce(0) { $0 + $1 + gap }
+                let x = pieces.indices.contains(n) ? before + dot(pieces[n], in: widths[n]) : 0
                 HereDot().offset(x: min(g.size.width - 20, max(0, x - 10)))
             }
         }
@@ -428,15 +433,24 @@ struct TripStrip: View {
         }.joined(separator: ", "))
     }
 
+    /// Whether the dot has room on both sides of a ride's name.
+    private func isWide(_ ride: Ride, _ width: Double) -> Bool { width / 2 - 10 >= name(ride) }
+
+    /// Where the dot is on a part. On a short ride, it only goes up to the name.
+    private func dot(_ piece: Piece, in width: Double) -> Double {
+        let along = piece.along ?? 0
+        guard let ride = piece.ride, !isWide(ride, width) else { return width * along }
+        return max(0, width - name(ride) - 10) * along
+    }
+
     /// The name leaves room for the dot.
-    private func bar(_ ride: Ride, _ along: Double?) -> some View {
-        let hex = Theme.lineHex(ride.line), side: Alignment = along.map { $0 > 0.5 ? .leading : .trailing } ?? .center
+    private func bar(_ ride: Ride, _ along: Double?, in width: Double) -> some View {
+        let hex = Theme.lineHex(ride.line), side: Alignment = along.map { $0 > 0.5 && isWide(ride, width) ? .leading : .trailing } ?? .center
         return ZStack(alignment: side) {
             RoundedRectangle(cornerRadius: 6).fill(Color(hex: hex))
-            ViewThatFits(in: .horizontal) {
-                Text(ride.line.sign).font(.footnote.bold()).lineLimit(1).foregroundStyle(Theme.inkOn(hex)).padding(.horizontal, along == nil ? 2 : 9)
-                Color.clear.frame(width: 0, height: 0)
-            }
+            Text(ride.line.sign).font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Theme.inkOn(hex))
+                .padding(.horizontal, along == nil ? 2 : 6)
+                .frame(maxWidth: along == nil ? width : name(ride), alignment: side)
         }
     }
 }

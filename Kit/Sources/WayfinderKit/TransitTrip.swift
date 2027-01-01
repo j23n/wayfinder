@@ -133,6 +133,20 @@ extension Trip {
         return lines(self) == lines(other)
     }
 
+    /// How wide each part of a strip is: as its share says, but at least so wide. All of them together are `width`.
+    public static func widths(_ shares: [Double], least: [Double], in width: Double) -> [Double] {
+        let all = least.reduce(0, +)
+        guard all < width else { return least.map { all > 0 ? $0 * width / all : 0 } }
+        var fixed: Set<Int> = []
+        while true {
+            let free = shares.indices.filter { !fixed.contains($0) }, share = free.reduce(0) { $0 + shares[$1] }
+            let unit = share > 0 ? (width - fixed.reduce(0) { $0 + least[$1] }) / share : 0
+            let narrow = free.filter { shares[$0] * unit < least[$0] }
+            if narrow.isEmpty { return shares.indices.map { fixed.contains($0) ? least[$0] : shares[$0] * unit } }
+            fixed.formUnion(narrow)
+        }
+    }
+
     // MARK: The timetable
 
     /// Where the timetable has someone at a time, in meters from the start.

@@ -1234,6 +1234,8 @@ final class AppModel {
 
     /// Opens one of the trips by public transport.
     func open(departure i: Int) {
+        // Two quick taps would open it twice
+        guard screen == .directions else { return }
         departure = i
         stack.append(.trip)
         size = .middle

@@ -76,6 +76,15 @@ import Testing
         #expect(trip().chips == [.walk(480), .ride(b.line), .ride(a.line), .walk(480)])
     }
 
+    @Test func leavesRoomInTheStrip() {
+        #expect(Trip.widths([10, 30], least: [5, 5], in: 80) == [20, 60])
+        // A short ride is as wide as its name needs, and the others share the rest
+        #expect(Trip.widths([2, 10, 30], least: [20, 5, 5], in: 100) == [20, 20, 60])
+        #expect(Trip.widths([1, 4, 95], least: [10, 9, 10], in: 100) == [10, 9, 81])
+        #expect(Trip.widths([1, 1], least: [60, 60], in: 60) == [30, 30])
+        #expect(Trip.widths([], least: [], in: 60).isEmpty)
+    }
+
     @Test func takesAsLongAsItsTimesSay() {
         var t = trip()
         (t.leave, t.arrive) = (at(8.9), at(30.1))
