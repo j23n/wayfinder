@@ -406,7 +406,7 @@ class Release(Case):
     def setUp(self):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.trails = "1", set(), [], "2026-12-30", ["trails.sqlite"]
-        for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
+        for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))

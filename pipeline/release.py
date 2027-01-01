@@ -10,7 +10,7 @@
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
 
 1. It looks at what is published. A map that is missing or older than 30 days is built again from OpenStreetMap.
-   Geofabrik (https://download.geofabrik.de) has the files, one for each country.
+   Geofabrik (https://download.geofabrik.de) has the files, one for each country. articles.py gets the Wikipedia articles.
 2. transit.py gets the operators' files from Transitous and cuts them up. A region with other files than last time gets
    a new timetable. For that, its map isn't built again.
 3. check.py compares each result with the published map. One with a problem is held back, and the others go on.
@@ -34,6 +34,7 @@ import threading
 import time
 import traceback
 
+import articles
 import build
 import check
 import native
@@ -176,6 +177,18 @@ class Run:
                 os.replace(pieces[0], out)
         for x in names:
             os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
+
+    def read_up(self, country, wanted):
+        """Gets the articles about a country's places. Before the first map, so that they can link to each other."""
+        wanted = [r for r in wanted if os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
+        if not wanted:
+            return
+        try:
+            ids = set().union(*(articles.ids_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted))
+            with articles.Store() as store:
+                articles.refresh(store, ids, articles.languages(country), self.today, say=self.say)
+        except Exception as e:
+            self.say(f"{country}: some articles are missing or old. {e}", look=True)
 
     def sources(self, r, spots):
         """Whether a region needs another source of timetables, and whether it would without the second one that it has."""
@@ -342,6 +355,7 @@ class Run:
             for country in sorted({r["country"] for r in whole}):
                 here = [r for r in whole if r["country"] == country]
                 self.cut([r for r in here if not self.is_built(r)])
+                self.read_up(country, [r for r in here if not self.is_built(r)])
                 # The largest first, so that none is left for the end
                 size = lambda r: os.path.getsize(self.at("cut", r["id"] + ".osm.pbf")) if os.path.exists(self.at("cut", r["id"] + ".osm.pbf")) else 0
                 list(pool.map(lambda r: one(r, True), sorted(here, key=size, reverse=True)))

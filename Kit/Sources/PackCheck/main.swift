@@ -59,8 +59,9 @@ do {
     let questions = try JSONDecoder().decode(Questions.self, from: FileHandle.standardInput.readDataToEndOfFile())
     let pack = try Pack(folder: URL(fileURLWithPath: CommandLine.arguments[1]))
     var answers = Answers()
+    // The app shows a map also without its articles or its timetable, so a broken one makes no other noise
+    if pack.info.sizes["articles"] != nil, pack.articles == nil { throw Pack.Problem.damaged("articles") }
     if pack.info.sizes["timetable"] != nil {
-        // The app shows a map also without its timetable, so a broken one makes no other noise
         guard let timetable = pack.timetable else { throw Pack.Problem.damaged("timetable") }
         for time in questions.times.map(Date.init(timeIntervalSince1970:)) {
             for t in questions.trips where t.count == 4 {

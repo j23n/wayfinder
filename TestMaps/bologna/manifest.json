@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "id": "bologna",
   "name": "Bologna",
   "country": "Italy",
@@ -15,13 +15,14 @@
     "lon": 11.34293
   },
   "timezone": "Europe/Rome",
-  "date": "2026-12-21",
+  "date": "2026-12-30",
   "sizes": {
-    "map": 13893632,
+    "map": 14024704,
     "directions": 30832640,
-    "places": 11350016,
+    "places": 11452416,
     "trails": 507904,
-    "timetable": 24066160
+    "timetable": 24066160,
+    "articles": 2965504
   },
   "timetables": [
     {
@@ -36,5 +37,6 @@
       "name": "Trenitalia",
       "last": "2027-06-12"
     }
-  ]
+  ],
+  "timetables_from": ""
 }
