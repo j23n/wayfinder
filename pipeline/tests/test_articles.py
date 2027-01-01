@@ -116,6 +116,8 @@ class Articles(unittest.TestCase):
             ("en", "Bologna ( , , Italian: [boˈloɲɲa] ; Emilian: Bulåggna [buˈlʌɲːa]; Latin: Bononia) is a city.", "Bologna (Emilian: Bulåggna; Latin: Bononia) is a city."),
             ("en", "Gordes (French pronunciation: [ɡɔʁd]) is old. It reads M AGRIPPA [L F COS].", "Gordes is old. It reads M AGRIPPA [L F COS]."),
             ("fr", "Ouvert en 2022.Elle est grande (CIGS).Nel ... etc.. S.p.A.", "Ouvert en 2022. Elle est grande (CIGS). Nel ... etc. S.p.A."),
+            ("de", "Biel (Biel [ ], Bieler Dialekt: [ ]; französisch Bienne [ ]) ist eine Stadt.", "Biel (Biel; französisch Bienne) ist eine Stadt."),
+            ("de", "Thun (berndeutsch: [ ], [ ]) ist eine Stadt [sic].", "Thun ist eine Stadt [sic]."),
             ("en", "The Bolognesi' towers (pronounced ), 5 e.", "The Bolognesi' towers, 5 e.")):
             self.assertEqual(articles.tidy(before, lang), after)
         page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("44°29′37″N 11°20′56″E"), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))

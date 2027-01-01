@@ -359,6 +359,9 @@ def tidy(text, lang=""):
     text = STUCK.sub(r"\1 ", text)  # opere d'arte.Sul lato
     text = re.sub(r"(?<![.,])(?:,,|,\.|\.\.)(?![.,])", lambda m: m[0][1], text)  # etc..
     text = SOUND.sub("", text)
+    # Swiss towns have how people there say their names, and the sounds are missing: Biel [ ], Bieler Dialekt: [ ]
+    text = re.sub(r"(?:(?<=\()|[,;])[^,;:()\[\]]{1,40}:\s*\[[\s,;]*\]", "", text)
+    text = re.sub(r"\s*\[[\s,;]*\]", "", text)
     text = re.sub(r"\((?:pronounced|\s*[;,:]\s*)+", "(", text)
     text = re.sub(r"(?:\s*[;,:])+\s*\)", ")", text)
     text = re.sub(r"(?:\s*;)+(?=\s*;)", "", text)
