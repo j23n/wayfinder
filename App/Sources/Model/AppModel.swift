@@ -81,6 +81,7 @@ final class AppModel {
     let location: LocationService
     let voice = Voice()
     private let notices: Notices
+    private let live: LiveTrip
     let engine = DirectionsEngine()
 
     private(set) var stack: [Screen] = [.home]
@@ -114,6 +115,7 @@ final class AppModel {
         self.location = location
         voice.isOn = settings.isVoiceOn
         notices = Notices(isLive: location.isLive)
+        live = LiveTrip(isLive: location.isLive)
         area = library.pack(settings.area) ?? library.packs.first
         size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
@@ -1365,6 +1367,12 @@ final class AppModel {
     // MARK: On the way
 
     private(set) var guide: Guide?
+    /// What the watch hears about the trip. Nil for a preview and without a trip.
+    private(set) var leading: Wrist.Leading?
+    /// The last trip that ended here. After a new start of the app, the watch goes on alone with a trip that isn't this one.
+    private(set) var ended: UUID?
+    /// Where the trip leads.
+    private var goal = ""
     /// Goes along the route on its own, when the person isn't at its start.
     private(set) var isPreview = false
     /// The map turns and moves with the person.
@@ -1390,7 +1398,7 @@ final class AppModel {
     func startGuiding() {
         guard let trip, screen == .directions || screen == .trip else { return }
         passedBefore = 0
-        lead(along: trip, isPreview: !startsHere)
+        lead(along: trip, to: destination.map(title) ?? "", isPreview: !startsHere)
     }
 
     /// What is along the trail that the person follows, with how many meters it is from the start.
@@ -1406,7 +1414,7 @@ final class AppModel {
         let line = TrailLine([trip.path.points])
         let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200) ?? []
         alongTrail = places.map { (place: $0.place, at: $0.at) }
-        lead(along: trip, isPreview: !isNear)
+        lead(along: trip, to: title(of: trail), isPreview: !isNear)
     }
 
     /// The next thing to see or use along the trail.
@@ -1415,8 +1423,9 @@ final class AppModel {
         return (next.place, next.at - at)
     }
 
-    private func lead(along trip: Trip, isPreview: Bool) {
+    private func lead(along trip: Trip, to name: String, isPreview: Bool) {
         self.isPreview = isPreview
+        goal = name
         guide = Guide(trip, units: settings.units)
         stack.append(.navigation)
         size = .small
@@ -1434,7 +1443,11 @@ final class AppModel {
         if isPreview {
             location.isPreview = true
             runPreview()
-        } else { location.setNavigating(true) }
+        } else {
+            location.setNavigating(true)
+            leading = Wrist.Leading(name: name)
+            if let guide { live.start(glance(guide), to: name) }
+        }
         ride(after: 0.8)
         voice.say(guide?.opening ?? "")
     }
@@ -1447,6 +1460,9 @@ final class AppModel {
         ticking?.cancel()
         ticking = nil
         guide = nil
+        if let leading { ended = leading.id }
+        leading = nil
+        live.end()
         notices.clear()
         follows = false
         isOverview = false
@@ -1488,6 +1504,7 @@ final class AppModel {
         }
         voice.say(g.goOn())
         guide = g
+        showOutside(g)
         lastAt = g.progress.at
         if isPreview {
             setClock()
@@ -1552,7 +1569,10 @@ final class AppModel {
                 if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
                 return
             }
-            guide = Guide(trip, units: settings.units)
+            let next = Guide(trip, units: settings.units)
+            guide = next
+            leading?.route += 1
+            showOutside(next)
             lastAt = 0
             if isPreview { runPreview() }
             ride(after: 0.6)
@@ -1634,14 +1654,37 @@ final class AppModel {
 
     /// By public transport, the phone is often in a pocket and its voice off. So the prompts also come as notifications.
     private func prompt(_ g: Guide) {
+        showOutside(g)
         guard g.trip.mode == .transit, !isPreview else { return }
-        let name = destination.map(title) ?? ""
+        let name = goal
         switch g.cue {
         case .getOn, .getOff, .offRoute: if let cue = g.cue { notices.show(Guide.Prompt(cue, in: g, to: name, zone: zone, now: clock), isQuiet: voice.isOn) }
         case .turn, .arrived, nil: break
         }
         notices.plan(g.getOffPrompts.map { (Guide.Prompt(.getOff($0.ride), in: g, to: name, zone: zone, now: clock), $0.time) })
     }
+
+    private func glance(_ g: Guide) -> Glance { g.glance(to: goal, units: settings.units, zone: zone, now: isPreview ? clock : Date()) }
+
+    private func showOutside(_ g: Guide) { if !isPreview { live.show(glance(g)) } }
+
+    /// Whether the app is on screen. While it isn't, a trip by public transport has notifications, and the watch doesn't
+    /// show its own on top of those.
+    func setActive(_ isActive: Bool) {
+        guard leading != nil, guide?.trip.mode == .transit else { return }
+        if isActive { leading?.notifies = false } else { Task { if await notices.isAllowed, UIApplication.shared.applicationState != .active { leading?.notifies = true } } }
+    }
+
+    /// The trip for the watch, which then follows it on its own.
+    var led: Wrist.Led? {
+        guard let leading, let guide, let last = guide.trip.path.points.last else { return nil }
+        let place = guide.trip.isTrail ? nil : destination
+        let spot = Wrist.Spot(id: place?.id ?? "trail", name: goal, symbol: place?.kind.symbol ?? "figure.hiking", group: place?.kind.group ?? "nature", coordinate: place?.coordinate ?? last, note: "")
+        return Wrist.Led(leading, spot: spot, trip: guide.trip, zone: zone.identifier, passed: guide.passed)
+    }
+
+    /// The person ended the trip on the watch.
+    func end(led id: UUID) { if leading?.id == id { endGuiding() } }
 
     /// Keeps the minutes until a departure right, and goes on by the timetable where no position comes.
     private func keepTime() {
@@ -1652,7 +1695,7 @@ final class AppModel {
                 guard !Task.isCancelled, let self, var g = guide, g.trip.mode == .transit else { return }
                 clock = Date()
                 let before = g.progress.at, text = g.tick(clock)
-                guard g.progress.at != before else { continue }
+                guard g.progress.at != before else { showOutside(g); continue }
                 lastAt = before
                 guide = g
                 if let text { voice.say(text) }

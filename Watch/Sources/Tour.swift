@@ -38,6 +38,21 @@ extension WatchModel {
         return Trip(journey, to: goal.name, later: [1: [10, 20].map { leave.addingTimeInterval(($0 + 6) * 60) }])
     }
 
+    private static let leading = Wrist.Leading(name: goal.name)
+
+    /// A made-up town: blocks along the way, a park and a river.
+    private static func streets(around way: Path) -> Sketch {
+        func line(_ kind: Sketch.Kind, _ points: [Coordinate]) -> Sketch.Shape? { Sketch.Shape(kind, [points]) }
+        let along = [-180.0, -90, 90, 180].map { off in line(off == 90 ? .road : .street, way.points.indices.map { way.points[$0].moved(off, bearing: way.bearing(at: way.meters[$0], over: 40) + 90) }) }
+        let across = stride(from: 0.0, through: way.length, by: 80).map { at in
+            let p = way.point(at: at), side = way.bearing(at: at, over: 40) + 90
+            return line(.street, [p.moved(-260, bearing: side), p.moved(260, bearing: side)])
+        }
+        let p = way.point(at: 220), park = [(95.0, 200.0), (95, 30), (175, 30), (175, 200), (95, 200)].map { way.point(at: $0.1).moved(-$0.0, bearing: way.bearing(at: $0.1) + 90) }
+        let river = [-300.0, -100, 120, 300].map { p.moved(200, bearing: 90).moved($0, bearing: 20) }
+        return Sketch((along + across + [line(.green, park), line(.stream, river), line(.path, [park[0], park[2]])]).compactMap(\.self))
+    }
+
     static func forTour() -> WatchModel {
         let defaults = UserDefaults(suiteName: "tour") ?? .standard, screen = ProcessInfo.processInfo.environment["WAYFINDER_SCREEN"] ?? "home"
         defaults.removePersistentDomain(forName: "tour")
@@ -51,6 +66,9 @@ extension WatchModel {
             case .search: return .spots([goal] + others)
             case .way(_, _, .transit, _): return .departures(Wrist.Departures([2, 12, 22].map { rides(leavingIn: $0) }, zone: TimeZone.current.identifier))
             case .way(_, _, let mode, _): return .way(trip(mode))
+            case .streets(let way, _): return .streets(streets(around: way))
+            case .led: return .led(Wrist.Led(leading, spot: goal, trip: trip(.walk), zone: TimeZone.current.identifier))
+            case .end: return .led(nil)
             case .more: return .problem(.broken)
             }
         }
@@ -68,6 +86,7 @@ extension WatchModel {
         let trip = Self.trip(.walk), path = trip.path
         switch screen {
         case "home": return
+        case "onphone": heard(Self.leading)
         case "results": self.path = [.results("Quiet café")]
         case "ways", "phone": self.path = [.ways(Self.goal)]
         case "departures":

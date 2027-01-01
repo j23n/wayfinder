@@ -64,6 +64,8 @@ public struct Box: Hashable, Sendable {
         p.lon >= west && p.lon <= east && p.lat >= south && p.lat <= north
     }
 
+    public func overlaps(_ other: Box) -> Bool { west <= other.east && east >= other.west && south <= other.north && north >= other.south }
+
     /// Meters from its edge to a point, or 0 for a point inside.
     public func distance(to p: Coordinate) -> Double {
         p.distance(to: Coordinate(lat: min(max(p.lat, south), north), lon: min(max(p.lon, west), east)))

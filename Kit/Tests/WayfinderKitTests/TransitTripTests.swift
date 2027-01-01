@@ -319,4 +319,24 @@ import Testing
         }
         #expect(found > 0)
     }
+
+    /// The few words for the lock screen and the watch's Smart Stack.
+    @Test func saysAtAGlanceWhatComesNext() {
+        let trip = trip()
+        var guide = Guide(trip)
+        func glance(_ meters: Double, _ minutes: Double) -> Glance {
+            _ = guide.update(east(meters), time: at(minutes))
+            return guide.glance(to: "Museum", zone: TimeZone(identifier: "Europe/Rome")!, now: at(minutes))
+        }
+        let walk = glance(0, 22)
+        #expect(walk.main == "200 m" && walk.title == "Turn right onto Via Nova" && walk.line?.sign == "B" && walk.note == "Leaves 9:30" && walk.arrive == "Arrive 10:00")
+        let wait = glance(600, 28)
+        #expect(wait.main == "2 min" && wait.title == "towards Rebibbia" && wait.note == "Leaves 9:30")
+        let ride = glance(1000, 31)
+        #expect(ride.main == "3 stops" && ride.title == "Get off at Termini" && ride.note == "There 9:40")
+        #expect(glance(4000, 38).main == "Next stop")
+        let change = glance(4850, 41)
+        #expect(change.title == "Change to the A" && change.line?.sign == "A" && change.note == "Leaves 9:45")
+        #expect(trip.sketched.count == 3 && trip.sketched.allSatisfy { $0.upperBound - $0.lowerBound <= 601 })
+    }
 }

@@ -19,9 +19,22 @@ extension AppModel {
         switch question {
         case .search(let text, let near): .spots(await spots(for: text, near: near))
         case .way(let spot, let from, let mode, let heading): await way(to: spot, from: from, mode: mode, heading: heading)
+        case .streets(let path, let mode): .streets(await streets(along: path, mode: mode))
+        case .led: .led(led)
+        case .end(let id): ended(id)
         // WatchLink has the pieces
         case .more: .problem(.broken)
         }
+    }
+
+    private func streets(along path: Path, mode: TravelMode) async -> Sketch {
+        let packs = library.packs
+        return await Self.off { packs.sketch(along: path, mode: mode) }
+    }
+
+    private func ended(_ id: UUID) -> Wrist.Answer {
+        end(led: id)
+        return .led(nil)
     }
 
     private func spots(for text: String, near: Coordinate?) async -> [Wrist.Spot] {

@@ -20,6 +20,14 @@ final class Notices {
         Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }
     }
 
+    /// Whether the person wants them.
+    var isAllowed: Bool {
+        get async {
+            guard isLive else { return false }
+            return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+        }
+    }
+
     /// Shows a prompt. With the app on screen, which has it already, the iPhone only vibrates.
     /// - Parameter isQuiet: when the voice says it too.
     func show(_ prompt: Guide.Prompt, isQuiet: Bool) {

@@ -8,6 +8,7 @@ The watch finds places and ways with the person's iPhone, and then follows a way
 | Saved and last places | Keeps a copy of up to 20, and the last 5 that it led to | Sends them each time they change |
 | Ways | Sends its position, shows the answers | Works them out, also when the app isn't open |
 | Public transport | Shows up to six trips, and minutes until each leaves | Finds the next ones in its timetables |
+| The map | Draws the streets along the way | Sends them, part after part, from its maps' tiles |
 | Guidance and taps | Alone, with its own position | Isn't needed |
 | A new route, once the person has left the old one | Asks for one, and points back to the old one until it has it | Works it out |
 
@@ -16,6 +17,23 @@ The watch finds places and ways with the person's iPhone, and then follows a way
 The watch app compiles the Kit's files for a trip and its guidance (`project.yml` lists them), not the Kit itself: nigiri and opening hours have no build for the watch. So those files can't use either. What both say to each other is in `Wrist.swift`, where its tests run on Linux too.
 
 Messages between the two go through Apple's WatchConnectivity, only between a person's own devices. One message can have 65 KB, so a long trip goes over in pieces.
+
+## The map
+
+The watch draws a small map of its own: MapLibre has no build for the watch, and Apple's map would tell Apple where the person is. `Sketch.swift` has the streets, water and green for it. `SketchMaker.swift` takes them from the tiles of the iPhone's map, up to 300 m to each side of a walk, 450 m of a bike ride and 800 m of a drive. A kilometer on foot through a city has about 6 KB.
+
+The trip comes first, and the streets after it in parts of up to 5 km, for the next 50 km. By public transport only the walks have streets, and a ride shows just its line. When the iPhone isn't near, the map shows the way alone, and the watch asks again every half a minute.
+
+## A trip from the iPhone
+
+A trip that starts on the iPhone is a Live Activity (`LiveTrip.swift`, `Widgets/`). The system shows it on the lock screen, in the Dynamic Island and in the watch's Smart Stack. A tap there opens the watch app, because its `Info.plist` names `TripActivity`. A preview has none.
+
+The iPhone also tells the watch that there is a trip, and the watch gets the whole of it when the app opens (`Wrist.Led`). From then on it follows the trip alone, like one of its own. What differs:
+
+- **A new route** comes from the iPhone, which notices on its own that the person left the old one.
+- **Ending it** on one of them ends it on the other too, if they reach each other. When the system stops the iPhone's app, the watch goes on alone.
+- **By public transport,** the iPhone has notifications as well, and the system sends those to the watch while nobody uses the iPhone. Then the watch doesn't add its own, unless the iPhone is out of reach.
+- **A trip that started on the watch** goes on, even when another one starts on the iPhone.
 
 ## Taps
 
@@ -36,4 +54,4 @@ Off the route by public transport, the watch taps after 20 seconds, but doesn't 
 
 ## Trying it
 
-`-tour` starts a debug build without an iPhone, with the screen that `WAYFINDER_SCREEN` names (`Tour.swift`). Taps can only be felt on a real watch.
+`-tour` starts a debug build without an iPhone, with the screen that `WAYFINDER_SCREEN` names (`Tour.swift`). Taps can only be felt on a real watch, and two simulators that are a pair don't connect to each other, so a trip from the iPhone needs real devices too.
