@@ -6,6 +6,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
 - **Trails:** hiking, cycling and mountain bike routes with their length, ascent, descent and what is on the way. Tap one on the map or search for "hikes", and follow it with a way back when you leave it. A GPX file that you share with Wayfinder becomes a trail too.
+- **Links from other apps:** Wayfinder opens the places and directions that iOS gives the default navigation app, which you can choose in the EU under Settings, *Apps*, *Default Apps*.
 - **Wikipedia articles** about the map's places, whole and without a connection, in the country's languages and in English. Names of other places open their pages, and the device translates what you can't read.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places and trails** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.

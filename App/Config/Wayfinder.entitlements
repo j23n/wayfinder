@@ -14,5 +14,8 @@
 	<!-- iCloud's silent pushes, when another device wrote something. An export for the App Store makes it production. -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- The person can choose the app as the default one for navigation, in the EU. It then gets the geo-navigation links in Info.plist. -->
+	<key>com.apple.developer.navigation-app</key>
+	<true/>
 </dict>
 </plist>
