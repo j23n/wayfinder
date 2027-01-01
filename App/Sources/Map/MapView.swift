@@ -235,6 +235,8 @@ struct MapView: UIViewRepresentable {
                     return
                 }
             }
+            let c = Coordinate(map.convert(at, toCoordinateFrom: map))
+            model.tapped(at: c, within: 18 * map.metersPerPoint(atLatitude: c.lat), zoom: map.zoomLevel)
         }
 
         private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {

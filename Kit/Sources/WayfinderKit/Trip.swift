@@ -106,9 +106,13 @@ public struct Trip: Hashable, Sendable {
     /// Car: the speed limits, in km/h.
     public var limits: [Stretch<Int>] = []
     /// Meters up, all together. Nil when it isn't known.
-    public var climb: Double?
+    public var ascent: Double?
     public var hasToll = false
     public var hasFerry = false
+    /// Whether it follows a trail. Then no other way is as good, and the guide leads back to it.
+    public var isTrail = false
+    /// Meters above the sea along a trail, at even distances.
+    public var heights: [Int]?
     /// Transit: the parts, to draw each in its line's color.
     public var rides: [Stretch<Journey.Line>] = []
     public var leave: Date?
@@ -294,7 +298,7 @@ public enum Directions {
                 if h < low, top == low { low = h; top = h }
                 if top - h > 6 { up += max(0, top - low); low = h; top = h }
             }
-            trip.climb = up + max(0, top - low)
+            trip.ascent = up + max(0, top - low)
         }
     }
 
@@ -370,7 +374,7 @@ extension Trip {
             all.ways += moved(leg.ways)
             all.limits += moved(leg.limits)
             all.rides += moved(leg.rides)
-            all.climb = all.climb.flatMap { a in leg.climb.map { a + $0 } }
+            all.ascent = all.ascent.flatMap { a in leg.ascent.map { a + $0 } }
             all.hasToll = all.hasToll || leg.hasToll
             all.hasFerry = all.hasFerry || leg.hasFerry
             all.arrive = leg.arrive
