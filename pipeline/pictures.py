@@ -13,6 +13,7 @@ after a while.
     pipeline/pictures.py rome/places.sqlite milan/places.sqlite   gets those of maps ahead: first the pictures of them all
 """
 import argparse
+import collections
 import contextlib
 import datetime
 import fcntl
@@ -40,11 +41,11 @@ SOURCE = "https://qrank.toolforge.org/download/qrank.csv.gz"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OLD = 30  # Days after which the ranks are fetched again
 AGAIN = 180  # The same for an entry and its picture
-PACE = 2  # Seconds from one request to Commons to the next. With two pictures a second it refuses all after 150, for 10 minutes or more
+PACE = 0.5  # Seconds from one request to Commons to the next. Robots that name a contact may ask 200 times a minute, and others 10 times
 PART = 0.1  # Of the sights, and of the towns
 LEAST_SIGHTS, LEAST_TOWNS = 50, 20  # In a map, as far as it has them
 SIZE = 800  # Pixels at most, on the longer side
-THUMB = 960  # Commons makes pictures in a few widths, and this is the next one
+THUMB, LESS_WIDE = 960, 500  # Commons makes pictures in a few widths, and this is the next one. And the one for files that aren't as wide
 QUALITY = 60
 LONGEST = 120  # Letters in an author's name
 GROUPS = {"sight", "nature", "culture"}  # Of kinds.json
@@ -173,17 +174,21 @@ def look_up(db, ids, today, ask=articles.wikidata):
 # Wikimedia Commons
 
 last = 0  # When Commons was asked
+got = collections.Counter()  # Its answers, by what was asked for
 
 
 def load(url, timeout=120):
     global last
+    what = "details" if url.startswith(COMMONS) else "small version" if "/thumb/" in url else "original"
     for wait in (15, 60, 120, 300, 600, None):
         error = None
         time.sleep(max(0, last + PACE - time.time()))
         last = time.time()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=timeout) as r:
-                return r.read()
+                data = r.read()
+                got[what] += 1
+                return data
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
@@ -193,7 +198,7 @@ def load(url, timeout=120):
         except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 raise Failed(0, f"Wikimedia Commons can't be reached: {type(e).__name__}") from None
-        articles.pause(wait, error, "Commons")
+        articles.pause(wait, error, f"Commons ({what}, after {', '.join(f'{n} {x}' for x, n in got.items()) or 'nothing'})")
 
 
 def plain(text):
@@ -215,12 +220,12 @@ def author_of(about):
     return author if len(author) <= LONGEST else author[:LONGEST - 1].rstrip() + "…"
 
 
-def details(files, get=load):
+def details(files, get=load, width=THUMB):
     """Each file's small version, page, author, license and the day when it last changed. Without a free license, a file is left out."""
     out = {}
     files = sorted(files)
     for i in range(0, len(files), 50):
-        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|timestamp|extmetadata", "iiurlwidth": THUMB,
+        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|timestamp|extmetadata", "iiurlwidth": width,
                   "iiextmetadatafilter": "Artist|Attribution|LicenseShortName|LicenseUrl", "titles": "|".join("File:" + f for f in files[i:i + 50])}
         names, pages, more = {}, [], {}
         while more is not None:  # An answer can come in several parts
@@ -242,6 +247,9 @@ def details(files, get=load):
                 out[names.get(page["title"], page["title"])[5:].replace("_", " ")] = {
                     "url": info["thumburl"], "page": info["descriptionurl"], "author": author or "unknown author",
                     "license": license, "license_url": "https:" + url if url.startswith("//") else url, "day": info.get("timestamp", "9")[:10]}
+    # A file that isn't as wide has no such version, and Commons names the file itself. It soon refuses to send many of those
+    if narrow := [f for f, info in out.items() if "/thumb/" not in info["url"]] if width == THUMB else []:
+        out |= details(narrow, get, LESS_WIDE)
     return out
 
 
@@ -328,10 +336,11 @@ def main():
     a = p.parse_args()
     with articles.Store() as store:
         has = {id for id, in store.db.execute("SELECT DISTINCT wikidata FROM article")}
+    views = read_ranks(set().union(*map(places_of, a.places)), ranks())  # Once, because it takes seconds
     for rest in (False, True):
         for i, path in enumerate(a.places, 1):
             began, waited = time.time(), articles.waited.total()
-            found, _ = get(path, has=has, rest=rest)
+            found, _ = get(path, views=views, has=has, rest=rest)
             print(f"{i} of {len(a.places)}: {len(found):,} pictures in {path}{', and all entries looked up' if rest else ''}, after {(time.time() - began) / 60:.0f} minutes, "
                   f"{(articles.waited.total() - waited) / 60:.0f} of them waiting", flush=True)
 

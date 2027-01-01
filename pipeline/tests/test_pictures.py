@@ -120,6 +120,20 @@ class PicturesTests(unittest.TestCase):
         self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("CC BY-SA 3.0")), {})
         self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("Public domain"))["A.jpg"]["author"], "unknown author")
 
+    def test_takes_the_next_smaller_version_of_a_narrow_file(self):
+        widths, asked = {"Wide.jpg": 4000, "Narrow.jpg": 700, "Tiny.jpg": 300}, []
+
+        def answer(url):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            width, names = int(query["iiurlwidth"][0]), [t[5:] for t in query["titles"][0].split("|")]
+            asked.append((width, names))
+            at = lambda n: f"https://upload.example/thumb/{n}/{width}px-{n}" if widths[n] > width else f"https://upload.example/{n}"
+            return json.dumps({"query": {"pages": [{"title": "File:" + n, "imageinfo": [{"thumburl": at(n), "descriptionurl": "y", "extmetadata": {"LicenseShortName": {"value": "CC0"}}}]} for n in names]}}).encode()
+
+        found = {n: x["url"].split("example/")[1] for n, x in pictures.details(widths, answer).items()}
+        self.assertEqual(found, {"Wide.jpg": "thumb/Wide.jpg/960px-Wide.jpg", "Narrow.jpg": "thumb/Narrow.jpg/500px-Narrow.jpg", "Tiny.jpg": "Tiny.jpg"})
+        self.assertEqual(asked, [(960, ["Narrow.jpg", "Tiny.jpg", "Wide.jpg"]), (500, ["Narrow.jpg", "Tiny.jpg"])])
+
     def test_takes_free_licenses_only(self):
         for name in ("CC BY-SA 4.0", "CC BY 2.0", "CC-BY-SA-3.0", "CC0", "Public domain", "CC BY-SA 3.0 de"):
             self.assertTrue(pictures.FREE.match(name), name)
