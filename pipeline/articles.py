@@ -383,6 +383,8 @@ def text_of(article, lang):
     # Some Italian ones start with a poem or a quote, and a page that only lists meanings starts with "may refer to:"
     while out and re.search(r":$|^\(.*\)$", out[0].get("p", "")) or out and "i" in out[0]:
         out.pop(0)
+    # Who said a quote, which Wikimedia leaves out
+    out = [x for i, x in enumerate(out) if not (i and ("h" in out[i - 1] or "s" in out[i - 1]) and re.fullmatch(r"\([^()]*\)[.;]?", x.get("p", "")))]
     # A heading with nothing below it had a table or a gallery
     kept, below = [], None  # below: what the next part is
     for part in reversed(out):

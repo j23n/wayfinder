@@ -132,6 +132,8 @@ class Articles(unittest.TestCase):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
         page = article("San Petronio", section("Abstract", paragraph("Carducci le dedicò la poesia:"), verse, paragraph("È una chiesa.")))
         self.assertEqual(articles.text_of(page, "it"), [{"p": "È una chiesa."}])
+        page["sections"] += [section("Facade", paragraph("(Cesare Marchi, Grandi peccatori)"), paragraph("It has no marble.")), section("Quotes", paragraph("(Dante)"))]
+        self.assertEqual(articles.text_of(page, "it")[1:], [{"h": "Facade"}, {"p": "It has no marble."}])
         meanings = article("MIM", section("Abstract", paragraph("MIM may refer to:"), verse)) | {"abstract": "MIM may refer to:"}
         self.assertEqual(articles.lead_of(meanings, articles.text_of(meanings, "en"), "en"), "")
 
