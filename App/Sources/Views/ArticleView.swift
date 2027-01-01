@@ -8,6 +8,7 @@ struct About: View {
     @Environment(AppModel.self) private var model
     let place: Place
     @State private var article: Article?
+    @State private var picture: UIImage?
     @State private var languages: [String] = []
     @State private var translated: String?
     @State private var translation: TranslationSession.Configuration?
@@ -18,7 +19,16 @@ struct About: View {
         VStack(alignment: .leading, spacing: 0) {
             if let article {
                 SectionTitle("About")
-                Text(translated ?? article.lead).font(.subheadline).lineLimit(6).environment(\.locale, Locale(identifier: article.language))
+                HStack(alignment: .top, spacing: 14) {
+                    Text(translated ?? article.lead).font(.subheadline).lineLimit(6).environment(\.locale, Locale(identifier: article.language)).frame(maxWidth: .infinity, alignment: .leading)
+                    if let picture {
+                        // The article has it in full, with its author
+                        Button { model.read(place, translates: translated != nil) } label: {
+                            Image(uiImage: picture).resizable().scaledToFill().frame(width: 104, height: 116).clipShape(.rect(cornerRadius: 12)).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Picture of \(place.title)")
+                    }
+                }
                 if canTranslate, translated == nil {
                     Button { failed = false; translation = .to(own, from: article.language, after: translation) } label: { Label("Translate to \(Language.name(own))", systemImage: "translate") }
                         .buttonStyle(BoxButton()).padding(.top, 10)
@@ -34,11 +44,12 @@ struct About: View {
         }
         .task(id: place.id) {
             let search = model.articles, place = place, preferred = Locale.preferredLanguages
-            let found = await Task.detached { () -> ([String], Article?) in
+            let found = await Task.detached { () -> ([String], Article?, UIImage?) in
                 let languages = search.languages(of: place, preferred: preferred)
-                return (languages, languages.first.flatMap { search.article(of: place, in: $0) })
+                let article = languages.first.flatMap { search.article(of: place, in: $0) }
+                return (languages, article, search.picture(of: place).flatMap { UIImage(data: $0.data)?.preparingForDisplay() })
             }.value
-            (languages, article) = found
+            (languages, article, picture) = found
             if let article { canTranslate = await Language.canTranslate(article.language, to: own) }
         }
         .translationTask(translation) { session in
@@ -59,6 +70,7 @@ struct ArticleView: View {
     @State private var languages: [String] = []
     /// The entries in Wikidata that a map on the device has a place for.
     @State private var known: Set<String> = []
+    @State private var picture: (image: UIImage, about: Picture)?
     /// The parts in the person's language.
     @State private var translated: [Article.Part]?
     @State private var translation: TranslationSession.Configuration?
@@ -77,6 +89,7 @@ struct ArticleView: View {
                 Line()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        if let picture { view(of: picture.image, about: picture.about).padding(.top, 14).id(-2) }
                         if isTranslating || translated != nil || failed { state(article).padding(.top, 14).id(-1) }
                         ForEach(Array((translated ?? article.parts).enumerated()), id: \.offset) { index, part in
                             view(of: part).onGeometryChange(for: Spot.Frame.self) { Spot.Frame(y: $0.frame(in: .scrollView).minY, inText: $0.frame(in: .named(Self.scheme)).minY, height: $0.size.height) } action: { moved(index, to: $0) }
@@ -121,19 +134,21 @@ struct ArticleView: View {
 
     private func load(_ language: String?) async {
         let search = model.articles, place = place, preferred = Locale.preferredLanguages
-        let found = await Task.detached { () -> ([String], Article?, Set<String>) in
+        let found = await Task.detached { () -> ([String], Article?, Set<String>, (UIImage, Picture)?) in
             let languages = search.languages(of: place, preferred: preferred)
-            guard let first = language ?? languages.first, let article = search.article(of: place, in: first) else { return (languages, nil, []) }
+            guard let first = language ?? languages.first, let article = search.article(of: place, in: first) else { return (languages, nil, [], nil) }
             let ids = Set(article.parts.flatMap(\.links).map(\.id))
-            return (languages, article, ids.filter { search.place($0) != nil })
+            let picture = search.picture(of: place).flatMap { p in UIImage(data: p.data)?.preparingForDisplay().map { ($0, p) } }
+            return (languages, article, ids.filter { search.place($0) != nil }, picture)
         }.value
-        (languages, article, known) = found
+        (languages, article, known) = (found.0, found.1, found.2)
+        picture = found.3.map { (image: $0.0, about: $0.1) }
         translated = nil
         failed = false
         guard let article else { return }
         let before = model.reading[place.id]
         position = ScrollPosition(idType: Int.self, edge: .top)
-        (spot.part, spot.past, spot.wanted) = (0, 0, nil)
+        (spot.part, spot.past, spot.wanted) = (nil, 0, nil)
         if let before, before.language == article.language, let part = before.part {
             spot.wanted = (part, before.past)
             position.scrollTo(id: part, anchor: .top)
@@ -164,6 +179,8 @@ struct ArticleView: View {
             if wanted.past > 0 { position.scrollTo(y: frame.inText + wanted.past) }
         } else if frame.y <= 1, frame.y + frame.height > 1 {
             (spot.part, spot.past) = (part, max(0, -frame.y))
+        } else if part == 0, frame.y > 1 {
+            (spot.part, spot.past) = (nil, 0)
         }
     }
 
@@ -211,6 +228,23 @@ struct ArticleView: View {
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink).padding(.horizontal, 12).frame(height: 36).background(Theme.soft, in: .capsule)
         }
         .accessibilityLabel("Language")
+    }
+
+    private func view(of image: UIImage, about picture: Picture) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 420).clipShape(.rect(cornerRadius: 12)).accessibilityLabel("Picture of \(place.title)")
+            Text(credit(picture)).font(.footnote).foregroundStyle(Theme.muted)
+        }
+    }
+
+    /// Who made a picture, and links to its license and its page.
+    private func credit(_ picture: Picture) -> AttributedString {
+        func link(_ text: String, _ url: URL?) -> AttributedString {
+            var out = AttributedString(text)
+            if let url { (out.link, out.foregroundColor) = (url, Theme.transit) }
+            return out
+        }
+        return AttributedString("Picture: \(picture.author), ") + link(picture.license, picture.licenseURL) + AttributedString(", from ") + link("Wikimedia Commons", picture.page)
     }
 
     @ViewBuilder private func state(_ article: Article) -> some View {
@@ -261,7 +295,8 @@ struct ArticleView: View {
 @MainActor private final class Spot {
     struct Frame: Equatable, Sendable { var y, inText, height: CGFloat }
 
-    var part = 0
+    /// Nil above the first part, where the picture is.
+    var part: Int?
     var past: CGFloat = 0
     /// Where to go back to, until that part is there.
     var wanted: (part: Int, past: CGFloat)?

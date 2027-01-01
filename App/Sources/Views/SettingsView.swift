@@ -305,7 +305,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -407,6 +407,7 @@ private struct AboutView: View {
                 if let url = URL(string: "https://mangrove.reviews") { Link("Reviews and pictures by their authors, from Mangrove, CC BY 4.0 unless a review says otherwise", destination: url) }
                 if let url = URL(string: "https://cartes.app") { Link("Reviews and pictures by their authors, from cartes.app and Wayfinder, ODbL 1.0", destination: url) }
                 if let url = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/") { Link("Articles from Wikipedia by their authors, shortened, CC BY-SA 4.0. Each has a link to the whole article", destination: url) }
+                if let url = URL(string: "https://commons.wikimedia.org") { Link("Their pictures from Wikimedia Commons, made smaller. Each names its author and its license", destination: url) }
                 if let url = URL(string: "https://docs.overturemaps.org/attribution/") { Link("Towns from Overture Maps Foundation, ODbL 1.0, with data from Microsoft, ODbL 1.0, and Esri Community Maps, LINZ and geoBoundaries, CC BY 4.0", destination: url) }
                 if let url = URL(string: "https://github.com/tilezen/joerd/blob/master/docs/attribution.md") { Link("Heights from Terrain Tiles by Mapzen", destination: url) }
             }

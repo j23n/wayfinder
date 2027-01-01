@@ -561,8 +561,8 @@ def wanted(places):
         db.close()
 
 
-def write(store, ids, pages, langs, out):
-    """`pages` has the entries of pages. The file says which ones they are, because their places don't."""
+def write(store, ids, pages, langs, out, pictures={}):
+    """`pages` has the entries of pages, and `pictures` what pictures.py got. The file says which ones they are, because their places don't."""
     if os.path.exists(out):
         os.remove(out)
     named = {}
@@ -578,7 +578,8 @@ def write(store, ids, pages, langs, out):
     with contextlib.closing(db):
         db.executescript("""PRAGMA page_size=4096;
             CREATE TABLE article(wikidata TEXT, lang TEXT, title TEXT, url TEXT, date TEXT, lead TEXT, body BLOB, PRIMARY KEY(wikidata, lang)) WITHOUT ROWID;
-            CREATE TABLE page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
+            CREATE TABLE page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;
+            CREATE TABLE picture(wikidata TEXT PRIMARY KEY, data BLOB, author TEXT, license TEXT, license_url TEXT, page TEXT);""")
         for id in sorted(ids | set(pages.values())):
             for lang in langs:
                 row = store.db.execute("SELECT title, url, date, content FROM article WHERE lang=? AND wikidata=?", (lang, id)).fetchone()
@@ -598,6 +599,8 @@ def write(store, ids, pages, langs, out):
                 db.execute("INSERT INTO article VALUES(?,?,?,?,?,?,?)", (id, lang, *row[:3], lead, body))
                 count += 1
         db.executemany("INSERT INTO page VALUES(?,?)", sorted(pages.items()))
+        # Only with an article, as they are on its page
+        db.executemany("INSERT INTO picture SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM article WHERE wikidata=?)", [(id, *row, id) for id, row in sorted(pictures.items())])
         db.commit()
         db.execute("VACUUM")
     return count
@@ -607,10 +610,14 @@ def languages(country):
     return list(dict.fromkeys([*LANGUAGES.get(country, []), "en"]))
 
 
-def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True):
+def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True, pictures=None):
     """Without an account, or with `fetches` off, a map gets what the store has."""
     ids, pages = wanted(places)
     langs = languages(country)
+    if not pictures:
+        from pictures import get as pictures
+    found, wrong = pictures(places)
+    ids -= wrong
     with Store(path) as store:
         known = dict(store.db.execute("SELECT name, wikidata FROM page"))
         try:
@@ -622,10 +629,10 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
                 refresh(store, ids | {known[p] for p in pages if p in known}, langs, today, account, lambda text: print("  " + text, flush=True), ask)
         except Failed as e:
             print(f"  LOOK: some articles are missing or old. {e}", flush=True)
-        count = write(store, ids, {p: known[p] for p in pages if p in known}, langs, out)
+        count = write(store, ids, {p: known[p] for p in pages if p in known}, langs, out, found)
     if not count:
         os.remove(out)
-    print(f"  articles: {count:,} about {len(ids) + len(pages):,} places, in {', '.join(langs)}", flush=True)
+    print(f"  articles: {count:,} about {len(ids) + len(pages):,} places, in {', '.join(langs)}, and {len(found):,} pictures", flush=True)
     return count
 
 
