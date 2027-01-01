@@ -73,8 +73,14 @@ def full(tags):
 
 
 def is_regional(tags):
-    """Whether a line's trains go from town to town. Their sign says so, or nobody gave them a color or called them local."""
-    return any(t["route"] == "train" for t in tags) and (bool(REGIONAL.match(short(tags[0]))) or not any(color(t, "") or LOCAL & set(t.get("service", "").split(";")) or re.match(r"S\s?\d", short(t)) for t in tags))
+    """Whether a line's trains go from town to town. Their sign says so, or nobody gave them a color or called them local. An R 4
+    is regional around Milan and local in Barcelona, where it's called so."""
+    if not any(t["route"] == "train" for t in tags):
+        return False
+    sign, is_local = short(tags[0]), any(LOCAL & set(t.get("service", "").split(";")) for t in tags)
+    if REGIONAL.match(sign) or is_local or re.match(r"R\s?\d", sign):
+        return bool(REGIONAL.match(sign)) or not is_local
+    return not (any(color(t, "") for t in tags) or re.match(r"S\s?\d", sign))
 
 
 def is_line(tags):

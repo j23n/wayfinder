@@ -100,9 +100,9 @@ class Lines(unittest.TestCase):
 
     def test_who_is_regional(self):
         train = lambda **tags: [{"route": "train", **tags}]
-        for tags in (train(ref="RB16", colour="#ff0000"), train(ref="RE 2"), train(ref="R4"), train(ref="REG"), train(ref="R4", service="regional")):
+        for tags in (train(ref="RB16", colour="#ff0000"), train(ref="RE 2"), train(ref="R4"), train(ref="REG"), train(ref="R4", service="regional"), train(ref="R16", colour="#00ff00")):
             self.assertTrue(railways.is_regional(tags), tags)
-        for tags in (train(ref="FL3", colour="#88aca0", service="regional"), train(ref="LEX", service="commuter"), train(ref="S5"), train(ref="R1", colour="#ff0000"), [{"route": "light_rail", "ref": "RB"}]):
+        for tags in (train(ref="FL3", colour="#88aca0", service="regional"), train(ref="LEX", service="commuter"), train(ref="S5"), train(ref="R1", colour="#ff0000", service="commuter"), [{"route": "light_rail", "ref": "RB"}]):
             self.assertFalse(railways.is_regional(tags), tags)
 
     def test_two_cities_have_a_line_1(self):
