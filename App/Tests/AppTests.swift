@@ -444,6 +444,44 @@ import WayfinderKit
         #expect(m.store.saved.all.count == 1)
     }
 
+    @Test func opensLinksFromOtherApps() async throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")).info.start.coordinate, gordes = try #require(m.library.pack("gordes")).info.start.coordinate
+        func open(_ text: String) throws { m.open(try #require(MapLink(try #require(URL(string: "geo-navigation:///" + text))))) }
+        func at(_ c: Coordinate) -> String { "\(c.lat),\(c.lon)" }
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.showsSettings = true
+        try open("place?coordinate=" + at(gordes))
+        #expect(m.screen.place?.coordinate == gordes && m.area?.id == "gordes" && !m.showsSettings)
+
+        // Directions in another map than the one on screen, from somewhere else and with a stop
+        let from = bologna.moved(900, bearing: 90), stop = bologna.moved(500, bearing: 0)
+        try open("directions?source=\(at(from))&waypoint=\(at(stop))&destination=\(at(bologna))")
+        #expect(m.screen == .directions && m.area?.id == "bologna" && m.notice == nil)
+        #expect(m.ends.map { m.place(of: $0)?.coordinate } == [from, stop, bologna])
+        m.choose(.walk)
+        try await wait { m.trip != nil }
+
+        // On the way, a link waits until the person wants it
+        m.startGuiding()
+        try open("place?coordinate=" + at(gordes))
+        #expect(m.guide != nil && m.screen == .navigation && m.notice?.button == "Open")
+        m.noticeTapped()
+        #expect(m.guide == nil && m.screen.place?.coordinate == gordes)
+
+        // Only the start's name: the way starts here, and the app says what's missing
+        try open("directions?source=Somewhere&destination=" + at(bologna))
+        #expect(m.ends.first == .here && m.ends.count == 2 && m.notice != nil)
+
+        // No map there, so the place's page offers one
+        let florence = Coordinate(lat: 43.7696, lon: 11.2558)
+        try open("directions?destination=" + at(florence))
+        #expect(m.screen.place?.coordinate == florence)
+
+        try open("place?address=Via%20Zamboni%2033,%20Bologna")
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        #expect(m.screen == .home && m.hits.first?.place.title == "Via Zamboni 33")
+    }
+
     @Test func searchesAsThePersonTypes() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))

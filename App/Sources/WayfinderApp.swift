@@ -1,4 +1,5 @@
 import SwiftUI
+import WayfinderKit
 
 @main
 struct WayfinderApp: App {
@@ -24,6 +25,7 @@ struct WayfinderApp: App {
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
                 .task { await model.sync.start() }
+                .onOpenURL { url in if let link = MapLink(url) { model.open(link) } }
                 .onChange(of: phase, initial: true) { model.sync.setActive(phase == .active) }
         }
     }

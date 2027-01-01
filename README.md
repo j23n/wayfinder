@@ -5,6 +5,7 @@ Offline maps and directions for iPhone and iPad, made from [OpenStreetMap](https
 - **Directions on foot, by bike, by car and by public transport,** from any place to any other with stops on the way, worked out on the device, with spoken guidance. By public transport, you can leave now or at a later time, and always see what leaves next, also when that's tomorrow.
 - **Search by what you mean,** such as "quiet café with a terrace", in all places of the map.
 - **139,000 cities and towns worldwide** in search, also where you have no map yet. A place without a map offers the one to download.
+- **Links from other apps:** Wayfinder opens the places and directions that iOS gives the default navigation app, which you can choose in the EU under Settings, *Apps*, *Default Apps*.
 - **Map layers** for hiking, cycling, public transport, parking, and toilets and water.
 - **Saved places** in lists, each with its own pin color, under names of your own. They stay the same on all your devices once you turn on sync, and each device can hide single lists on the map.
 - **Reviews** that belong to their authors, with stars and pictures from [Mangrove](https://mangrove.reviews) and texts from [cartes.app](https://cartes.app). You can post to both: a Mangrove account is only a key that the app makes, and cartes.app's reviews go into your own [AT Protocol](https://atproto.com) account, such as the one you use for Bluesky.
