@@ -261,12 +261,15 @@ def checked(areas, found, source):
     return good
 
 
+def named(lists):
+    """The names of all files that are in use."""
+    return {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
+
+
 def publish(folders, place, say=print):
     """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
     that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
-    named = lambda: {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
-    before = named()
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
@@ -304,20 +307,22 @@ def publish(folders, place, say=print):
         with open(path, "w") as f:
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
-    # Someone may have the last list and be downloading with it, so what it names goes next time
-    place.clean(before | named())
+    place.clean(named(lists))
     return lists
 
 
 def retire(ids, place):
-    """Takes maps off the list, such as one that was split. Their files go with the next map that is published."""
+    """Takes maps off the list, such as one that was split, and deletes their files."""
     lists = {"maps": [], "networks": [], **place.read_list()}
+    for country in {m["info"]["country"] for m in lists["maps"] if m["info"]["id"] in ids}:
+        place.of(country)  # To clean it
     lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
     with tempfile.TemporaryDirectory() as work:
         path = os.path.join(work, LIST)
         with open(path, "w") as f:
             json.dump(lists, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
+    place.clean(named(lists))
     return lists
 
 

@@ -307,7 +307,7 @@ def build(osm_path, area, out_path):
             db.execute("INSERT INTO number VALUES(?,?,?,?)", (sid, one.strip().lower(), lat, lon))
             kept += 1
     db.executescript("""
-        CREATE INDEX place_kind ON place(kind);
+        CREATE INDEX place_kind ON place(kind, lat, lon);
         CREATE INDEX place_osm ON place(osm) WHERE osm<>'';
         CREATE INDEX number_street ON number(street, number);
         INSERT INTO place_fts(place_fts) VALUES('optimize');
