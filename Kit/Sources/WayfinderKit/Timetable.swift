@@ -3,13 +3,13 @@ import Foundation
 
 /// One way to get somewhere by public transport.
 public struct Journey: Hashable, Sendable {
-    public struct Stop: Hashable, Sendable {
+    public struct Stop: Hashable, Codable, Sendable {
         public var name: String
         public var coordinate: Coordinate
         public var time: Date
     }
 
-    public struct Line: Hashable, Sendable {
+    public struct Line: Hashable, Codable, Sendable {
         public var ref: String
         public var name: String
         /// bus, tram, train, subway, ferry, funicular or cable
@@ -18,6 +18,9 @@ public struct Journey: Hashable, Sendable {
         public var color: String
         /// Runs only when someone booked it, such as a call-a-bus.
         public var isOnRequest = false
+
+        /// What is on its sign. A few operators add their own number for a trip, such as "FREE1_OP1".
+        public var sign: String { ref.isEmpty ? name : ref.split(separator: "_").first.map(String.init) ?? ref }
     }
 
     public enum Leg: Hashable, Sendable {
@@ -265,6 +268,14 @@ public final class Timetable: @unchecked Sendable {
         return UnsafeBufferPointer(start: list, count: count).map {
             (Self.line($0.line, $0.line_name, $0.kind, $0.color), Self.tidy($0.headsign.string), shift(Date(timeIntervalSince1970: TimeInterval($0.time)), weeks: weeks))
         }
+    }
+
+    /// When a ride's line goes on to the same place from the stop where the ride starts, after it.
+    public func later(than ride: Ride, hours: Int64 = 3, limit: Int = 3) -> [Date] {
+        guard let first = ride.stops.first else { return [] }
+        let all = departures(near: first.coordinate, within: 40, after: first.time.addingTimeInterval(60), hours: hours, limit: 400)
+        return all.filter { $0.line.sign == ride.line.sign && $0.line.mode == ride.line.mode && $0.headsign == ride.headsign }.map(\.time)
+            .reduce(into: []) { times, time in if times.count < limit, times.last != time { times.append(time) } }
     }
 
     // MARK: Words
