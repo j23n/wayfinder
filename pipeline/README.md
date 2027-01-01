@@ -111,7 +111,7 @@ pipeline/release.py --keep                   # leaves the working files there, t
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
-1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet, or doesn't say where roads cross its border.
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails or no metro, tram and train lines yet, or doesn't say where roads cross its border.
 2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
@@ -227,6 +227,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | --- | --- |
 | Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
 | Places | A kind with 10% fewer, or half for a rare kind |
+| Metro, tram and train lines | No file, or 20% fewer of a kind |
 | Trails | No file, or a kind with 10% fewer, or half for a rare kind |
 | Drawn tiles | 2% fewer at a zoom |
 | Squares of roads | Any that is gone, or that lost half its size |

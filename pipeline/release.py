@@ -411,7 +411,7 @@ class Run:
 
         def is_old(r):
             info = best.get(r["id"])
-            if info is None or maps or info["date"] < oldest or "trails" not in info["sizes"] or "crossings" not in info or info.get("border") != build.lines(r["border"]):
+            if info is None or maps or info["date"] < oldest or not {"trails", "railways"} <= set(info["sizes"]) or "crossings" not in info or info.get("border") != build.lines(r["border"]):
                 return True
             # Its roads lead into a map that is now several, or has another ID
             return any(p[0] not in ids for p in info["crossings"]["points"])
