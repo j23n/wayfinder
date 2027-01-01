@@ -56,6 +56,20 @@ import WayfinderKit
         #expect(trips.allSatisfy { !$0.rides.isEmpty && ($0.leave ?? .distantPast) >= q.leaving.addingTimeInterval(-60) })
     }
 
+    /// One map has both ends, and the other one no faster road.
+    @Test(arguments: [TravelMode.walk, .bike, .car, .transit])
+    func staysInAMapThatHasTheBestWay(_ mode: TravelMode) async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (west, east, way) = try await halves(mode == .transit ? .car : mode)
+        var q = question(mode)
+        q.to = way.path.point(at: way.path.length * 0.35)
+        q.leaving = Date()
+        try #require(west.info.contains(q.to))
+        let answer = try await DirectionsEngine().answer(q, in: [west, east], others: [try whole().info])
+        #expect(answer.missing.isEmpty && !answer.trips.isEmpty)
+        #expect(try await DirectionsEngine().trips(q, in: [west]) == answer.trips)
+    }
+
     @Test func namesTheMapsThatAreMissing() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (west, east, _) = try await halves(.car), engine = DirectionsEngine()
