@@ -254,7 +254,7 @@ final class AppModel {
             out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
-        case .place(let p), .review(let p), .edit(let p):
+        case .place(let p), .article(let p), .review(let p), .edit(let p):
             out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
         case .directions, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
