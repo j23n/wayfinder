@@ -277,6 +277,8 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let d = t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2027-01-13 09:00"))
         #expect(d.count == 12)
         #expect(zip(d, d.dropFirst()).allSatisfy { $0.time <= $1.time })
+        // They began somewhere in the region, and the trains not all at the same place
+        #expect(d.allSatisfy { $0.from.distance(to: Coordinate(lat: 44.5, lon: 11.34)) < 1_500_000 } && Set(d.map(\.from)).count > 1)
     }
 
     @Test func walksTakeTheTimeTheyReallyTake() throws {
@@ -334,7 +336,7 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     }
 
     @Test func readsDestinationsWell() {
-        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
+        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("NAZIONALE/TORINO", "Nazionale/Torino"), ("TERMINI (MA-MB-FS)", "Termini (MA-MB-FS)"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
     }
 
     @Test func saysThatABusHasToBeBooked() {

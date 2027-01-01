@@ -108,7 +108,7 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna."):
+def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
     db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
@@ -119,6 +119,12 @@ def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one
         db = sqlite3.connect(os.path.join(folder, "trails.sqlite"))
         db.execute("CREATE TABLE trail(n INTEGER PRIMARY KEY, kind TEXT)")
         db.executemany("INSERT INTO trail(kind) VALUES ('hiking')", [()] * trails)
+        db.commit()
+        db.close()
+    if trams:
+        db = sqlite3.connect(os.path.join(folder, "railways.sqlite"))
+        db.execute("CREATE TABLE line(id TEXT, mode TEXT)")
+        db.executemany("INSERT INTO line(mode) VALUES ('tram')", [()] * trams)
         db.commit()
         db.close()
     db = sqlite3.connect(os.path.join(folder, "map.mbtiles"))
@@ -138,7 +144,7 @@ def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if (trails or p != "trails") and (articles or p != "articles")}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if (trails or p != "trails") and (articles or p != "articles") and (trams or p != "railways")}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 
@@ -186,6 +192,17 @@ class Maps(Case):
         self.assertIn("8 trails of the kind hiking, and 20 before", self.problems(trails=8))
         shutil.rmtree(self.at("new"))
         self.assertEqual(self.problems(trails=0), ["the trails: missing"])
+
+    def test_trams_gone(self):
+        self.assertEqual(self.problems(trams=9), [])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(trams=7), ["7 tram lines, and 10 before"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(trams=0), ["the metro, tram and train lines: missing"])
+
+    def test_the_first_trams(self):
+        new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trams=0)
+        self.assertEqual(check.check(new, old, tool="", today=TODAY)[0], [])
 
     def test_the_first_trails(self):
         new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trails=0)

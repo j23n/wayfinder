@@ -17,6 +17,16 @@ public struct Journey: Hashable, Sendable {
         public var color: String
         /// Runs only when someone booked it, such as a call-a-bus.
         public var isOnRequest = false
+        /// What its timetable calls it. Only a departure has it.
+        public var key: Key?
+
+        /// What is on its sign. A few operators add their own number for a trip, such as "FREE1_OP1".
+        public var sign: String { ref.isEmpty ? name : ref.split(separator: "_").first.map(String.init) ?? ref }
+
+        /// The number of a line in one map's timetable, and of the operator's file that it's from.
+        public struct Key: Codable, Hashable, Sendable {
+            var source, line: UInt32
+        }
     }
 
     public enum Leg: Hashable, Sendable {

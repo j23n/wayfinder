@@ -23,6 +23,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/`, and `trim.py` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
+| `railways.sqlite` | Metro, tram and local train lines, and their stations | `railways.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
 | `articles.sqlite` | The Wikipedia articles about its places, and pictures of the best known ones | `articles.py`, `pictures.py` |
@@ -34,6 +35,20 @@ The `border` has the region's shape: for each polygon its outer line and then it
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
+
+## The public transport lines
+
+`railways.py` makes the metro, tram and local train lines from OpenStreetMap's routes, both for the drawn map and for `railways.sqlite`. Buses aren't among them: there are too many to tell them apart on a map, and the app takes a bus line's way and stops from the timetable.
+
+- All ways of a line, there, back and to each branch, become one line with one color. Trains that only pass through, such as Intercitys and night trains, are left out, and so is a line without stops or without a sign.
+- Lines that share a track share its points, and lie next to each other. In the tiles' layer `railway`, `slot` says how many lines' widths a stretch is to the right of the track, in the direction of its points. A stretch where a line changes its slot is many short ones. The app multiplies the slot by the width of a line, so the lines touch at every zoom.
+- Regional trains, which go from town to town, have the mode `regional` in `railway`, one gray and the slot 0. Around Munich there are 30 of them on the same tracks. They are drawn below the others, as one thin line. Night trams and museum lines are left out.
+- The layer `badge` has the places for the lines' signs, with the zoom `from` which there is room for each. Lines on one track take turns.
+- A station is all stops that have one name and are close. The layer `station` has a mark for each track of it, with the slots from `low` to `high` that it covers and the compass direction of the track, `turn`. Lines of the mode `link` join the marks of one station.
+- A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.
+- The layer `transit` still has the metro's, the trams' and the trains' tracks, for apps from before these layers.
+
+In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`. The table `place` has the IDs of all places that a station stands for, such as a tram stop's two platforms.
 
 ## What gets a page
 
@@ -98,7 +113,7 @@ pipeline/release.py --keep                   # leaves the working files there, t
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
-1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet, or doesn't say where roads cross its border.
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails or no metro, tram and train lines yet, or doesn't say where roads cross its border.
 2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
@@ -214,6 +229,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | --- | --- |
 | Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
 | Places | A kind with 10% fewer, or half for a rare kind |
+| Metro, tram and train lines | No file, or 20% fewer of a kind |
 | Trails | No file, or a kind with 10% fewer, or half for a rare kind |
 | Drawn tiles | 2% fewer at a zoom |
 | Squares of roads | Any that is gone, or that lost half its size |

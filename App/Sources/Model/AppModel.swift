@@ -16,6 +16,8 @@ final class AppModel {
         case list(String), editList(String?)
         /// A trail, the ones under the person's finger, and those of a file that they opened.
         case trail(Trail), trails([Trail]), addTrails([Trail], file: String)
+        /// A line of public transport with the way that is shown, and those under the person's finger.
+        case line(TransitLine, way: Int), lines([TransitLine])
 
         /// The trails that are on the map with it.
         var trails: [Trail] {
@@ -201,6 +203,15 @@ final class AppModel {
     private func mapsChanged() {
         let same = area.flatMap { library.pack($0.id) }
         area = same
+        // A new timetable has other numbers for its lines
+        stopLines = nil
+        stack.removeAll { screen in
+            switch screen {
+            case .line(let line, _): line.map != nil
+            case .lines(let lines): lines.contains { $0.map != nil }
+            default: false
+            }
+        }
         if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
             // The map of the place on screen has arrived
             if pack.id != same?.id { open(p) }
@@ -271,8 +282,15 @@ final class AppModel {
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
-            out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
-        case .trails: break
+            // The stops of the lines at a bus stop
+            if !linesHere.isEmpty { out = Set(linesHere.flatMap { $0.ways.flatMap(\.stops) }.map(\.coordinate)).map { MapMark(.point($0), icon: "stops", isPin: false) } }
+            out += [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+        case .trails, .lines: break
+        case .line(let line, let way):
+            guard line.ways.indices.contains(way) else { break }
+            let stops = line.ways[way].stops
+            // Where there is no room for all names, the ends' come first
+            for (i, s) in stops.enumerated() { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "line-stop", name: s.name, isPin: false, order: i == 0 || i == stops.count - 1 ? 1 : 0)) }
         case .trail(let t): out = marks(of: t)
         case .addTrails(let all, _): out = all.flatMap(marks(of:))
         case .navigation where guide?.trip.isTrail == true:
@@ -329,7 +347,18 @@ final class AppModel {
     /// Whether the map has nothing on it that isn't about the way. Along a trail, water and views are.
     var isPlain: Bool { showsWay && trip?.isTrail == false }
 
+    /// Whether the map has one line, or those of one stop, in front of all others.
+    var isFaded: Bool {
+        switch screen {
+        case .line: true
+        case .place: !linesHere.isEmpty
+        default: false
+        }
+    }
+
     var lines: [MapLine] {
+        if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
+        if case .place = screen, !linesHere.isEmpty { return linesHere.flatMap { $0.path(of: 0) }.map { MapLine(points: $0, color: Theme.busesHex, isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
         var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
         // The way back to a trail
@@ -339,7 +368,14 @@ final class AppModel {
 
     func tapped(_ place: Place) {
         switch screen {
-        case .home, .place, .layers, .list, .trail, .trails:
+        case .line(let line, _):
+            // A station or a stop of the line
+            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop) } else { open(place) }
+        case .home, .place, .layers, .list, .trail, .trails, .lines:
+            if place.kindID == "point", !linesHere.isEmpty {
+                if let stop = library.pack(at: place.coordinate)?.places.stop(near: place.coordinate, within: 60) { open(stop) }
+                return
+            }
             if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
         default: break
         }
@@ -355,7 +391,7 @@ final class AppModel {
     /// The person tapped where there is no place: maybe on a trail.
     func tapped(at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
-        case .home, .place, .layers, .list, .trail, .trails: break
+        case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
         }
         let drawn = drawnTrails.map(\.trail), overlays = settings.overlays, maps = TrailSearch(library.packs.compactMap(\.trails)), before = screen
@@ -436,6 +472,99 @@ final class AppModel {
         if !points.isEmpty { move(.show(points, maxZoom: 16)) }
     }
 
+    // MARK: Lines
+
+    var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
+
+    /// The buses at the stop on screen, for the map. Only while the public transport layer is on.
+    private var linesHere: [TransitLine] {
+        guard case .place(let p) = screen, p.id == stopLines?.place, settings.overlays.contains(.transit) else { return [] }
+        return stopLines?.lines ?? []
+    }
+    private var stopLines: (place: String, lines: [TransitLine])?
+
+    /// The buses that findLines found at a stop.
+    func stopLines(at place: Place) -> [TransitLine] { stopLines?.place == place.id ? stopLines?.lines ?? [] : [] }
+
+    /// Finds the buses at a stop for the map.
+    func findLines(at place: Place) async {
+        guard place.kindID == "bus_stop", stopLines?.place != place.id, let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return }
+        let c = place.coordinate, id = pack.id
+        let found = await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
+        if !Task.isCancelled { stopLines = (place.id, found) }
+    }
+
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where
+    /// no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], at c: Coordinate, within meters: Double, zoom: Double) {
+        switch screen {
+        case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
+        default: return
+        }
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        Task {
+            let found = await Self.off {
+                var seen: Set<String> = []
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
+                guard rails.isEmpty, !buses.isEmpty else { return rails }
+                let near = (timetable?.lines(near: c, within: 400) ?? []).filter { $0.line.mode == "bus" }, known = Set(near.map(\.line.ref))
+                let refs = buses.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            }
+            guard screen == before else { return }
+            guard let first = found.first else { tapped(at: c, within: meters, zoom: zoom); return }
+            if found.count == 1 { if case .line(let line, _) = screen, line.id == first.id { return } else { open(first, at: c) } } else {
+                if case .lines = screen { stack[stack.count - 1] = .lines(found) } else { stack.append(.lines(found)) }
+                size = .middle
+            }
+        }
+    }
+
+    /// Opens a line's page.
+    /// - Parameter c: where the person found it, for the way that stops there.
+    func open(_ line: TransitLine, to end: String? = nil, at c: Coordinate? = nil) {
+        let way = line.way(to: end, at: c)
+        if case .line = screen { stack[stack.count - 1] = .line(line, way: way) } else { stack.append(.line(line, way: way)) }
+        size = .middle
+        show(line, way)
+    }
+
+    /// Opens the page of a line that leaves from a stop.
+    func open(_ next: Timetable.Next, from c: Coordinate) {
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        Task {
+            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            if let found, screen == before { open(found, to: next.headsign, at: c) }
+        }
+    }
+
+    /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
+    func open(sign line: TransitLine, from c: Coordinate) {
+        guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
+        let before = screen
+        Task {
+            if let found = await Self.off({ timetable.line(key)?.from(map: id) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
+        }
+    }
+
+    /// Shows another of a line's ways.
+    func show(way: Int) {
+        guard case .line(let line, _) = screen else { return }
+        stack[stack.count - 1] = .line(line, way: way)
+        show(line, way)
+    }
+
+    private func show(_ line: TransitLine, _ way: Int) {
+        let points = line.ways.indices.contains(way) ? line.ways[way].stops.map(\.coordinate) : line.track.flatMap { $0 }
+        if !points.isEmpty { move(.show(points, maxZoom: 15)) }
+    }
+
+    /// Opens the page of a line's stop.
+    func open(_ stop: TransitLine.Stop) {
+        let places = library.pack(at: stop.coordinate)?.places
+        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name))
+    }
+
     func openLayers() {
         guard screen != .layers else { return }
         stack.append(.layers)
@@ -495,7 +624,7 @@ final class AppModel {
             // To the lists, which are below the search field
             case .list, .editList: size = .large; return
             // The map stays where the trail was
-            case .trail, .trails, .addTrails: if query.isEmpty { return }
+            case .trail, .trails, .addTrails, .line, .lines: if query.isEmpty { return }
             default: break
             }
             if was != .layers {
@@ -516,6 +645,9 @@ final class AppModel {
         case .trail, .trails:
             size = .middle
             show(screen.trails)
+        case .line(let line, let way):
+            size = .middle
+            show(line, way)
         case .list(let id):
             size = .middle
             show(listWithID: id)

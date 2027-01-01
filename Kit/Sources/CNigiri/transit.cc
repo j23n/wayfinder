@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -30,6 +32,7 @@ struct wt_result {
   std::vector<wt_call> calls_;
   std::vector<wt_point> points_;
   std::vector<wt_departure> departures_;
+  std::vector<wt_way> ways_;
 };
 
 namespace {
@@ -56,6 +59,70 @@ wt_text headsign(n::rt::frun const& run, n::rt::run_stop const& at) {
 }
 
 n::location_idx_t loc(std::uint32_t const i) { return n::location_idx_t{i}; }
+
+wt_line line(n::timetable const& tt, n::trip_idx_t const trip) { return {to_idx(tt.trip_id_src_[trip]), to_idx(tt.trip_route_id_[trip])}; }
+
+// The ways of a line that lead through one of the stops, or all of them without any. Those that it takes most often come first,
+// and at most `limit` of them.
+void add_ways(wt_timetable const* t, wt_line const id, std::span<std::uint32_t const> const stops, std::size_t const limit, wt_result& out) {
+  auto const& tt = *t->tt_;
+  // A vehicle can go on as another line, so each has only this line's part of the stops
+  struct way {
+    int runs_{0};
+    n::transport trip_{};
+    n::interval<n::stop_idx_t> range_{};
+  };
+  auto ways = std::map<std::vector<std::uint32_t>, way>{};
+  for (auto const trip : tt.route_ids_.at(n::source_idx_t{id.source}).route_id_trips_[n::route_id_idx_t{id.line}]) {
+    for (auto const& [transport, range] : tt.trip_transport_ranges_[trip]) {
+      auto const& days = tt.bitfields_[tt.transport_traffic_days_[transport]];
+      if (days.none()) {
+        continue;
+      }
+      auto called = std::vector<std::uint32_t>{};
+      for (auto const i : range) {
+        called.push_back(to_idx(n::stop{tt.route_location_seq_[tt.transport_route_[transport]][i]}.location_idx()));
+      }
+      auto& w = ways[called];
+      if (w.runs_ == 0) {
+        auto day = 0U;
+        while (!days.test(day)) {
+          ++day;
+        }
+        w.trip_ = {transport, n::day_idx_t{day}};
+        w.range_ = range;
+      }
+      w.runs_ += static_cast<int>(days.count());
+    }
+  }
+  auto sorted = std::vector<way>{};
+  for (auto const& [_, w] : ways) {
+    sorted.push_back(w);
+  }
+  std::stable_sort(sorted.begin(), sorted.end(), [](way const& a, way const& b) { return a.runs_ > b.runs_; });
+  auto count = std::size_t{0};
+  for (auto const& w : sorted) {
+    auto const run = n::rt::frun::from_t(tt, nullptr, w.trip_);
+    auto const is_there = [&](n::stop_idx_t const i) { return std::find(stops.begin(), stops.end(), to_idx(run[i].get_location_idx())) != stops.end(); };
+    if (w.range_.size() < 2U || (!stops.empty() && std::none_of(w.range_.begin(), w.range_.end(), is_there))) {
+      continue;
+    }
+    auto const on = run[w.range_.from_];
+    auto x = wt_way{text(on.route_short_name(n::event_type::kDep, n::lang_t{})), text(on.route_long_name(n::event_type::kDep, n::lang_t{})),
+                    static_cast<std::int32_t>(on.get_clasz(n::event_type::kDep)), color(on.get_route_color(n::event_type::kDep)), id, w.runs_,
+                    static_cast<std::int32_t>(out.calls_.size()), static_cast<std::int32_t>(w.range_.size()), static_cast<std::int32_t>(out.points_.size()), 0};
+    for (auto const i : w.range_) {
+      auto const p = run[i].pos();
+      out.calls_.push_back({text(run[i].name(n::lang_t{})), p.lat(), p.lng(), 0, 0});
+    }
+    run.for_each_shape_point(t->shapes_.get(), w.range_, [&](geo::latlng const& p) { out.points_.push_back({p.lat(), p.lng()}); });
+    x.points = static_cast<std::int32_t>(out.points_.size()) - x.first_point;
+    out.ways_.push_back(x);
+    if (++count == limit) {
+      break;
+    }
+  }
+}
 
 // What nigiri found, as the plain lists that Swift reads.
 std::unique_ptr<wt_result> result(wt_timetable const* t, n::pareto_set<r::journey> const& journeys) {
@@ -320,9 +387,11 @@ wt_result* wt_departures(wt_timetable const* t, std::uint32_t const* stops, std:
               }
               auto const run = n::rt::frun::from_t(tt, nullptr, trip);
               auto const x = run[static_cast<n::stop_idx_t>(i)];
+              auto const start = run[n::stop_idx_t{0U}].pos();
               out->departures_.push_back({text(x.route_short_name(n::event_type::kDep, n::lang_t{})), text(x.route_long_name(n::event_type::kDep, n::lang_t{})),
                                           headsign(run, x), static_cast<std::int32_t>(x.get_clasz(n::event_type::kDep)),
-                                          color(x.get_route_color(n::event_type::kDep)), at});
+                                          color(x.get_route_color(n::event_type::kDep)), at, line(tt, x.get_trip_idx(n::event_type::kDep)),
+                                          start.lat(), start.lng()});
             }
           }
         }
@@ -331,6 +400,43 @@ wt_result* wt_departures(wt_timetable const* t, std::uint32_t const* stops, std:
     std::sort(out->departures_.begin(), out->departures_.end(), [](auto const& a, auto const& b) { return a.time < b.time; });
     if (out->departures_.size() > static_cast<std::size_t>(limit)) {
       out->departures_.resize(static_cast<std::size_t>(limit));
+    }
+    return out.release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+wt_result* wt_ways_of(wt_timetable const* t, wt_line const line) {
+  try {
+    auto out = std::make_unique<wt_result>();
+    add_ways(t, line, {}, 40U, *out);
+    return out.release();
+  } catch (std::exception const&) {
+    return nullptr;
+  }
+}
+
+wt_result* wt_ways_at(wt_timetable const* t, std::uint32_t const* stops, std::int32_t const stops_count) {
+  try {
+    auto const& tt = *t->tt_;
+    auto const here = std::span{stops, static_cast<std::size_t>(stops_count)};
+    auto lines = std::set<std::pair<std::uint32_t, std::uint32_t>>{};
+    for (auto const stop : here) {
+      for (auto const route : tt.location_routes_[loc(stop)]) {
+        for (auto const tr : tt.route_transport_ranges_[route]) {
+          for (auto const section : tt.transport_to_trip_section_[tr]) {
+            for (auto const trip : tt.merged_trips_[section]) {
+              auto const x = line(tt, trip);
+              lines.emplace(x.source, x.line);
+            }
+          }
+        }
+      }
+    }
+    auto out = std::make_unique<wt_result>();
+    for (auto const& [source, id] : lines) {
+      add_ways(t, {source, id}, here, 1U, *out);
     }
     return out.release();
   } catch (std::exception const&) {
@@ -348,6 +454,10 @@ wt_point const* wt_points(wt_result const* r) { return r->points_.data(); }
 std::int32_t wt_departure_list(wt_result const* r, wt_departure const** out) {
   *out = r->departures_.data();
   return static_cast<std::int32_t>(r->departures_.size());
+}
+std::int32_t wt_way_list(wt_result const* r, wt_way const** out) {
+  *out = r->ways_.data();
+  return static_cast<std::int32_t>(r->ways_.size());
 }
 void wt_free(wt_result* r) { delete r; }
 }
