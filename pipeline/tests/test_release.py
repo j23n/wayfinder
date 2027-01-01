@@ -434,6 +434,7 @@ class Release(Case):
         run = release.Run(self.at("work"), to=self.at("web"), today=TODAY, **more)
         with contextlib.redirect_stdout(io.StringIO()):
             run.all([WEST, EAST], **options)
+            run.tidy()
         self.run = run
         return sorted(self.built)
 
@@ -516,6 +517,58 @@ class Release(Case):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
         self.version = "2"  # Meanwhile an operator has a new file
         self.assertEqual((self.run_it(), sorted(self.web())), (["east timetable", "west timetable"], ["east", "west"]))
+
+    def left(self):
+        """The files in the working folder, without those that every run leaves."""
+        found = (os.path.relpath(os.path.join(d, f), self.at("work")) for d, _, fs in os.walk(self.at("work")) for f in fs)
+        return {f for f in found if f.split(os.sep)[0] not in ("logs", "state.json", "report.txt")}
+
+    def work_files(self):
+        """Stands in for what the steps of a run leave behind."""
+        def put(*names):
+            os.makedirs(os.path.dirname(self.at("work", *names)), exist_ok=True)
+            open(self.at("work", *names), "w").close()
+        def cut(run, wanted):
+            put("split", "split.json")
+            put("feeds", "bus.zip")
+            put("build", "heights", "N45.hgt.gz")
+            for r in wanted:
+                put("cut", r["id"] + ".osm.pbf")
+        self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
+        release.Run.cut = cut
+        def build(args, **more):
+            put("build", args[2], "valhalla.log")
+            return self.build(args, **more) if args[2] not in self.broken else type("Failed", (), {"returncode": 1})
+        self.broken = set()
+        release.subprocess.run = build
+
+    def test_leaves_only_the_last_good_files(self):
+        self.work_files()
+        self.run_it()
+        self.assertEqual(self.left(), {"feeds/bus.zip"})
+
+    def test_leaves_maps_that_are_not_published(self):
+        self.work_files()
+        self.run_it(dry=True)
+        left = self.left()
+        self.assertEqual({f.split(os.sep)[0] for f in left}, {"feeds", "split", "maps"})
+        self.assertLessEqual({"maps/west.json", "maps/west/map.mbtiles", "maps/east.json"}, left)
+        self.assertEqual((self.run_it(), self.left()), ([], {"feeds/bus.zip"}))
+
+    def test_leaves_what_the_next_run_needs(self):
+        self.work_files()
+        self.broken = {"west"}
+        self.run_it()
+        self.assertEqual((sorted(self.web()), self.run.counts["failed"]), (["east"], ["West"]))
+        self.assertEqual(self.left(), {"feeds/bus.zip", "split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "maps/west.feeds.json"})
+        self.assertTrue(os.path.exists(self.at("work", "logs", "west.valhalla.txt")))
+        self.broken = set()
+        self.assertEqual((self.run_it(), self.left()), (["west"], {"feeds/bus.zip"}))
+
+    def test_keeps_the_working_files_when_asked(self):
+        self.work_files()
+        self.run_it(dry=True, keep=True)
+        self.assertLessEqual({"split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
 
     def test_old_maps_are_built_again(self):
         self.date = "2026-11-20"
