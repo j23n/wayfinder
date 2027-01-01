@@ -16,6 +16,7 @@ A map has the text of its places' articles, without tables, notes, references an
 """
 import argparse
 import base64
+import collections
 import concurrent.futures
 import contextlib
 import datetime
@@ -44,7 +45,7 @@ SERVICE = "wikimedia-enterprise"  # In the Keychain
 API = "https://api.enterprise.wikimedia.com/v2/"
 LOGIN = "https://auth.enterprise.wikimedia.com/v1/login"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
-AGENT = "OfflineMapBuilder/1.0 (Python urllib)"
+AGENT = "OfflineMapBuilder/1.0 (https://github.com/j23n/wayfinder) Python-urllib"  # Wikimedia asks robots for a contact
 # The languages of each country's Wikipedias. Every map has English too, for everybody else
 LANGUAGES = {"Austria": ["de"], "France": ["fr"], "Germany": ["de"], "Italy": ["it"], "Switzerland": ["de", "fr", "it"]}
 # Sections that only list other pages, or books. Those with web links or book numbers `is_sources` finds in any language
@@ -221,10 +222,16 @@ def read_all(file, ids):
         raise Failed(0, "the snapshot's articles name no entry in Wikidata, so its format changed")
 
 
-def pause(wait, error=None):
+waited = collections.Counter()  # Seconds, by who made us wait
+
+
+def pause(wait, error=None, who="Wikidata"):
     """Waits as long as the server that refused says, or else `wait` seconds."""
     said = error.headers.get("Retry-After", "") if isinstance(error, urllib.error.HTTPError) and error.headers else ""
-    time.sleep(min(int(said) + 1, 600) if said.isdigit() else wait)
+    wait = int(said) + 1 if said.isdigit() else wait
+    print(f"  {datetime.datetime.now():%H:%M:%S} waiting {wait} seconds for {who}{f', which asked for {said}' if said else ''}: {error or 'too busy'}", flush=True)
+    waited[who] += wait
+    time.sleep(wait)
 
 
 def wikidata(params, open_url=urllib.request.urlopen):
@@ -564,8 +571,12 @@ class Store:
         return {lang: {id: title for id, title in known.items() if title} for lang, known in out.items()}
 
     def put(self, id, lang, article):
-        content = gzip.compress(json.dumps({"abstract": article.get("abstract"), "sections": article.get("sections")}, ensure_ascii=False, separators=(",", ":")).encode(), 6, mtime=0)
+        content = gzip.compress(json.dumps({"abstract": article.get("abstract"), "sections": article.get("sections"), "image": article.get("image")}, ensure_ascii=False, separators=(",", ":")).encode(), 6, mtime=0)
         self.db.execute("INSERT OR REPLACE INTO article VALUES(?,?,?,?,?,?)", (lang, id, article["name"], article["url"], (article.get("date_modified") or "")[:10], content))
+
+    def has(self, ids, langs):
+        """Those of the entries that have an article in one of the languages."""
+        return {id for lang in langs for id in ids if self.db.execute("SELECT 1 FROM article WHERE lang=? AND wikidata=?", (lang, id)).fetchone()}
 
     def check(self, ids, got, lang, today):
         """Notes that these were asked for, and forgets the articles that are gone."""
@@ -699,8 +710,6 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
     langs = languages(country)
     if not pictures:
         from pictures import get as pictures
-    found, wrong = pictures(places)
-    ids -= wrong
     with Store(path) as store:
         known = store.pages(pages, today, find)
         try:
@@ -708,7 +717,8 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
                 refresh(store, ids | set(known.values()), langs, today, account, lambda text: print("  " + text, flush=True), ask)
         except Failed as e:
             print(f"  LOOK: some articles are missing or old. {e}", flush=True)
-        count = write(store, ids, known, langs, out, found)
+        found, wrong = pictures(places, store.has(ids | set(known.values()), langs))
+        count = write(store, ids - wrong, known, langs, out, found)
     if not count:
         os.remove(out)
     print(f"  articles: {count:,} about {len(ids) + len(pages):,} places, in {', '.join(langs)}, and {len(found):,} pictures", flush=True)

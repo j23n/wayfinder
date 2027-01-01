@@ -330,7 +330,7 @@ def main():
     if "articles" in a.only:
         import articles
         import pictures
-        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles, pictures=lambda places: pictures.get(places, fetches=not a.stored_pictures))
+        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles, pictures=lambda places, has: pictures.get(places, has=has, fetches=not a.stored_pictures))
     ends = None
     if "timetable" in a.only:
         import timetable

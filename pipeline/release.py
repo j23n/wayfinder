@@ -235,8 +235,10 @@ class Run:
         except Exception as e:
             return self.say(f"{country}: some articles are missing or old. {e}", look=True)
         if not self.stored_pictures:
-            self.say(f"{country}: asking Wikidata about {len(ids):,} places")
             try:
+                with articles.Store() as store:
+                    ids = store.has(ids, articles.languages(country))
+                self.say(f"{country}: asking Wikidata about {len(ids):,} places with an article")
                 with pictures.store() as db:
                     pictures.look_up(db, ids, self.today)
             except Exception as e:

@@ -92,7 +92,7 @@ class Articles(unittest.TestCase):
     pictures, wrong = {}, set()
 
     def build(self, account, today=TODAY):
-        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda _: (self.pictures, self.wrong), find=find)
+        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda *_: (self.pictures, self.wrong), find=find)
         db = sqlite3.connect(self.at("articles.sqlite"))
         self.addCleanup(db.close)
         return count, db
@@ -200,7 +200,7 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
         later = Account(BATHS, PANTHEON)
-        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda _: ({}, set()), find=find)
+        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda *_: ({}, set()), find=find)
         self.assertEqual(later.asked, [])
 
     def test_leaves_out_an_entry_that_is_gone(self):

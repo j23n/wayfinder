@@ -9,7 +9,11 @@
 
 .build/pictures.sqlite keeps the pictures and what Wikidata said, and .build/qrank.csv.gz the ranks. All are fetched again
 after a while.
+
+    pipeline/pictures.py rome/places.sqlite milan/places.sqlite   gets those of maps ahead: first the pictures of them all
 """
+import argparse
+import collections
 import contextlib
 import datetime
 import fcntl
@@ -37,10 +41,11 @@ SOURCE = "https://qrank.toolforge.org/download/qrank.csv.gz"
 COMMONS = "https://commons.wikimedia.org/w/api.php"
 OLD = 30  # Days after which the ranks are fetched again
 AGAIN = 180  # The same for an entry and its picture
+PACE = 0.5  # Seconds from one request to Commons to the next. Robots that name a contact may ask 200 times a minute, and others 10 times
 PART = 0.1  # Of the sights, and of the towns
 LEAST_SIGHTS, LEAST_TOWNS = 50, 20  # In a map, as far as it has them
 SIZE = 800  # Pixels at most, on the longer side
-THUMB = 960  # Commons makes pictures in a few widths, and this is the next one
+THUMB, LESS_WIDE = 960, 500  # Commons makes pictures in a few widths, and this is the next one. And the one for files that aren't as wide
 QUALITY = 60
 LONGEST = 120  # Letters in an author's name
 GROUPS = {"sight", "nature", "culture"}  # Of kinds.json
@@ -168,12 +173,22 @@ def look_up(db, ids, today, ask=articles.wikidata):
 
 # Wikimedia Commons
 
+last = 0  # When Commons was asked
+got = collections.Counter()  # Its answers, by what was asked for
+
+
 def load(url, timeout=120):
-    for wait in (2, 15, 60, 120, 300, None):
+    global last
+    what = "details" if url.startswith(COMMONS) else "small version" if "/thumb/" in url else "original"
+    for wait in (15, 60, 120, 300, 600, None):
         error = None
+        time.sleep(max(0, last + PACE - time.time()))
+        last = time.time()
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=timeout) as r:
-                return r.read()
+                data = r.read()
+                got[what] += 1
+                return data
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
@@ -183,7 +198,7 @@ def load(url, timeout=120):
         except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 raise Failed(0, f"Wikimedia Commons can't be reached: {type(e).__name__}") from None
-        articles.pause(wait, error)
+        articles.pause(wait, error, f"Commons ({what}, after {', '.join(f'{n} {x}' for x, n in got.items()) or 'nothing'})")
 
 
 def plain(text):
@@ -205,12 +220,12 @@ def author_of(about):
     return author if len(author) <= LONGEST else author[:LONGEST - 1].rstrip() + "…"
 
 
-def details(files, get=load):
-    """Each file's small version, page, author and license. Without a free license, a file is left out."""
+def details(files, get=load, width=THUMB):
+    """Each file's small version, page, author, license and the day when it last changed. Without a free license, a file is left out."""
     out = {}
     files = sorted(files)
     for i in range(0, len(files), 50):
-        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|extmetadata", "iiurlwidth": THUMB,
+        params = {"action": "query", "format": "json", "formatversion": 2, "prop": "imageinfo", "iiprop": "url|timestamp|extmetadata", "iiurlwidth": width,
                   "iiextmetadatafilter": "Artist|Attribution|LicenseShortName|LicenseUrl", "titles": "|".join("File:" + f for f in files[i:i + 50])}
         names, pages, more = {}, [], {}
         while more is not None:  # An answer can come in several parts
@@ -231,7 +246,10 @@ def details(files, get=load):
                 url = about.get("LicenseUrl") or ""
                 out[names.get(page["title"], page["title"])[5:].replace("_", " ")] = {
                     "url": info["thumburl"], "page": info["descriptionurl"], "author": author or "unknown author",
-                    "license": license, "license_url": "https:" + url if url.startswith("//") else url}
+                    "license": license, "license_url": "https:" + url if url.startswith("//") else url, "day": info.get("timestamp", "9")[:10]}
+    # A file that isn't as wide has no such version, and Commons names the file itself. It soon refuses to send many of those
+    if narrow := [f for f, info in out.items() if "/thumb/" not in info["url"]] if width == THUMB else []:
+        out |= details(narrow, get, LESS_WIDE)
     return out
 
 
@@ -251,44 +269,85 @@ def small(data):
 
 
 def fetch(db, files, today, load=load):
-    """Gets the pictures of these entries that aren't there or are old."""
+    """Gets the pictures of these entries that aren't there. Of an old one, it gets the author and license again, and the picture
+    only when it changed."""
     since = (today - datetime.timedelta(days=AGAIN)).isoformat()
-    fresh = set(db.execute("SELECT wikidata, file FROM picture WHERE day>?", (since,)))
-    new = {id: file for id, file in files.items() if (id, file) not in fresh}
+    there = {(id, file): (day, has) for id, file, day, has in db.execute("SELECT wikidata, file, day, length(data)>0 FROM picture")}
+    new = {id: file for id, file in files.items() if there.get((id, file), ("",))[0] <= since}
     known = details(set(new.values()), load) if new else {}
     for id, file in new.items():
         info = known.get(file.replace("_", " "))
-        data = load(info["url"]) if info else None
+        day, has = there.get((id, file), ("", False))
+        if info and has and info["day"] < day:
+            data = db.execute("SELECT data FROM picture WHERE wikidata=?", (id,)).fetchone()[0]
+        else:
+            data = small(load(info["url"]) or b"") if info else b""
         # One without a free license is there too, so that it isn't asked for again
-        row = (small(data), info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")
+        row = (data, info["author"], info["license"], info["license_url"], info["page"]) if data else (b"", "", "", "", "")
         db.execute("INSERT OR REPLACE INTO picture VALUES(?,?,?,?,?,?,?,?)", (id, today.isoformat(), file, *row))
         db.commit()
 
 
-def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True):
+def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True, has=None, rest=True):
     """What a map gets: its pictures, {"Q99309": (data, author, license, license_url, page)}, and the entries that aren't about
-    their place. Without a connection, or with `fetches` off, what is there."""
+    their place. Without a connection, or with `fetches` off, what is there. `has` are the entries with an article. Nobody is
+    asked about others, because the app shows both on an article's page. Without `rest`, only what the pictures need is asked for."""
     today = today or datetime.date.today()
-    kinds, pictures = places_of(places), {}
+    kinds, pictures, best = places_of(places), {}, []
+    has = kinds.keys() if has is None else has & kinds.keys()
+
+    def known():
+        return {id: (set(claims.split()), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
+
+    def not_about():
+        return {id for id, (claims, _) in known().items() if claims and not is_about(kinds[id], claims)}
+
+    def the_best():
+        wrong = not_about()
+        return popular({id: kind for id, kind in kinds.items() if id not in wrong}, views)
+
     with store(path) as db:
         try:
+            if views is None:
+                views = read_ranks(kinds.keys(), ranks(today=today))
+            best = the_best()
             if fetches:
                 with turn(path):
-                    look_up(db, kinds, today, ask)
-        except Failed as e:
-            print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
-        known = {id: (claims.split(), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
-        best, wrong = [], {id for id, (claims, _) in known.items() if claims and not is_about(kinds[id], set(claims))}
-        try:
-            right = {id: kind for id, kind in kinds.items() if id not in wrong}
-            best = popular(right, read_ranks(right.keys(), ranks(today=today)) if views is None else views)
-            if fetches:
-                with turn(path):
-                    fetch(db, {id: known[id][1] for id in best if id in known and known[id][1]}, today, load)
+                    # Wikidata takes longest, so it's first asked about the most read places only. An entry that isn't about its
+                    # place makes room for the next one
+                    asked = set()
+                    while new := [id for id in best if id in has and id not in asked]:
+                        asked.update(new)
+                        look_up(db, new, today, ask)
+                        best = the_best()
+                    files = known()
+                    fetch(db, {id: files[id][1] for id in best if id in has and id in files and files[id][1]}, today, load)
+                    if rest:
+                        look_up(db, has - asked, today, ask)
         except (OSError, EOFError, ValueError, Failed) as e:
             print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
+        wrong = not_about()
         for id in best:
             row = db.execute("SELECT data, author, license, license_url, page FROM picture WHERE wikidata=?", (id,)).fetchone()
             if row and row[0]:
                 pictures[id] = row
     return pictures, wrong
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("places", nargs="+", help="the maps' places.sqlite")
+    a = p.parse_args()
+    with articles.Store() as store:
+        has = {id for id, in store.db.execute("SELECT DISTINCT wikidata FROM article")}
+    views = read_ranks(set().union(*map(places_of, a.places)), ranks())  # Once, because it takes seconds
+    for rest in (False, True):
+        for i, path in enumerate(a.places, 1):
+            began, waited = time.time(), articles.waited.total()
+            found, _ = get(path, views=views, has=has, rest=rest)
+            print(f"{i} of {len(a.places)}: {len(found):,} pictures in {path}{', and all entries looked up' if rest else ''}, after {(time.time() - began) / 60:.0f} minutes, "
+                  f"{(articles.waited.total() - waited) / 60:.0f} of them waiting", flush=True)
+
+
+if __name__ == "__main__":
+    main()
