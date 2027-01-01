@@ -911,6 +911,18 @@ class Release(Case):
         self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": [["west", 0, 0, 0.5, 1.0]]}
         self.assertEqual((self.run_it(), self.run.counts["held back"], self.run_it()), (["east", "west"], [], []))  # The old ones don't count as neighbors
 
+    def test_a_region_that_is_gone_is_no_neighbor(self):
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": [["west", 0, 0, 0.5, 1.0]]}
+        self.run_it()
+        path = self.at("web", "maps.json")
+        listed = json.load(open(path))
+        old = json.loads(json.dumps(listed["maps"][0]))
+        old["info"].update(id="whole", name="Whole", crossings={"points": [["west", 0, 0, 0.9, 0.0], ["east", 0, 0, 0.9, 2.0]], "minutes": ""})
+        listed["maps"].append(old)
+        json.dump(listed, open(path, "w"))
+        self.run_it(maps=True)
+        self.assertEqual(self.run.counts["held back"], [])
+
     def test_makes_a_countrys_network_from_all_its_maps(self):
         made, wrong = [], []
 
