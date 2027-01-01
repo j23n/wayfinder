@@ -25,7 +25,7 @@ public struct RouteOptions: Codable, Hashable, Sendable {
 }
 
 /// The picture for a turn.
-public enum Sign: Hashable, Sendable {
+public enum Sign: Codable, Hashable, Sendable {
     case straight, slightLeft, left, sharpLeft, slightRight, right, sharpRight, uTurn, merge, ferry, start, arrive
     case roundabout(exit: Int)
     case ride(mode: String)
@@ -34,8 +34,8 @@ public enum Sign: Hashable, Sendable {
 }
 
 /// One lane before a turn, with the arrows painted on it.
-public struct Lane: Hashable, Sendable {
-    public enum Arrow: Int, Sendable, CaseIterable {
+public struct Lane: Codable, Hashable, Sendable {
+    public enum Arrow: Int, Codable, Sendable, CaseIterable {
         case through = 2, sharpLeft = 4, left = 8, slightLeft = 16, slightRight = 32, right = 64, sharpRight = 128, uTurn = 256
     }
     public var arrows: [Arrow]
@@ -48,11 +48,11 @@ public struct Lane: Hashable, Sendable {
     }
 }
 
-public struct Step: Hashable, Sendable, Identifiable {
+public struct Step: Codable, Hashable, Sendable, Identifiable {
     public var sign: Sign
     public var text: String
-    /// Such as "Leaves 14:05, get off at Hermannplatz".
-    public var detail = ""
+    /// The street after the turn, or empty.
+    public var street = ""
     /// Where it happens, in meters from the start, and how long the way after it is.
     public var at: Double
     public var meters: Double
@@ -61,8 +61,12 @@ public struct Step: Hashable, Sendable, Identifiable {
     public var early = ""
     public var now = ""
     public var lanes: [Lane] = []
-    public var line: Journey.Line?
-    public var stops: [Journey.Stop] = []
+    /// By public transport: the bus or train to take.
+    public var ride: Ride?
+    /// By public transport: the turns of a walk, where the streets are known. Each is as far from the trip's start as `at` says.
+    public var turns: [Step] = []
+    public var line: Journey.Line? { ride?.line }
+    public var stops: [Journey.Stop] { ride?.stops ?? [] }
     public var id: Double {
         if case .stop = sign { return at + 0.00005 }
         return at + Double(text.count) / 10000
@@ -70,7 +74,7 @@ public struct Step: Hashable, Sendable, Identifiable {
 }
 
 /// What a stretch of a bike route is like.
-public enum WayKind: String, Hashable, Sendable, CaseIterable {
+public enum WayKind: String, Codable, Hashable, Sendable, CaseIterable {
     case path, quiet, road
     public var label: String {
         switch self {
@@ -95,8 +99,10 @@ public struct Stretch<Value: Hashable & Sendable>: Hashable, Sendable {
     }
 }
 
+extension Stretch: Codable where Value: Codable {}
+
 /// A way to a place, whatever it's made of.
-public struct Trip: Hashable, Sendable {
+public struct Trip: Codable, Hashable, Sendable {
     public var mode: TravelMode
     public var path: Path
     public var seconds: Double
@@ -144,11 +150,16 @@ public enum Directions {
     public static func costing(_ mode: TravelMode, _ o: RouteOptions) -> (name: String, options: [String: Any]) {
         switch mode {
         case .walk, .transit:
-            return ("pedestrian", ["walking_speed": 4.8, "step_penalty": o.avoidStairs ? 3600 : 0, "use_ferry": 0.5, "use_hills": 0.4, "max_hiking_difficulty": 2])
+            var options: [String: Any] = ["walking_speed": 4.8, "step_penalty": o.avoidStairs ? 3600 : 0, "use_hills": 0.4, "max_hiking_difficulty": 2]
+            // Valhalla knows how long a ferry takes, but not when it leaves. So someone on foot only takes one where the way around is
+            // more than an hour longer. And the walks to and from stops never do: the timetable has the boats
+            if mode == .walk { options["use_ferry"] = 0.4 } else { options["exclude_ferries"] = true }
+            return ("pedestrian", options)
         case .bike:
             return ("bicycle", ["bicycle_type": "Hybrid", "cycling_speed": 18, "use_roads": o.quietStreets ? 0.1 : 0.8, "use_hills": o.quietStreets ? 0.3 : 0.6, "avoid_bad_surfaces": o.quietStreets ? 0.5 : 0.7])
         case .car:
-            return ("auto", ["use_highways": o.avoidMotorways ? 0 : 1, "use_tolls": o.avoidTolls ? 0 : 0.5, "use_ferry": o.avoidFerries ? 0 : 0.5])
+            // With more than Valhalla's own 0.5, a way leaves the motorway at an exit only to turn back onto it
+            return ("auto", ["use_highways": o.avoidMotorways ? 0 : 0.5, "use_tolls": o.avoidTolls ? 0 : 0.5, "use_ferry": o.avoidFerries ? 0 : 0.5])
         }
     }
 
@@ -156,12 +167,14 @@ public enum Directions {
         (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 
-    /// - Parameter heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil) -> String {
+    /// - Parameters:
+    ///   - heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
+    ///   - meters: see `place`.
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
         let cost = costing(mode, options)
-        var start = place(a, trip)
+        var start = place(a, mode, trip, meters)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, place(b, trip)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, mode, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 
@@ -174,14 +187,22 @@ public enum Directions {
 
     /// Valhalla may take a road further away when the closest one soon ends, which is right for a place, but not for a crossing
     /// from one map into the next. That one is on its road.
-    /// - Parameter trip: the ends of a trip through several maps. Any other place is a crossing.
-    private static func place(_ c: Coordinate, _ trip: [Coordinate]?) -> [String: Any] {
-        ["lat": c.lat, "lon": c.lon].merging(trip?.contains(c) == false ? ["minimum_reachability": 0] : [:]) { a, _ in a }
+    /// - Parameters:
+    ///   - trip: the ends of a trip through several maps. Any other place is a crossing.
+    ///   - meters: takes any street so close to an end, for when the closest one can't be reached. In an old town, a car may
+    ///     only leave some.
+    private static func place(_ c: Coordinate, _ mode: TravelMode, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
+        var out: [String: Any] = ["lat": c.lat, "lon": c.lon]
+        if trip?.contains(c) == false { out["minimum_reachability"] = 0; return out }
+        if let meters { out["radius"] = meters }
+        // Where a boat stops, its way is closer than the pier. Someone on foot would start on the water, without a boat
+        if mode == .walk || mode == .transit { out["search_filter"] = ["exclude_ferry": true] }
+        return out
     }
 
     /// The question for how long it takes from each of some places to each of others.
-    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil) -> String {
-        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, trip) } }
+    public static func timesRequest(from: [Coordinate], to: [Coordinate], mode: TravelMode, options: RouteOptions = RouteOptions(), trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
+        let cost = costing(mode, options), places = { (all: [Coordinate]) in all.map { place($0, mode, trip, meters) } }
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
@@ -194,9 +215,9 @@ public enum Directions {
         return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.map { $0.map(\.time) }
     }
 
-    /// The question for how long the walks from one place to many take, or back from each of them.
+    /// The question for how long the walks from one place to many take, or back from each of them. They stay on land.
     public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
-        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .walk, options: options)
+        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .transit, options: options)
     }
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.
@@ -219,6 +240,7 @@ public enum Directions {
             var time: Double
             var length: Double
             var begin_shape_index: Int
+            var street_names: [String]?
             var roundabout_exit_count: Int?
             var lanes: [LaneInfo]?
         }
@@ -278,7 +300,7 @@ public enum Directions {
             let lanes = (m.lanes ?? []).map { l in
                 Lane(arrows: Lane.Arrow.allCases.filter { (l.directions ?? 0) & $0.rawValue != 0 }, isGood: (l.active ?? 0) | (l.valid ?? 0) != 0)
             }
-            steps.append(Step(sign: sign(m), text: text, at: at, meters: next - at, seconds: m.time, early: m.verbal_transition_alert_instruction ?? "",
+            steps.append(Step(sign: sign(m), text: text, street: m.street_names?.first ?? "", at: at, meters: next - at, seconds: m.time, early: m.verbal_transition_alert_instruction ?? "",
                               now: m.verbal_pre_transition_instruction ?? m.instruction, lanes: lanes.contains(where: \.isGood) && lanes.contains { !$0.isGood } ? lanes : []))
         }
         var trip = Trip(mode: mode, path: path, seconds: read.summary.time, steps: steps)
@@ -383,6 +405,7 @@ extension Trip {
             var steps = leg.steps.map { step in
                 var step = step
                 step.at += start
+                for n in step.turns.indices { step.turns[n].at += start }
                 return step
             }
             let last = all.steps.last?.sign == .arrive ? all.steps.removeLast() : nil
@@ -426,7 +449,8 @@ extension Trip {
     }
 
     /// A journey as one trip, with the walks along real streets where those are known.
-    public init(_ journey: Journey, to name: String, walks: [Int: Trip] = [:], zone: TimeZone) {
+    /// - Parameter later: when the line of a ride goes on after it, by the ride's place among the legs.
+    public init(_ journey: Journey, to name: String, walks: [Int: Trip] = [:], later: [Int: [Date]] = [:]) {
         var points: [Coordinate] = [], steps: [Step] = [], rides: [Stretch<Journey.Line>] = [], length = 0.0
         func append(_ more: [Coordinate]) -> Double {
             let before = length
@@ -443,19 +467,24 @@ extension Trip {
             case .walk(let a, let b, let toName, let meters, let seconds):
                 let isLast = i == journey.legs.count - 1
                 if meters < 25, !isLast { continue }
-                let street = walks[i]
-                let m = append([a] + (street?.path.points ?? []) + [b])
-                steps.append(Step(sign: .straight, text: "Walk to " + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds))
+                let street = walks[i], streets = street?.path.points ?? []
+                // From the place to the street that it's on
+                let before = append([a] + streets.prefix(1)), m = before + append(streets + [b])
+                let turns = (street?.steps ?? []).filter { $0.sign != .arrive }.map { turn in
+                    var turn = turn
+                    turn.at += at + before
+                    return turn
+                }
+                steps.append(Step(sign: .straight, text: Self.walkTo + (isLast || toName.isEmpty ? name : toName), at: at, meters: m, seconds: seconds, turns: turns))
                 clock += seconds
             case .ride(let line, let headsign, let stops, let path):
-                guard let first = stops.first, let last = stops.last else { continue }
+                guard let last = stops.last else { continue }
                 let m = append(path)
-                let label = line.ref.isEmpty ? line.name : line.ref
                 rides.append(Stretch(from: at, to: length, value: line))
-                steps.append(Step(sign: .ride(mode: line.mode), text: label + (headsign.isEmpty ? "" : " towards " + headsign),
-                                  detail: "Leaves " + Units.clock(first.time, in: zone) + " from " + first.name + ", get off at " + last.name + (line.isOnRequest ? ". Book this ride ahead with its operator." : ""), at: at, meters: m,
+                steps.append(Step(sign: .ride(mode: line.mode), text: line.sign + (headsign.isEmpty ? "" : " towards " + headsign),
+                                  at: at, meters: m,
                                   // With the wait before it
-                                  seconds: last.time.timeIntervalSince(clock), line: line, stops: stops))
+                                  seconds: last.time.timeIntervalSince(clock), ride: Ride(line: line, headsign: headsign, stops: stops, along: path, later: later[i] ?? [])))
                 clock = last.time
             }
         }

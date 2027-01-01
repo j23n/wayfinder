@@ -14,7 +14,7 @@ once, packed with gzip and named by its SHA-256, so an update only uploads and d
 maps, maps.json, goes last. Until then the app sees the old one.
 """
 import argparse
-import datetime
+import concurrent.futures
 import fcntl
 import gzip
 import hashlib
@@ -26,6 +26,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unicodedata
 from urllib.parse import quote
 
@@ -34,43 +36,74 @@ import check
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
+NEW = "new-" + LIST
 LIMIT = 2 * 1024**3  # GitHub's, for one file
-KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
+AT_ONCE = 4  # Files of a map that are packed or uploaded
+FULL = 990  # Files in a release. GitHub takes 1,000, and some may be on their way
 NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page. Their pictures are from Wikimedia Commons, made smaller. Each names its author, its license and its page."
 
 
-def gh(*args):
-    try:
-        r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
-    except FileNotFoundError:
-        raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
-    if r.returncode:
-        raise RuntimeError((r.stderr or r.stdout).strip())
-    return json.loads(r.stdout) if r.stdout.strip() else None
+WAITS = (5, 30, 120, 300)  # Seconds until the next try, when GitHub is down for a moment
+
+
+class Down(RuntimeError):
+    """GitHub doesn't answer, which says nothing about what was asked."""
+
+
+def gh(*args, waits=None):
+    """`waits` is empty for what must not be asked twice."""
+    for wait in (*(WAITS if waits is None else waits), None):
+        try:
+            r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+        except FileNotFoundError:
+            raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
+        if not r.returncode:
+            return json.loads(r.stdout) if r.stdout.strip() else None
+        why = (r.stderr or r.stdout).strip()
+        is_down = re.search(r"HTTP 5\d\d|error connecting|timeout|timed out|connection re|EOF", why, re.I)
+        if not is_down or wait is None:
+            raise (Down if is_down else RuntimeError)(why)
+        time.sleep(wait)
 
 
 class GitHub:
-    """One release. Each country has its own, because GitHub takes up to 1,000 files in one."""
+    """One release. Each country has its own, and another one when that is full, because GitHub takes up to 1,000 files in one."""
 
-    def __init__(self, tag=TAG):
-        self.tag, self.others = tag, {}
-        try:
-            self.release = gh(f"repos/{REPO}/releases/tags/{tag}")
-        except RuntimeError as e:
-            if "404" not in str(e):
-                raise
+    def __init__(self, tag=TAG, release=None):
+        self.tag, self.others, self.next, self.turn = tag, {}, None, threading.Lock()
+        self.release = release or self.find(tag)
+        if not self.release:
             # Not the latest release: that is for versions of the app
             self.release = gh(f"repos/{REPO}/releases", "-f", f"tag_name={tag}", "-f", f"name=Offline maps{'' if tag == TAG else ': ' + tag[len(TAG) + 1:]}", "-f", f"body={NOTES}", "-f", "make_latest=false")
-        self.files, page = {}, 1
-        while True:
-            some = gh(f"repos/{REPO}/releases/{self.release['id']}/assets?per_page=100&page={page}")
-            self.files.update({a["name"]: a for a in some})
-            if len(some) < 100:
-                break
-            page += 1
+        self.files = self.there()
         # An upload that broke off stays, and is in the way of the next one
         for name in [n for n, a in self.files.items() if a["state"] != "uploaded"]:
             self.delete(name)
+        if tag != TAG and (more := self.find(self.after())):
+            self.next = GitHub(self.after(), more)
+
+    @staticmethod
+    def find(tag):
+        try:
+            return gh(f"repos/{REPO}/releases/tags/{tag}")
+        except RuntimeError as e:
+            if "404" not in str(e):
+                raise
+
+    def after(self):
+        """The name of the release that takes the files when this one is full: maps-italy, maps-italy-2, maps-italy-3."""
+        start, _, number = self.tag.rpartition("-")
+        return f"{start}-{int(number) + 1}" if number.isdigit() else self.tag + "-2"
+
+    def there(self):
+        """The files that GitHub has."""
+        files, page = {}, 1
+        while True:
+            some = gh(f"repos/{REPO}/releases/{self.release['id']}/assets?per_page=100&page={page}")
+            files.update({a["name"]: a for a in some})
+            if len(some) < 100:
+                return files
+            page += 1
 
     def of(self, country):
         """The release with a country's files."""
@@ -80,40 +113,80 @@ class GitHub:
         return self.others[tag]
 
     def has(self, name):
-        return name in self.files
+        return name in self.files or bool(self.next and self.next.has(name))
 
     def url(self, name):
+        """Only right once the file is there, because that settles which release has it."""
+        if name not in self.files and self.next and self.next.has(name):
+            return self.next.url(name)
         return f"https://github.com/{REPO}/releases/download/{self.tag}/{name}"
 
     def put(self, path, name):
-        self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
-                              f"https://uploads.github.com/repos/{REPO}/releases/{self.release['id']}/assets?name={quote(name)}")
+        with self.turn:  # Several files come at once, and only one of them makes the next release
+            full = self.tag != TAG and len(self.files) >= FULL
+            if full and not self.next:
+                self.next = GitHub(self.after())
+        if full:
+            return self.next.put(path, name)
+        for wait in (*WAITS, None):
+            try:
+                self.files[name] = gh("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", path,
+                                      f"https://uploads.github.com/repos/{REPO}/releases/{self.release['id']}/assets?name={quote(name)}", waits=())
+                return
+            except Down:
+                if wait is None:
+                    raise
+            time.sleep(wait)
+            # It may have come all the same, or only a part, which is in the way of the next one
+            found = self.there().get(name)
+            if found:
+                self.files[name] = found
+                if found["state"] == "uploaded" and found["size"] == os.path.getsize(path):
+                    return
+                self.delete(name)
 
     def delete(self, name):
-        gh("-X", "DELETE", f"repos/{REPO}/releases/assets/{self.files.pop(name)['id']}")
+        try:
+            gh("-X", "DELETE", f"repos/{REPO}/releases/assets/{self.files[name]['id']}")
+        except RuntimeError as e:
+            if "404" not in str(e):  # It went at the first try
+                raise
+        del self.files[name]
+
+    def rename_list(self):
+        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files[NEW]['id']}", "-f", f"name={LIST}")
+        del self.files[NEW]
 
     def read_list(self):
+        if LIST not in self.files and NEW in self.files:
+            self.rename_list()  # A run stopped right before that. Without it, all other maps would be gone from the list
         if LIST not in self.files:
+            if any(name.endswith(".gz") for name in self.files) or self.has_maps():
+                raise RuntimeError(f"GitHub has maps, but not {LIST}, which names them. Put an older one there first")
             return {"maps": []}
         return gh("-H", "Accept: application/octet-stream", f"repos/{REPO}/releases/assets/{self.files[LIST]['id']}")
 
+    def has_maps(self):
+        """Whether a country's release is there."""
+        return any(r["tag_name"].startswith(TAG + "-") for r in gh(f"repos/{REPO}/releases?per_page=100"))
+
     def write_list(self, path):
         # Up under another name first, so that the list is only gone for a moment
-        new = "new-" + LIST
-        if new in self.files:
-            self.delete(new)
-        self.put(path, new)
+        if NEW in self.files:
+            self.delete(NEW)
+        self.put(path, NEW)
         if LIST in self.files:
             self.delete(LIST)
-        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files.pop(new)['id']}", "-f", f"name={LIST}")
+        self.rename_list()
 
     def clean(self, used):
-        for other in self.others.values():
+        for other in (*self.others.values(), *([self.next] if self.next else [])):
             other.clean(used)
-        now = datetime.datetime.now(datetime.timezone.utc)
-        for name, a in list(self.files.items()):
-            if name.endswith(".gz") and name not in used and now - datetime.datetime.fromisoformat(a["created_at"].replace("Z", "+00:00")) > KEEP:
+        try:
+            for name in [n for n in self.files if n.endswith(".gz") and n not in used]:
                 self.delete(name)
+        except RuntimeError as e:  # GitHub only takes so many requests in a minute. The list is up, and the next run goes on
+            print(f"Old files stay in {self.tag} for now: {e}")
 
 
 class Folder:
@@ -188,12 +261,16 @@ def checked(areas, found, source):
     return good
 
 
+def named(lists):
+    """The names of all files that are in use."""
+    return {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
+
+
 def publish(folders, place, say=print):
     """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
     that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
-    with tempfile.TemporaryDirectory() as work:
-        packed = os.path.join(work, "file.gz")
+    with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
             kind = "networks" if "regions" in info else "maps"
@@ -206,16 +283,21 @@ def publish(folders, place, say=print):
             files, new, store = {f["path"]: f for m in maps if same(m) for f in m["files"]}, 0, place.of(info["country"])
             names = sorted(n for n in os.listdir(at) if not n.startswith("."))
             wanted = {"manifest.json"} | {check.FILES[part] for part in info["sizes"]}
-            for name in names:
-                path = os.path.join(at, name)
-                sha = pack(path, packed)
-                size = os.path.getsize(packed)
+            packed = {name: os.path.join(work, name + ".gz") for name in names}
+            puts = {}
+            for name, sha in zip(names, pool.map(lambda name: pack(os.path.join(at, name), packed[name]), names)):
+                path, size = os.path.join(at, name), os.path.getsize(packed[name])
                 if size >= LIMIT:
                     raise RuntimeError(f"{path} is too big for GitHub, which takes files up to 2 GB. Make the area smaller.")
-                if not store.has(sha + ".gz"):
-                    store.put(packed, sha + ".gz")
+                if not store.has(sha + ".gz") and sha not in puts:
+                    puts[sha] = packed[name]
                     new += size
-                files[name] = {"path": name, "url": store.url(sha + ".gz"), "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
+                files[name] = {"path": name, "url": "", "download": size, "sha256": sha} | ({"isFolder": True} if os.path.isdir(path) else {})
+            list(pool.map(lambda sha: store.put(puts[sha], sha + ".gz"), puts))
+            for name in names:
+                files[name]["url"] = store.url(files[name]["sha256"] + ".gz")
+            for path in packed.values():
+                os.remove(path)
             files = {name: f for name, f in files.items() if name in wanted}
             if len(files) != len(wanted):
                 raise RuntimeError(f"{info['id']} has no {', '.join(sorted(wanted - set(files)))}")
@@ -225,7 +307,22 @@ def publish(folders, place, say=print):
         with open(path, "w") as f:
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
-    place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
+    place.clean(named(lists))
+    return lists
+
+
+def retire(ids, place):
+    """Takes maps off the list, such as one that was split, and deletes their files."""
+    lists = {"maps": [], "networks": [], **place.read_list()}
+    for country in {m["info"]["country"] for m in lists["maps"] if m["info"]["id"] in ids}:
+        place.of(country)  # To clean it
+    lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, LIST)
+        with open(path, "w") as f:
+            json.dump(lists, f, ensure_ascii=False, separators=(",", ":"))
+        place.write_list(path)
+    place.clean(named(lists))
     return lists
 
 

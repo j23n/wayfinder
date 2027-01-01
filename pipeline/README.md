@@ -26,6 +26,7 @@ What the maps are made from stays in `~/wayfinder-data`, outside of the clones, 
 | `articles.sqlite` | Wikipedia's articles as they came | After 30 days, each on its own |
 | `pictures.sqlite` | The pictures of places, and what Wikidata says about them | After 180 days, each on its own |
 | `qrank.csv.gz` | How often people read about a place | After 30 days |
+| `comaps/` | CoMaps' borders, for `regions.py`. They are put there by hand | Never |
 | `world/`, `divisions/` | What `world.py` and `towns.py` read | Never |
 
 An older clone may still have some of it in `.build`. Then the pipeline stops and says what to move. Another file from OpenStreetMap, such as one from a faster server, can take the place of one in `osm/`, with the same name.
@@ -38,6 +39,7 @@ An older clone may still have some of it in `.build`. Then the pipeline stops an
 | `map.mbtiles` | Vector tiles for the drawn map, zoom 6 to 14 | tilemaker, with `tiles/`, and `trim.py` |
 | `places.sqlite` | Places, streets and house numbers, with a full-text index | `places.py` |
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
+| `railways.sqlite` | Metro, tram, local train and boat lines, and their stations | `railways.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
 | `articles.sqlite` | The Wikipedia articles about its places, and pictures of the best known ones | `articles.py`, `pictures.py` |
@@ -49,6 +51,22 @@ The `border` has the region's shape: for each polygon its outer line and then it
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
+
+## The public transport lines
+
+`railways.py` makes the metro, tram, local train and boat lines from OpenStreetMap's routes, both for the drawn map and for `railways.sqlite`. Buses aren't among them: there are too many to tell them apart on a map, and the app takes a bus line's way and stops from the timetable.
+
+- All ways of a line, there, back and to each branch, become one line with one color. Trains that only pass through, such as Intercitys and night trains, are left out, and so is a line without stops or without a sign.
+- Lines that share a track share its points, and lie next to each other. In the tiles' layer `railway`, `slot` says how many lines' widths a stretch is to the right of the track, in the direction of its points. A stretch where a line changes its slot is many short ones. The app multiplies the slot by the width of a line, so the lines touch at every zoom.
+- Regional trains, which go from town to town, have the mode `regional` in `railway`, one gray and the slot 0. Around Munich there are 30 of them on the same tracks. They are drawn below the others, as one thin line. Night trams and museum lines are left out.
+- The layer `badge` has the places for the lines' signs, with the zoom `from` which there is room for each. Lines on one track take turns.
+- A station is all stops that have one name and are close. The layer `station` has a mark for each track of it, with the slots from `low` to `high` that it covers and the compass direction of the track, `turn`. Lines of the mode `link` join the marks of one station.
+- A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.
+- The layer `transit` still has the metro's, the trams' and the trains' tracks, for apps from before these layers.
+- A boat line with a sign, such as Venice's 4.1, is drawn like a tram. Many have no stops in OpenStreetMap, and then they're the piers where one of the line's ways ends. Where OpenStreetMap has no color, the operator's file may have one. A pier is a station of its own, also in front of one for trains.
+- Every ferry, also a long one without a sign, is in the layer `transit` with the mode `ferry`: each `route=ferry` way once, with the signs of its lines in `refs`. The app draws them as thin dashes. A way whose lines are in `railway` has the attribute `line`, and the layer of public transport leaves its dashes out.
+
+In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`. The table `place` has the IDs of all places that a station stands for, such as a tram stop's two platforms.
 
 ## What gets a page
 
@@ -87,7 +105,9 @@ The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa
 - The most read 10% of the sights get one, and the most read 10% of the towns, but at least 50 sights and 20 towns in a map. Hospitals, offices, stations and the like don't. [QRank](https://qrank.toolforge.org) says how often people read about a place, in all languages. It's in the public domain.
 - The picture is the one that the place's entry in Wikidata names, from [Wikimedia Commons](https://commons.wikimedia.org). One without a free license that allows changes is left out, and so are SVG and GIF files, which are drawings. So is one whose license asks for the author's name when nobody is named.
 - Some entries aren't about the place that names them, such as the writer's for a Rue Molière, a company's for its shop or a town's for its town hall. Wikidata says so: `is_about` has the rules. Those places get no article either.
-- `pictures.sqlite` in [the raw downloads](#the-raw-downloads) keeps the pictures and what Wikidata says for 180 days, and `qrank.csv.gz` the ranks for 30.
+- Nobody is asked about a place without an article, because the app shows the picture on the article's page.
+- When several maps ask Wikidata at once, it makes them wait for hours. So a release asks about a whole country before its first map, and only one map at a time gets its pictures. A country's first ones still take hours. `pipeline/pictures.py <places.sqlite>...` gets them ahead, for any number of maps: first the pictures of them all, for which it asks only about the most read places, and then the other entries. It says how long Wikimedia made it wait. `--stored-pictures` builds its maps without waiting for them, and `release.py --articles` adds them later. That only uploads the articles' file of each map, and the app only downloads that one.
+- `pictures.sqlite` in [the raw downloads](#the-raw-downloads) keeps the pictures and what Wikidata says. It asks again after 180 days, and gets only the pictures that have changed since. `qrank.csv.gz` keeps the ranks for 30 days.
 
 In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: `data`, `author`, `license`, `license_url` and `page`, its page on Wikimedia Commons. The app names the author and the license next to the picture.
 
@@ -107,12 +127,13 @@ pipeline/release.py                          # every region
 pipeline/release.py molise corsica Austria   # some regions, or all of a country's
 pipeline/release.py --dry-run                # does everything but publish
 pipeline/release.py --timetables             # never builds a new map
+pipeline/release.py --articles Germany       # only the articles and pictures that are there now, for published maps
 pipeline/release.py --cores 6                # leaves the other cores alone
 pipeline/release.py --keep                   # leaves the working files there, to build the same maps again sooner
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
-1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails yet, or doesn't say where roads cross its border.
+1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails or no metro, tram and train lines yet, or doesn't say where roads cross its border.
 2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
@@ -121,14 +142,14 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 It works in `.build/release`, and needs about 40 GB there. At its end it deletes what it worked with, but never [the raw downloads](#the-raw-downloads), which are elsewhere. These stay too:
 
 - `feeds/`, the operators' last good files, and `state.json`, which says what was published.
-- `maps/`, with maps that were held back or that a dry run built. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
+- `maps/`, with maps that were held back or that a dry run built. The next run brings their articles, pictures and timetables up to date, and builds nothing else of them again. `split/`, the operators' files for each region, stays with them, so that the next run publishes them sooner.
 - After a run that failed or was stopped, also the regions' OpenStreetMap files that the next run needs to carry on.
 
 `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 
 ### The regions
 
-`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 204 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region.
+`regions.geojson` has Italy, Germany, France, Austria and Switzerland in 212 maps. The aim is about 100 MB to download for each. A state or region of more than 150 MB is split into parts, mostly provinces, districts or a few of them, and the parts have its name as their `region`, so that the app lists them together. Neighbors share their borders, so no place is in two maps or in none. `divide.py` proposes the parts of a region whose map is too large, with about as many places in each and a short border between them. `regions.py` makes the shapes from the borders of [CoMaps](https://codeberg.org/comaps/comaps), which come from OpenStreetMap, and from OpenStreetMap's provinces where CoMaps has nothing smaller, and says how to add a region. It only works out the regions that are new or named, and leaves the borders of all others exactly as they are, because each map whose border moves has to be built again.
 
 ### A country's network
 
@@ -198,10 +219,13 @@ The `ground` layer is the area's land and sea (`sea` is 1), from the coast in Op
 
 ## The world around the maps
 
-`world.py` makes the world around the maps, two files in `App/Resources/Style` that are in git. It only has to run again when it changes. It needs `pip install numpy scipy pillow contourpy shapely pyshp mapbox-vector-tile`.
+`world.py` makes the world around the maps, two files in `App/Resources/Style` that are in git. It only has to run again when it changes. It needs `pip install numpy scipy pillow contourpy rasterio shapely pyshp mapbox-vector-tile`.
 
-- `world.json.gz` has the coasts, borders, rivers, lakes and names from [Natural Earth](https://www.naturalearthdata.com).
-- `heights.mbtiles` has the land in steps of height, as shapes in vector tiles up to zoom 6, from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/). Settings, About has the credits that they ask for.
+- `world.json.gz` has the coasts, rivers, lakes and names, also of peaks, from [Natural Earth](https://www.naturalearthdata.com).
+- `world.mbtiles` has the rest, as shapes in vector tiles up to zoom 6. Settings, About has the credits that the first two sources ask for:
+  - land and sea in steps of height (`heights`, `depth`), from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+  - forests, deserts and ice (`forest`, `sand`, `ice`), from [ESA WorldCover](https://esa-worldcover.org) 2021
+  - roads and borders (`road`, `border`), from Natural Earth. A disputed border has a `kind` of its own, and the style draws it dashed.
 
 The app frames the area of each map and grays out the world around it. For that, a map's tiles have to end at the edge of its area, but tilemaker only leaves out whole tiles, and one of zoom 6 is as wide as a country. So `build.py` cuts them with `trim.py`, which uses `native/cut.cpp`. `pipeline/trim.py <a map's folder>` does it for a map that was built before.
 
@@ -209,13 +233,17 @@ The app frames the area of each map and grays out the world around it. For that,
 
 `towns.py` makes `towns.sqlite` in the Kit's resources, the index that search uses for places outside the maps. It has 139,000 cities and towns with their region, country and population, and their names in up to 13 languages. They come from [Overture Maps' divisions](https://docs.overturemaps.org/guides/divisions/), which are mostly OpenStreetMap's places. It needs `pip install duckdb`, and only has to run again for newer towns.
 
+## The types of new places
+
+`placetypes.py` makes `types.json` in the Kit's resources: the 350 types of places that someone can choose from when they add one to OpenStreetMap, each with its tags, the words that find it and what the app asks about it. They are the presets of OpenStreetMap's own editor, from its [tagging schema](https://github.com/openstreetmap/id-tagging-schema) (ISC License), but only those that `kinds.json` sorts into a kind. Run it again after a change to `kinds.json`, or with a newer `VERSION` in the script.
+
 ## Publishing
 
-`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
+`make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. When that is full, the next files go into `maps-italy-2`. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without the `regions` that have a map. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
-- A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
+- A map stays in the list in its older formats, for apps that can't read the new one. When a new map is up, the files that it replaces are deleted right away. An app that is still downloading one says so and gets the new list. The person starts the download again, and it keeps the parts that still fit.
 - The app takes each file in parts of 16 MB, and after a break only asks for the missing ones.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. It has to give out parts of files (`Range`). Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB, and has no limit on their sum.
@@ -228,6 +256,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | --- | --- |
 | Size of the drawn map, the directions and the places | More than 5% smaller or 15% larger |
 | Places | A kind with 10% fewer, or half for a rare kind |
+| Metro, tram, train and boat lines | No file, or 20% fewer of a kind |
 | Trails | No file, or a kind with 10% fewer, or half for a rare kind |
 | Drawn tiles | 2% fewer at a zoom |
 | Squares of roads | Any that is gone, or that lost half its size |

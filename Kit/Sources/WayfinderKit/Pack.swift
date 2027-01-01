@@ -76,7 +76,7 @@ public struct Border: Codable, Hashable, Sendable {
     }
 }
 
-/// One area's offline map: a folder with the drawn map, the places, the directions, the timetable and the articles.
+/// One area's offline map: a folder with the drawn map, the places, the lines, the directions, the timetable and the articles.
 public final class Pack: Sendable, Identifiable {
     public static let format = 4
 
@@ -92,6 +92,8 @@ public final class Pack: Sendable, Identifiable {
     public let timetable: Timetable?
     /// Nil in a map from before there were trails.
     public let trails: TrailIndex?
+    /// Nil in a map from before there were lines.
+    public let railways: RailwayIndex?
     /// Older maps have none.
     public let articles: ArticleIndex?
     private let tiles: Database
@@ -106,6 +108,7 @@ public final class Pack: Sendable, Identifiable {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
             places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
             trails = info.sizes["trails"] == nil ? nil : try TrailIndex(file: folder.appendingPathComponent("trails.sqlite"))
+            railways = info.sizes["railways"] == nil ? nil : try RailwayIndex(file: folder.appendingPathComponent("railways.sqlite"))
         } catch { throw Problem.damaged("\(error)") }
         articles = info.sizes["articles"] == nil ? nil : try? ArticleIndex(file: folder.appendingPathComponent("articles.sqlite"))
         timetable = Self.timetable(info, in: folder)
@@ -138,7 +141,7 @@ public final class Pack: Sendable, Identifiable {
         }
     }
 
-    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"]
+    static let files = ["map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"]
 
     /// A map tile, unpacked, or nil when the area has nothing there.
     public func tile(z: Int, x: Int, y: Int) -> Data? {

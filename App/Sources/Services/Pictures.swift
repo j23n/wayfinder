@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import UIKit
 import UniformTypeIdentifiers
 
 /// The pictures in reviews. Some are as large as a camera makes them.
@@ -19,6 +20,12 @@ enum Pictures {
         guard let image = read(data, side: side), let file = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(file, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(file) ? out as Data : nil
+    }
+
+    /// The same for a picture right from the camera.
+    @concurrent static func reduced(_ image: UIImage) async -> Data? {
+        guard let data = image.jpegData(compressionQuality: 0.95) else { return nil }
+        return await reduced(data)
     }
 
     /// Gets a picture. The system keeps it for the next time, if its server allows that.

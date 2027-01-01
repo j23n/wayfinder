@@ -52,7 +52,11 @@ screenshots:
 	@rm -rf screenshots && mkdir -p screenshots
 	@xcrun xcresulttool export attachments --path '$(TEST_RESULTS)/ios.xcresult' --output-path screenshots >/dev/null || true
 
-ci-linux: test test-pipeline
+# Ubuntu's shapely is too old for regions.py, so this has a newer one next to the system's Python packages.
+ci-linux: test
+	python3 -m venv --system-site-packages .build/python
+	.build/python/bin/pip install -q 'shapely>=2.1'
+	PATH="$(CURDIR)/.build/python/bin:$$PATH" $(MAKE) --no-print-directory test-pipeline
 
 ci-macos:
 	@status=0; $(MAKE) --no-print-directory test-app || status=$$?; $(MAKE) --no-print-directory screenshots; exit $$status

@@ -1,3 +1,4 @@
+import AVFoundation
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -38,6 +39,9 @@ private struct ReviewRow: View {
     @Environment(AppModel.self) private var model
     let review: Review
     @State private var showsPictures = false
+    /// What the review is in, when the device can translate it for the person.
+    @State private var language: String?
+    @State private var translator = Translator()
 
     var body: some View {
         let isWaiting = model.community.isWaiting(review), isOwn = isWaiting || model.community.ownReviews.contains(review)
@@ -56,23 +60,61 @@ private struct ReviewRow: View {
                 }
             }
             if let stars = review.stars { Stars(count: stars) }
-            if !review.text.isEmpty { Text(review.text).font(.subheadline).textSelection(.enabled) }
+            if !review.text.isEmpty { Text(translator.texts[0] ?? review.text).font(.subheadline).textSelection(.enabled) }
+            if let language, !isOwn { translation(from: language) }
             if !review.pictures.isEmpty {
                 // Their server sees which ones someone opens, so that's up to the person. Waiting ones are on this device
                 if showsPictures || isWaiting { PictureStrip(pictures: review.pictures.map(model.community.stored)) } else {
                     Button { showsPictures = true } label: { Label(review.pictures.count == 1 ? "Show picture" : "Show \(review.pictures.count) pictures", systemImage: "photo") }
-                        .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
+                        .labelStyle(EvenLabel()).buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit).frame(minHeight: 36)
                 }
             }
             Text(review.license.map { review.source.rawValue + ", " + $0 } ?? review.source.rawValue).font(.footnote).foregroundStyle(Theme.muted)
         }
         .padding(.vertical, 12)
+        .task(id: review.text) {
+            guard let found = Language.foreign(review.text, preferred: Locale.preferredLanguages), await Language.canTranslate(found, to: Language.own) else { return }
+            language = found
+        }
+        .translates(with: translator)
+    }
+
+    @ViewBuilder private func translation(from language: String) -> some View {
+        if translator.texts[0] != nil {
+            HStack {
+                Text("Translated from \(Language.name(language)) on this device").foregroundStyle(Theme.muted)
+                Spacer(minLength: 0)
+                Button("Show original") { translator.clear() }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 36).contentShape(.rect)
+            }
+            .font(.footnote)
+        } else {
+            Button {
+                // Not disabled, as that would dim the progress
+                if !translator.isBusy || translator.isWaiting { translator.translate([review.text], from: language) }
+            } label: {
+                Group {
+                    if let progress = translator.progress { Label { Text(progress) } icon: { ProgressView().tint(Theme.transit) } } else { Label("Translate to \(Language.name(Language.own))", systemImage: "translate") }
+                }
+                .labelStyle(EvenLabel()).frame(minHeight: 36).contentShape(.rect)
+            }
+            .buttonStyle(.plain).font(.subheadline.weight(.medium)).foregroundStyle(Theme.transit)
+            if translator.progress == nil { TranslationNote(translator: translator) }
+        }
     }
 
     @ViewBuilder private var author: some View {
         if review.source == .mangrove { Text(review.handle.isEmpty ? "No name" : review.handle) } else if !review.id.isEmpty, let url = URL(string: "https://bsky.app/profile/" + review.author) {
             Link("@" + review.handle, destination: url).foregroundStyle(Theme.ink)
         } else { Text("@" + review.handle) }
+    }
+}
+
+/// Gives all icons the same width, so that the words of buttons below each other line up.
+private struct EvenLabel: LabelStyle {
+    @ScaledMetric(relativeTo: .subheadline) private var width = 22.0
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon.frame(width: width); configuration.title }
     }
 }
 
@@ -147,6 +189,7 @@ struct ReviewView: View {
     @State private var text = ""
     @State private var picked: [PhotosPickerItem] = []
     @State private var pictures: [Data] = []
+    @State private var showsCamera = false
     @State private var isPosting = false
     @State private var account: Account?
 
@@ -188,6 +231,13 @@ struct ReviewView: View {
         .onChange(of: community.reviewer == nil) { _, isGone in if !isGone { (model.settings.reviewsOnMangrove, account) = (true, nil) } }
         .onChange(of: community.handle == nil) { _, isGone in if !isGone { (model.settings.reviewsOnCartes, account) = (true, nil) } }
         .onChange(of: picked) { if !picked.isEmpty { add(picked) } }
+        .fullScreenCover(isPresented: $showsCamera) {
+            CameraView { image in
+                showsCamera = false
+                if let image { Task { add(await Pictures.reduced(image)) } }
+            }
+            .ignoresSafeArea()
+        }
     }
 
     /// Where the review goes. Without any account, the page looks as it does for Mangrove.
@@ -238,16 +288,22 @@ struct ReviewView: View {
                     }
                 }
                 if pictures.count < Mangrove.mostPictures {
-                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) {
-                        Image(systemName: "photo.badge.plus").font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
+                    if CameraView.isAvailable {
+                        Button(action: openCamera) { tile("camera") }.buttonStyle(.plain).accessibilityLabel("Take a picture")
                     }
-                    .accessibilityLabel("Add pictures")
+                    PhotosPicker(selection: $picked, maxSelectionCount: Mangrove.mostPictures - pictures.count, matching: .images) { tile("photo.badge.plus") }
+                        .accessibilityLabel("Add pictures")
                 }
             }
             .padding(.top, 10)
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
+    }
+
+    /// Not tied to the main actor, because the label of `PhotosPicker` isn't either.
+    private nonisolated func tile(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
     }
 
     private func target(_ title: String, _ use: String, _ isOn: Binding<Bool>, _ name: String?, _ which: Account) -> some View {
@@ -278,8 +334,21 @@ struct ReviewView: View {
         picked = []
         Task {
             for item in items {
-                guard let data = try? await item.loadTransferable(type: Data.self), let small = await Pictures.reduced(data) else { model.say("A picture couldn’t be read"); continue }
-                if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+                if let data = try? await item.loadTransferable(type: Data.self) { add(await Pictures.reduced(data)) } else { add(nil) }
+            }
+        }
+    }
+
+    private func add(_ small: Data?) {
+        guard let small else { model.say("A picture couldn’t be read"); return }
+        if !pictures.contains(small), pictures.count < Mangrove.mostPictures { pictures.append(small) }
+    }
+
+    private func openCamera() {
+        Task {
+            // The system asks the person once. After a no, its camera would only be black
+            if await AVCaptureDevice.requestAccess(for: .video) { showsCamera = true } else {
+                model.say("The camera is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
             }
         }
     }
@@ -295,6 +364,34 @@ struct ReviewView: View {
     }
 }
 
+/// The system's camera, for one picture. It doesn't go into the person's photos.
+private struct CameraView: UIViewControllerRepresentable {
+    /// Gets nil when the person took none.
+    let done: (UIImage?) -> Void
+
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        camera.delegate = context.coordinator
+        return camera
+    }
+
+    func updateUIViewController(_ camera: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        private let done: (UIImage?) -> Void
+
+        init(done: @escaping (UIImage?) -> Void) { self.done = done }
+
+        func imagePickerController(_ camera: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) { done(info[.originalImage] as? UIImage) }
+        func imagePickerControllerDidCancel(_ camera: UIImagePickerController) { done(nil) }
+    }
+}
+
 /// Correcting what the map says about a place.
 struct FixView: View {
     @Environment(AppModel.self) private var model
@@ -303,27 +400,11 @@ struct FixView: View {
     @State private var isAsking = false
     @State private var isSending = false
 
-    private static let yesNo = [("", "Not known"), ("yes", "Yes"), ("no", "No")]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PanelHeader(title: "Fix information") { model.back() }
-                field("Name", "name")
-                VStack(alignment: .leading, spacing: 6) {
-                    field("Opening hours", "opening_hours", hint: "Tu-Sa 09:00-19:00; Su 10:00-13:00")
-                    let text = value("opening_hours")
-                    if !text.isEmpty {
-                        if let hours = OpeningHours(text, at: place.coordinate) {
-                            ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, hours in HStack { Text(day); Spacer(); Text(hours) } }.font(.footnote).foregroundStyle(Theme.muted)
-                        } else { Text("Write it like this: Tu-Sa 09:00-19:00; Su 10:00-13:00").font(.footnote).foregroundStyle(Theme.red) }
-                    }
-                }
-                field("Phone", "phone").keyboardType(.phonePad)
-                field("Website", "website").keyboardType(.URL).textInputAutocapitalization(.never)
-                picker("Seats outside", "outdoor_seating", Self.yesNo)
-                picker("Wi-Fi", "internet_access", [("", "Not known"), ("wlan", "Yes"), ("no", "No")])
-                picker("Wheelchair access", "wheelchair", [("", "Not known"), ("yes", "Yes"), ("limited", "Limited"), ("no", "No")])
+                PlaceFields(asks: NewPlace.asks, at: place.coordinate, original: original, values: $values)
                 if let mapper = model.community.mapper {
                     HStack(spacing: 4) {
                         Text("Saving to OpenStreetMap as").foregroundStyle(Theme.muted)
@@ -344,7 +425,7 @@ struct FixView: View {
         } message: { Text("Someone who maps the area will check it.") }
     }
 
-    private var hoursAreFine: Bool { changes["opening_hours"].map { $0.isEmpty || OpeningHours($0, at: place.coordinate) != nil } ?? true }
+    private var hoursAreFine: Bool { PlaceFields.canRead(changes["opening_hours"] ?? "", at: place.coordinate) }
 
     private func original(_ key: String) -> String {
         switch key {
@@ -356,29 +437,7 @@ struct FixView: View {
         }
     }
 
-    private func value(_ key: String) -> String { (values[key] ?? original(key)).trimmingCharacters(in: .whitespaces) }
-
     private var changes: [String: String] { values.mapValues { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.value != original($0.key) } }
-
-    private func binding(_ key: String) -> Binding<String> { .init(get: { values[key] ?? original(key) }, set: { values[key] = $0 }) }
-
-    private func field(_ label: String, _ key: String, hint: String = "") -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.footnote).foregroundStyle(Theme.muted)
-            TextField(hint, text: binding(key)).autocorrectionDisabled().padding(.horizontal, 14).frame(minHeight: 46).overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(hex: "C9C6BE")) }.accessibilityLabel(label)
-        }
-    }
-
-    private func picker(_ label: String, _ key: String, _ all: [(String, String)]) -> some View {
-        // A value this list doesn't know, such as "terrace", stays what it is
-        let known = all.contains { $0.0 == original(key) } ? all : all + [(original(key), original(key).replacingOccurrences(of: "_", with: " "))]
-        return HStack {
-            Text(label)
-            Spacer()
-            Picker(label, selection: binding(key)) { ForEach(known, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden()
-        }
-        .frame(minHeight: 40)
-    }
 
     private func send(_ fix: Fix) {
         isSending = true
@@ -568,7 +627,9 @@ struct MapAccountView: View {
             if let mapper = model.community.mapper {
                 Section { LabeledContent("User name", value: mapper) }
                 Section("Waiting to send") {
-                    if model.community.fixes.isEmpty { Text("Nothing").foregroundStyle(Theme.muted) }
+                    let new = model.community.additions.filter { !$0.isSent }
+                    if model.community.fixes.isEmpty, new.isEmpty { Text("Nothing").foregroundStyle(Theme.muted) }
+                    ForEach(new) { LabeledContent($0.place.title, value: "New place") }
                     ForEach(model.community.fixes) { f in LabeledContent(f.place.title, value: f.isClosed ? "Closed" : f.tags.keys.sorted().joined(separator: ", ").replacingOccurrences(of: "_", with: " ")) }
                 }
                 RejectedSection()
@@ -578,7 +639,7 @@ struct MapAccountView: View {
                     Button("Continue in browser") { Task { problem = await model.community.signInToMap() ?? "" } }.foregroundStyle(Theme.transit)
                     if let url = URL(string: "https://www.openstreetmap.org/user/new") { Link("Create an account", destination: url).foregroundStyle(Theme.transit) }
                 } header: {
-                    Text("Sign in to fix opening hours, names and other place information.").font(.subheadline).textCase(nil).foregroundStyle(Theme.muted).padding(.bottom, 8)
+                    Text("Sign in to fix opening hours, names and other place information, and to add missing places.").font(.subheadline).textCase(nil).foregroundStyle(Theme.muted).padding(.bottom, 8)
                 } footer: { if !problem.isEmpty { Text(problem).foregroundStyle(Theme.red) } }
             }
         }
@@ -587,7 +648,7 @@ struct MapAccountView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Sign out?", isPresented: $isAsking, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await model.community.signOutOfMap() } }
-        } message: { if !model.community.fixes.isEmpty { Text("Fixes that haven’t been sent will be deleted.") } }
+        } message: { if !model.community.fixes.isEmpty || model.community.additions.contains(where: { !$0.isSent }) { Text("Fixes and new places that haven’t been sent will be deleted.") } }
     }
 }
 

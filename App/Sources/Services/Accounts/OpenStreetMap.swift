@@ -1,10 +1,14 @@
 import Foundation
 import WayfinderKit
 
-/// The person's OpenStreetMap account, to correct what the map says about a place.
+/// The person's OpenStreetMap account, to correct what the map says about a place and to add missing ones.
 actor OpenStreetMap {
     struct Session: Codable, Sendable { var user: String; var token: String }
-    enum Problem: Error, Equatable { case offline, signedOut, refused(String), gone }
+    enum Problem: Error, Equatable {
+        case offline, signedOut, refused(String), gone
+
+        static let nonsense = Problem.refused("OpenStreetMap gave an answer that makes no sense.")
+    }
 
     static let scheme = "com.j23n.wayfinder"
     private static let callback = scheme + ":/openstreetmap"
@@ -13,12 +17,12 @@ actor OpenStreetMap {
     /// The app's ID there, from App/Config/Project.xcconfig. Without one, nobody can sign in.
     static let client: String? = (Bundle.main.object(forInfoDictionaryKey: "OSMClientID") as? String).flatMap { $0.isEmpty ? nil : $0 }
 
-    private let keychain: Keychain
+    private let keychain: any Secrets
     private let web: URLSession
     private let version: String
     private(set) var session: Session?
 
-    init(keychain: Keychain = Keychain(), web: URLSession = .shared, version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") {
+    init(keychain: any Secrets = Keychain(), web: URLSession = .shared, version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") {
         self.keychain = keychain
         self.web = web
         self.version = version
@@ -69,13 +73,39 @@ actor OpenStreetMap {
         let now = try await call("GET", path + ".json", token: session.token)
         guard fix.element(from: now, changeset: "0") != nil else { return }
         let changes = fix.tags.keys.sorted().joined(separator: ", ").replacingOccurrences(of: "_", with: " ")
-        let id = String(decoding: try await call("PUT", "/changeset/create", body: Fix.changeset(comment: "Update \(changes) of \(fix.place.title)", version: version), token: session.token), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Int(id) != nil, let element = fix.element(from: now, changeset: id) else { throw Problem.refused("OpenStreetMap gave an answer that makes no sense.") }
-        do { _ = try await call("PUT", path, body: element, token: session.token) } catch {
-            _ = try? await call("PUT", "/changeset/\(id)/close", token: session.token)
+        try await change("Update \(changes) of \(fix.place.title)", token: session.token) { id in
+            guard let element = fix.element(from: now, changeset: id) else { throw Problem.nonsense }
+            _ = try await call("PUT", path, body: element, token: session.token)
+        }
+    }
+
+    /// Adds a place, in a changeset of its own.
+    /// - Returns: its ID, such as n42. It's an older place's when this person already added it.
+    func add(_ new: NewPlace) async throws -> String {
+        guard let session else { throw Problem.signedOut }
+        if let twin = new.twin(in: try await call("GET", "/map.json?bbox=" + new.around, token: session.token), of: session.user) {
+            guard twin.isOwn else { throw Problem.refused("OpenStreetMap already has this place. Your map gets it with its next update.") }
+            return twin.id
+        }
+        return try await change(new.comment, token: session.token) { id in
+            let answer = String(decoding: try await call("POST", "/nodes", body: new.element(changeset: id), token: session.token), as: UTF8.self)
+            guard let number = Int64(answer.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw Problem.nonsense }
+            return "n\(number)"
+        }
+    }
+
+    /// Opens a changeset, and closes it again whether the change worked or not.
+    private func change<Result: Sendable>(_ comment: String, token: String, _ work: (String) async throws -> Result) async throws -> Result {
+        let id = String(decoding: try await call("PUT", "/changeset/create", body: Fix.changeset(comment: comment, version: version), token: token), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Int(id) != nil else { throw Problem.nonsense }
+        do {
+            let result = try await work(id)
+            _ = try? await call("PUT", "/changeset/\(id)/close", token: token)
+            return result
+        } catch {
+            _ = try? await call("PUT", "/changeset/\(id)/close", token: token)
             throw error
         }
-        _ = try? await call("PUT", "/changeset/\(id)/close", token: session.token)
     }
 
     private func call(_ method: String, _ path: String, body: String? = nil, token: String) async throws -> Data {

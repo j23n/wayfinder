@@ -146,71 +146,20 @@ struct MapButton: View {
     }
 }
 
-extension TravelMode {
-    var symbol: String {
-        switch self {
-        case .walk: "figure.walk"
-        case .bike: "bicycle"
-        case .car: "car.fill"
-        case .transit: "bus.fill"
-        }
-    }
-}
-
-extension Sign {
-    var symbol: String {
-        switch self {
-        case .straight, .start: "arrow.up"
-        case .slightLeft: "arrow.up.left"
-        case .left, .sharpLeft: "arrow.turn.up.left"
-        case .slightRight: "arrow.up.right"
-        case .right, .sharpRight: "arrow.turn.up.right"
-        case .uTurn: "arrow.uturn.down"
-        case .merge: "arrow.trianglehead.merge"
-        case .ferry: "ferry"
-        case .arrive: "flag.fill"
-        case .roundabout: "arrow.trianglehead.counterclockwise"
-        case .ride(let mode): Self.symbol(of: mode)
-        case .stop(let n): "\(n).circle.fill"
-        }
-    }
-
-    static func symbol(of mode: String) -> String {
-        switch mode {
-        case "tram": "tram.fill"
-        case "train", "subway": "train.side.front.car"
-        case "ferry": "ferry.fill"
-        case "cable", "funicular": "cablecar.fill"
-        default: "bus.fill"
-        }
-    }
-}
-
-extension Lane.Arrow {
-    var symbol: String {
-        switch self {
-        case .through: "arrow.up"
-        case .left, .sharpLeft: "arrow.turn.up.left"
-        case .slightLeft: "arrow.up.left"
-        case .right, .sharpRight: "arrow.turn.up.right"
-        case .slightRight: "arrow.up.right"
-        case .uTurn: "arrow.uturn.down"
-        }
-    }
-}
-
 /// A bus or train line's number in its color.
 struct LineBadge: View {
     let line: Journey.Line
+    var isLarge = false
 
     var body: some View {
-        Text(line.ref.isEmpty ? line.name : line.ref)
-            .font(.footnote.bold())
+        let hex = Theme.lineHex(line)
+        Text(line.sign)
+            .font(isLarge ? .headline : .footnote.bold())
             .lineLimit(1)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 30, minHeight: 24)
-            .background(Color(hex: Theme.lineHex(line)), in: .rect(cornerRadius: 6))
+            .foregroundStyle(Theme.inkOn(hex))
+            .padding(.horizontal, isLarge ? 10 : 7)
+            .frame(minWidth: isLarge ? 38 : 30, minHeight: isLarge ? 32 : 24)
+            .background(Color(hex: hex), in: .rect(cornerRadius: isLarge ? 8 : 6))
     }
 }
 

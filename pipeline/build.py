@@ -30,8 +30,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import data
 FORMAT = 4  # Pack.swift has the newest that the app can read
-PARTS = ["map", "directions", "places", "trails", "timetable", "articles"]
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
+PARTS = ["map", "directions", "places", "trails", "railways", "timetable", "articles"]
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
 
 
 def run(*cmd, **kw):
@@ -209,15 +209,22 @@ def ground(osm, area, work):
     print(f"  ground: {sum(k == 'land' for _, k in votes)} pieces of land, {sum(k == 'sea' for _, k in votes)} of sea", flush=True)
 
 
-def build_map(osm, area, out, work, cores):
+def build_map(osm, area, out, work, cores, lines):
+    """`lines` are the area's railways."""
+    import railways
     kinds = os.path.join(work, "kinds.lua")
     kinds_lua(kinds)
+    with open(kinds, "a") as f:
+        f.write("DOTS={" + ",".join(f'["{id}"]=true' for id in lines.drawn()) + "}\n")
+        f.write("BOATS={" + ",".join(f'["{id}"]=true' for id in sorted(lines.boats)) + "}\n")
+    railways.write_layers(lines, work)
     contours(area, work)
     ground(osm, area, work)
     # The config names these files, which are in the work folder.
     config = os.path.join(work, "config.json")
     with open(f"{HERE}/tiles/config.json") as f, open(config, "w") as g:
-        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.'))
+        g.write(f.read().replace('"contours-', f'"{work}/contours-').replace('"ground.', f'"{work}/ground.')
+                .replace('"source": "railways', f'"source": "{work}/railways').replace('"source": "stations', f'"source": "{work}/stations').replace('"source": "badges', f'"source": "{work}/badges'))
     box = ",".join(map(str, area["bbox"]))
     if os.path.exists(out):
         os.remove(out)
@@ -261,6 +268,16 @@ def tidy(work, keeps):
         os.rmdir(work)
 
 
+def given_feeds(given, area):
+    """The operators' files that --feeds names, as a list in JSON or as a folder. None are when they are to be downloaded."""
+    if not given:
+        return []
+    if os.path.isfile(given):
+        with open(given) as f:
+            return json.load(f)
+    return [dict(f, path=os.path.join(given, feed_file(f))) for f in area.get("timetables", [])]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("area")
@@ -271,6 +288,7 @@ def main():
     p.add_argument("--work", default=os.path.join(ROOT, ".build/maps"))
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
+    p.add_argument("--stored-pictures", action="store_true", help="takes the pictures that were fetched before, and asks nobody for more")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that were fetched before, and doesn't sign in for more")
     p.add_argument("--keep", action="store_true", help="leaves the working files there, so that the next build is quicker")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
@@ -289,8 +307,13 @@ def main():
             if not os.path.exists(osm) or os.path.getmtime(osm) < os.path.getmtime(src):
                 cut(src, {osm: area})
     path = lambda part: os.path.join(out, FILES[part])
-    if "map" in a.only:
-        build_map(osm, area, path("map"), work, a.cores)
+    if {"map", "railways"} & set(a.only):
+        import railways
+        lines = railways.Map(railways.read(osm), railways.boats([f["path"] for f in given_feeds(a.feeds, area) if os.path.exists(f["path"])]))
+        if "railways" in a.only:
+            railways.build(lines, area, path("railways"))
+        if "map" in a.only:
+            build_map(osm, area, path("map"), work, a.cores, lines)
     if "directions" in a.only:
         build_directions(osm, area, path("directions"), work, a.cores)
     if "places" in a.only:
@@ -307,18 +330,14 @@ def main():
         trails.build(osm, area, path("trails"), height)
     if "articles" in a.only:
         import articles
-        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles)
+        import pictures
+        articles.build(path("places"), area["country"], path("articles"), fetches=not a.stored_articles, pictures=lambda places, has: pictures.get(places, has=has, fetches=not a.stored_pictures))
     ends = None
     if "timetable" in a.only:
         import timetable
-        feeds = []
-        if a.feeds and os.path.isfile(a.feeds):
-            feeds = json.load(open(a.feeds))
-        for f in area.get("timetables", []):
-            if a.feeds:
-                feeds.append(dict(f, path=os.path.join(a.feeds, feed_file(f))))
-            else:
-                feeds.append(dict(f, path=data.fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))))
+        feeds = given_feeds(a.feeds, area)
+        if not a.feeds:
+            feeds = [dict(f, path=data.fetch(newest(f["url"]), os.path.join(work, datetime.date.today().isoformat() + "-" + feed_file(f)))) for f in area.get("timetables", [])]
         ends = timetable.build(feeds, area, path("timetable"), work, run) if feeds else []
         if a.feeds and os.path.isfile(a.feeds):
             with open(a.feeds, "w") as f:

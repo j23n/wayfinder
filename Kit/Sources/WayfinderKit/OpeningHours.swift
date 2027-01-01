@@ -23,6 +23,29 @@ public struct OpeningHours: Sendable {
 
     private let hours: Hours
 
+    /// How to write them, for people who haven't done it before.
+    public static let examples: [(text: String, meaning: String)] = [
+        ("Mo-Fr 09:00-18:00", "Monday to Friday"),
+        ("Mo-Fr 08:00-12:00,14:00-19:00", "With a break at noon"),
+        ("Mo-Fr 09:00-18:00; Sa 10:00-13:00", "Other times on Saturday"),
+        ("We,Fr-Sa 18:00-02:00", "Wednesday, Friday and Saturday, until 2 at night"),
+        ("Mo-Sa 09:00-19:00; PH off", "Closed on public holidays"),
+        ("Apr-Oct 10:00-20:00", "Every day, from April to October"),
+        ("24/7", "Always open"),
+        ("\"by appointment\"", "Without times: any words, between quotes"),
+    ]
+
+    /// Whether it's only words between quotes, such as "by appointment". OpenStreetMap takes them, but they have no times.
+    public static func isNote(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.count > 2 && text.hasPrefix("\"") && text.hasSuffix("\"") && !text.dropFirst().dropLast().contains("\"")
+    }
+
+    /// As OpenStreetMap writes it. An iPhone's keyboard makes other quotes and dashes of them.
+    public static func plain(_ text: String) -> String {
+        text.replacing(/[“”„]/, with: "\"").replacing(/[–—]/, with: "-")
+    }
+
     /// The place tells the country, for its holidays, and the sun.
     public init?(_ text: String, at place: Coordinate) {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "–", with: "-")

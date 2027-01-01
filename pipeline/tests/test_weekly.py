@@ -11,6 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -49,6 +50,9 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.folder)
+        elsewhere = unittest.mock.patch.dict(os.environ, WAYFINDER_DATA=self.at("data"))
+        elsewhere.start()
+        self.addCleanup(elsewhere.stop)
 
     def at(self, *names):
         return os.path.join(self.folder, *names)
@@ -108,17 +112,24 @@ class Feeds(Case):
         self.assertEqual([feed.trips("train", TODAY + i * DAY, 1) for i in range(5)], [2, 2, 0, 0, 2])
 
 
-def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna."):
+def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one", day="2026-12-31", articles=100, lead="Una torre di Bologna.", trams=10, piers="landmark", count=20):
     os.makedirs(os.path.join(folder, "timetable"))
     db = sqlite3.connect(os.path.join(folder, "places.sqlite"))
-    db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, kind TEXT, name TEXT, lat, lon, weight)")
-    db.executemany("INSERT INTO place(kind, name, lat, lon, weight) VALUES ('cafe', 'Bar', 0, 0, 1)", [()] * cafes)
+    db.execute("CREATE TABLE place(id INTEGER PRIMARY KEY, osm TEXT, kind TEXT, name TEXT, lat, lon, weight)")
+    db.executemany("INSERT INTO place(osm, kind, name, lat, lon, weight) VALUES ('', 'cafe', 'Bar', 0, 0, 1)", [()] * cafes)
+    db.executemany("INSERT INTO place(osm, kind, name, lat, lon, weight) VALUES (?, ?, 'Zattere', 0, 0, 1)", [(f"n{i}", piers) for i in range(count)])
     db.commit()
     db.close()
     if trails:
         db = sqlite3.connect(os.path.join(folder, "trails.sqlite"))
         db.execute("CREATE TABLE trail(n INTEGER PRIMARY KEY, kind TEXT)")
         db.executemany("INSERT INTO trail(kind) VALUES ('hiking')", [()] * trails)
+        db.commit()
+        db.close()
+    if trams:
+        db = sqlite3.connect(os.path.join(folder, "railways.sqlite"))
+        db.execute("CREATE TABLE line(id TEXT, mode TEXT)")
+        db.executemany("INSERT INTO line(mode) VALUES ('tram')", [()] * trams)
         db.commit()
         db.close()
     db = sqlite3.connect(os.path.join(folder, "map.mbtiles"))
@@ -138,7 +149,7 @@ def make_map(folder, cafes=100, squares=3, tiles=100, trails=20, timetable=b"one
     with open(os.path.join(folder, "timetable", "tt.bin"), "wb") as f:
         f.write(timetable)
     with open(os.path.join(folder, "manifest.json"), "w") as f:
-        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if (trails or p != "trails") and (articles or p != "articles")}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
+        json.dump({"format": 3, "id": "town", "name": "Town", "country": "Italy", "bbox": [0, 0, 1, 1], "timezone": "Europe/Rome", "sizes": {p: 1 for p in check.FILES if (trails or p != "trails") and (articles or p != "articles") and (trams or p != "railways")}, "timetables": [{"name": "Bus", "last": "2027-03-31"}], "timetables_from": day}, f)
     return folder
 
 
@@ -159,6 +170,14 @@ class Maps(Case):
 
     def test_places_gone(self):
         self.assertIn("20 places of the kind cafe, and 100 before", self.problems(cafes=20))
+
+    def test_places_of_a_new_kind(self):
+        """A kind that is new takes its places from others, and then they aren't lost. A known kind doesn't excuse that."""
+        self.assertEqual(self.problems(piers="ferry_stop"), [])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(piers="ferry_stop", count=8), ["8 places of the kind landmark, and 20 before"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(piers="cafe"), ["0 places of the kind landmark, and 20 before"])
 
     def test_square_gone(self):
         self.assertIn("1 of 3 squares of roads are gone, such as 2/000/2.gph", self.problems(squares=2))
@@ -186,6 +205,17 @@ class Maps(Case):
         self.assertIn("8 trails of the kind hiking, and 20 before", self.problems(trails=8))
         shutil.rmtree(self.at("new"))
         self.assertEqual(self.problems(trails=0), ["the trails: missing"])
+
+    def test_trams_gone(self):
+        self.assertEqual(self.problems(trams=9), [])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(trams=7), ["7 tram lines, and 10 before"])
+        shutil.rmtree(self.at("new"))
+        self.assertEqual(self.problems(trams=0), ["the metro, tram, train and boat lines: missing"])
+
+    def test_the_first_trams(self):
+        new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trams=0)
+        self.assertEqual(check.check(new, old, tool="", today=TODAY)[0], [])
 
     def test_the_first_trails(self):
         new, old = make_map(self.at("new", "town")), make_map(self.at("older", "town"), trails=0)

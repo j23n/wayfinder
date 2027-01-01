@@ -16,6 +16,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import articles
+import check
 
 TODAY = datetime.date(2027, 1, 1)
 SITE = "https://en.wikipedia.org/wiki/"
@@ -91,7 +92,7 @@ class Articles(unittest.TestCase):
     pictures, wrong = {}, set()
 
     def build(self, account, today=TODAY):
-        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda _: (self.pictures, self.wrong), find=find)
+        count = articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), today, account, ask, pictures=lambda *_: (self.pictures, self.wrong), find=find)
         db = sqlite3.connect(self.at("articles.sqlite"))
         self.addCleanup(db.close)
         return count, db
@@ -115,6 +116,8 @@ class Articles(unittest.TestCase):
             ("en", "Bologna ( , , Italian: [boˈloɲɲa] ; Emilian: Bulåggna [buˈlʌɲːa]; Latin: Bononia) is a city.", "Bologna (Emilian: Bulåggna; Latin: Bononia) is a city."),
             ("en", "Gordes (French pronunciation: [ɡɔʁd]) is old. It reads M AGRIPPA [L F COS].", "Gordes is old. It reads M AGRIPPA [L F COS]."),
             ("fr", "Ouvert en 2022.Elle est grande (CIGS).Nel ... etc.. S.p.A.", "Ouvert en 2022. Elle est grande (CIGS). Nel ... etc. S.p.A."),
+            ("de", "Biel (Biel [ ], Bieler Dialekt: [ ]; französisch Bienne [ ]) ist eine Stadt.", "Biel (Biel; französisch Bienne) ist eine Stadt."),
+            ("de", "Thun (berndeutsch: [ ], [ ]) ist eine Stadt [sic].", "Thun ist eine Stadt [sic]."),
             ("en", "The Bolognesi' towers (pronounced ), 5 e.", "The Bolognesi' towers, 5 e.")):
             self.assertEqual(articles.tidy(before, lang), after)
         page = article("Gordes", section("Abstract", paragraph("Un village."), paragraph("44°29′37″N 11°20′56″E"), paragraph("Portail de Vaucluse"), paragraph("Portail des communes")))
@@ -131,6 +134,12 @@ class Articles(unittest.TestCase):
         # Real text with one link to a page elsewhere
         page["sections"].append(section("Museum", {"type": "paragraph", "value": "The museum celebrates a painter of the village, and opened in 1987.", "links": [{"url": "https://example.org/en", "text": "museum"}]}))
         self.assertEqual([p["h"] for p in articles.text_of(page, "pl") if "h" in p], ["Hamlets", "Today", "Museum"])
+        # A list of books, or a text about the town's writers
+        books, writers = listed("Literature", item("A. Author, A book, 1950"), item("B. Author, Another, 1951")), section("Literature", paragraph("A poet was born here."))
+        self.assertEqual([p["h"] for p in articles.text_of(article("Gordes", section("Abstract", paragraph("A village.")), books, writers), "en") if "h" in p], ["Literature"])
+        for heading in ("Literature and maps", "Sources and maps", "Literatur und Karte", "Literatur & Karten", "Karten und Literatur", "Literature / maps"):
+            maps = listed(heading, item("A. Author, Alpine Club Guide, ISBN 3-7633-1268-4"), item("Alpine Club map, sheet 3/3"), item("Hiking map, sheet 24"))
+            self.assertEqual([p["p"] for p in articles.text_of(article("Olperer", section("Abstract", paragraph("A peak.")), maps), "en") if "h" not in p], ["A peak."], heading)
 
     def test_starts_after_a_poem(self):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
@@ -158,6 +167,15 @@ class Articles(unittest.TestCase):
         _, db = self.build(Account(BATHS, PANTHEON))
         self.assertEqual({x for x, in db.execute("SELECT wikidata FROM article")}, {"Q2"})
         self.assertEqual(db.execute("SELECT wikidata, data, author FROM picture").fetchall(), [("Q2", b"webp", "Ada")])  # Q3 has no article
+
+    def test_a_map_that_gets_its_pictures_is_not_held_back(self):
+        self.build(Account(BATHS, PANTHEON))
+        before = check.without_pictures(self.at("articles.sqlite"))
+        self.assertEqual(before, os.path.getsize(self.at("articles.sqlite")))
+        self.pictures = {"Q2": (b"w" * 1_000_000, "Ada", "CC0", "", "https://commons.example/a")}
+        self.build(Account(BATHS, PANTHEON))
+        self.assertGreater(os.path.getsize(self.at("articles.sqlite")), 1_000_000)
+        self.assertLess(abs(check.without_pictures(self.at("articles.sqlite")) - before), 20_000)
 
     def test_asks_again_after_a_month(self):
         self.build(Account(BATHS, PANTHEON))
@@ -187,7 +205,7 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(self.build(Closed(), TODAY + datetime.timedelta(days=60))[0], 2)
         later = Account(BATHS, PANTHEON)
-        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda _: ({}, set()), find=find)
+        articles.build(self.at("places.sqlite"), "Italy", self.at("articles.sqlite"), self.at("store.sqlite"), TODAY + datetime.timedelta(days=60), later, ask, fetches=False, pictures=lambda *_: ({}, set()), find=find)
         self.assertEqual(later.asked, [])
 
     def test_leaves_out_an_entry_that_is_gone(self):

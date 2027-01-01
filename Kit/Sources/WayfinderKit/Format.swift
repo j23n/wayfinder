@@ -43,6 +43,12 @@ public struct Units: Hashable, Sendable {
         return minutes < 60 ? "\(minutes) min" : String(format: "%d h %02d", minutes / 60, minutes % 60)
     }
 
+    /// The time between two clock times as people see them, without the seconds: 22 min from 12:08 to 12:30.
+    public static func seconds(from a: Date, to b: Date) -> TimeInterval {
+        let minute = { (date: Date) in (date.timeIntervalSince1970 / 60).rounded(.down) }
+        return max(0, minute(b) - minute(a)) * 60
+    }
+
     public static func clock(_ date: Date, in zone: TimeZone) -> String {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = zone

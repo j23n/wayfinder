@@ -9,6 +9,8 @@ import WayfinderKit
 final class AppModel {
     enum Screen: Hashable {
         case home, layers, directions, navigation
+        /// One trip by public transport, with its steps and when else it leaves.
+        case trip
         case place(Place), article(Place), review(Place), edit(Place)
         /// Looking for a place for the directions, in a list or on the map.
         case choose(Spot), pickOnMap(Spot)
@@ -16,6 +18,12 @@ final class AppModel {
         case list(String), editList(String?)
         /// A trail, the ones under the person's finger, and those of a file that they opened.
         case trail(Trail), trails([Trail]), addTrails([Trail], file: String)
+        /// A line of public transport with the way that is shown, and those under the person's finger.
+        case line(TransitLine, way: Int), lines([TransitLine])
+        /// Adding a place that the map doesn't have: where it is, what it is, and what the person knows about it.
+        case addPin, addType, addPlace
+
+        var isAdding: Bool { self == .addPin || self == .addType || self == .addPlace }
 
         /// The trails that are on the map with it.
         var trails: [Trail] {
@@ -37,8 +45,8 @@ final class AppModel {
         var sizes: [Size] {
             switch self {
             case .home: [.bar, .middle, .large]
-            case .pickOnMap: [.button]
-            case .choose, .addTrails: [.middle, .large]
+            case .pickOnMap, .addPin: [.button]
+            case .choose, .addTrails, .addType, .addPlace: [.middle, .large]
             default: [.small, .middle, .large]
             }
         }
@@ -76,11 +84,15 @@ final class AppModel {
     let community: Community
     let location: LocationService
     let voice = Voice()
-    private let engine = DirectionsEngine()
+    private let notices: Notices
+    private let live: LiveTrip
+    let engine = DirectionsEngine()
 
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
-    var size = Size.bar
+    var size = Size.bar { didSet { if case .place = screen { placeSize = size } } }
+    /// How large the panel was with a place, for when the person comes back to it.
+    private var placeSize = Size.small
     /// Where the map starts without any offline map.
     private static let world = CameraMove.Kind.go(Coordinate(lat: 46, lon: 10), zoom: 3)
     /// Whether the panel says how to get the first map.
@@ -89,6 +101,10 @@ final class AppModel {
     private var restingSize: Size { library.packs.isEmpty ? .middle : .bar }
     /// How high the directions are above the fold: everything up to the button that starts them.
     var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
+    /// How high a place's card is: everything up to its buttons. The rest of the page comes when it's pulled up.
+    private(set) var cardHeight: CGFloat = 180
+    /// The place that its card shouldn't cover, until the person moves the map.
+    private var uncovered: Coordinate?
     var showsSettings = false
     /// Settings opens at the page with the maps.
     var opensMaps = false
@@ -99,21 +115,26 @@ final class AppModel {
     private var undo: (() -> Void)?
 
     init(support: URL = .applicationSupportDirectory.appending(path: "Wayfinder"), defaults: UserDefaults = .standard, location: LocationService = LocationService(),
-         maps: URL? = Downloads.address, syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
+         maps: URL? = Downloads.address, osm: OpenStreetMap = OpenStreetMap(), syncPlace: ((URL) -> SyncStore.Backend)? = nil) {
         library = Library(added: support.appending(path: "Maps"))
         settings = Settings(defaults)
         downloads = Downloads(library: library, settings: settings, folder: support.appending(path: "Downloads"), list: maps)
         store = SavedStore(file: support.appending(path: "saved.json"))
         sync = SyncStore(store: store, folder: support.appending(path: "Sync"), defaults: defaults, place: syncPlace ?? { .chosen(folder: $0, defaults: defaults) })
-        community = Community(file: support.appending(path: "community.json"))
+        community = Community(file: support.appending(path: "community.json"), osm: osm)
         self.location = location
         voice.isOn = settings.isVoiceOn
+        notices = Notices(isLive: location.isLive)
+        live = LiveTrip(isLive: location.isLive)
         area = library.pack(settings.area) ?? library.packs.first
         size = restingSize
         library.changed = { [weak self] in self?.mapsChanged() }
+        // Now it's known which maps the way needs
+        downloads.listed = { [weak self] in if self?.screen == .directions { self?.findWays() } }
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
         camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
+        community.forgetAdditions(on: library.packs)
     }
 
     // MARK: Where the person is and looks
@@ -201,10 +222,23 @@ final class AppModel {
     private func mapsChanged() {
         let same = area.flatMap { library.pack($0.id) }
         area = same
+        community.forgetAdditions(on: library.packs)
+        // A new timetable has other numbers for its lines
+        stack.removeAll { screen in
+            switch screen {
+            case .line(let line, _): line.map != nil
+            case .lines(let lines): lines.contains { $0.map != nil }
+            default: false
+            }
+        }
         if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
             // The map of the place on screen has arrived
             if pack.id != same?.id { open(p) }
-        } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) }
+        } else if same == nil, let first = library.packs.first { look(at: first) } else if library.packs.isEmpty { move(Self.world) } else if screen == .home, query.isEmpty, let c = looksAt?.center, let pack = library.pack(at: c), pack.id != same?.id {
+            // The map of the area on screen has arrived
+            change(to: pack)
+            looked = c
+        }
         if same == nil, screen == .home, query.isEmpty { size = restingSize }
         if !query.isEmpty { search() }
         walksFrom = nil
@@ -216,7 +250,9 @@ final class AppModel {
     /// The person moved the map.
     func mapMoved(to c: Coordinate) {
         follows = false
+        uncovered = nil
         if case .pickOnMap = screen { picked = c }
+        if screen == .addPin { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
         if area?.info.contains(c) == true { looked = c }
     }
@@ -233,21 +269,35 @@ final class AppModel {
             say("Location is off for Wayfinder", button: "Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         } else if let c = location.coordinate {
             let pack = library.pack(at: c)
-            if let pack { change(to: pack) } else { say("You’re outside the offline maps") }
-            // Closer, there's nothing to see without a map
+            if let pack { change(to: pack) }
+            // Closer, there's nothing to see without a map. The app offers it there
             move(.go(c, zoom: pack == nil ? 8 : 15.5))
-        } else { knowsWhereToLook = false }
+        } else {
+            knowsWhereToLook = false
+            waitsForLocation = true
+        }
     }
+
+    /// Whether the map goes to the person as soon as it's known where they are.
+    private var waitsForLocation = false
 
     // MARK: The map
 
     private var looksAt: (center: Coordinate, zoom: Double)?
 
-    /// Whether the map is so close, at a place without a detailed map, that there's nothing left to see.
-    var isOffMaps: Bool { guide == nil && looksAt.map { $0.zoom >= 8 && library.pack(at: $0.center) == nil } ?? false }
+    /// The middle of the map, when it's so close, at a place without a detailed map, that there's nothing left to see.
+    /// The zoom that the map reports can be a little below the one it was given.
+    var areaWithoutMap: Coordinate? {
+        guard guide == nil, let (center, zoom) = looksAt, zoom > 7.9, library.pack(at: center) == nil else { return nil }
+        return center
+    }
 
-    /// The map came to rest.
-    func mapStopped(at c: Coordinate, zoom: Double) { if guide == nil { looksAt = (c, zoom) } }
+    /// The map came to rest. Where it needs a map that isn't there, the app offers it.
+    func mapStopped(at c: Coordinate, zoom: Double) {
+        guard guide == nil else { return }
+        looksAt = (c, zoom)
+        if areaWithoutMap != nil { Task { await downloads.loadIfNeeded() } }
+    }
 
     func openMaps() {
         opensMaps = true
@@ -267,12 +317,19 @@ final class AppModel {
             let found = asksForTrails ? trailHits.map(\.trail.place) : shown.map(\.place)
             for (i, place) in found.prefix(25).enumerated().reversed() { out.append(MapMark(place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
-            out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
+            out = additions() + store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
-            out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
-        case .trails: break
+            out = additions(besides: p) + [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+        case .addPin: out = additions()
+        case .addType, .addPlace: out = additions() + (draft.map { [MapMark(.point($0.at), icon: "target")] } ?? [])
+        case .trails, .lines: break
+        case .line(let line, let way):
+            guard line.ways.indices.contains(way) else { break }
+            let stops = line.ways[way].stops
+            // Where there is no room for all names, the ends' come first
+            for (i, s) in stops.enumerated() { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "line-stop", name: s.name, isPin: false, order: i == 0 || i == stops.count - 1 ? 1 : 0)) }
         case .trail(let t): out = marks(of: t)
         case .addTrails(let all, _): out = all.flatMap(marks(of:))
         case .navigation where guide?.trip.isTrail == true:
@@ -280,17 +337,33 @@ final class AppModel {
                 if first.distance(to: last) > 100 { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
                 out.append(MapMark(.point(last), icon: "target", order: 1))
             }
-        case .directions, .navigation, .choose, .pickOnMap:
+        case .directions, .trip, .navigation, .choose, .pickOnMap:
             for (i, end) in ends.enumerated().reversed() where i > 0 {
                 guard let p = place(of: end) else { continue }
                 out.append(MapMark(p, icon: i == ends.count - 1 ? "target" : "pin-\(i)", order: i == ends.count - 1 ? 1 : 100 - i))
             }
             if let trip {
                 if guide == nil, let first = trip.path.points.first { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
-                for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.name, isPin: false)) } }
+                // The person's arrow would cover the name of the stop where they wait, and the banner has it
+                let here: Coordinate? = if case .wait(let ride) = guide?.moment(at: clock) { ride.stops.first?.coordinate } else { nil }
+                // Where there is no room for all names, the first ones stay
+                var named: [Journey.Stop] = []
+                for s in trip.steps.flatMap({ [$0.stops.first, $0.stops.last].compactMap { $0 } }) {
+                    // Where someone changes, both stops often have the same name
+                    let hasName = named.contains { $0.name == s.name && $0.coordinate.distance(to: s.coordinate) < 200 }
+                    out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: hasName || s.coordinate == here ? "" : s.name, isPin: false))
+                    named.append(s)
+                }
+                for s in guide?.current?.stops.dropFirst().dropLast() ?? [] { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "between", name: s.name, isPin: false)) }
             }
         }
         return out
+    }
+
+    /// The places that the person added. They look like the map's own, because its next update has them.
+    private func additions(besides place: Place? = nil) -> [MapMark] {
+        let open = place.flatMap { community.addition(of: $0)?.id }
+        return community.additions.filter { $0.id != open }.map { MapMark($0.place, icon: "poi-" + $0.place.kindID, name: $0.place.name, isPin: false) }
     }
 
     private func marks(of list: SavedList) -> [MapMark] {
@@ -321,7 +394,7 @@ final class AppModel {
     /// Whether the way on screen is on the map.
     private var showsWay: Bool {
         switch screen {
-        case .directions, .navigation, .choose, .pickOnMap: trip != nil
+        case .directions, .trip, .navigation, .choose, .pickOnMap: trip != nil
         default: false
         }
     }
@@ -329,9 +402,13 @@ final class AppModel {
     /// Whether the map has nothing on it that isn't about the way. Along a trail, water and views are.
     var isPlain: Bool { showsWay && trip?.isTrail == false }
 
+    /// Whether the map has one line in front of all others.
+    var isFaded: Bool { if case .line = screen { true } else { false } }
+
     var lines: [MapLine] {
+        if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
-        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
+        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0, isPlanning: guide == nil)
         // The way back to a trail
         if let p = guide?.progress, p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
         return out
@@ -339,8 +416,11 @@ final class AppModel {
 
     func tapped(_ place: Place) {
         switch screen {
-        case .home, .place, .layers, .list, .trail, .trails:
-            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
+        case .line(let line, _):
+            // A station or a stop of the line
+            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop, isOnMap: true) } else { open(place, isOnMap: true) }
+        case .home, .place, .layers, .list, .trail, .trails, .lines:
+            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place, isOnMap: true) }
         default: break
         }
     }
@@ -355,7 +435,7 @@ final class AppModel {
     /// The person tapped where there is no place: maybe on a trail.
     func tapped(at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
-        case .home, .place, .layers, .list, .trail, .trails: break
+        case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
         }
         let drawn = drawnTrails.map(\.trail), overlays = settings.overlays, maps = TrailSearch(library.packs.compactMap(\.trails)), before = screen
@@ -399,8 +479,9 @@ final class AppModel {
     func dropPin(at c: Coordinate) {
         guard guide == nil, let pack = library.pack(at: c) else { return }
         if case .pickOnMap = screen { return }
+        if screen.isAdding { return }
         change(to: pack)
-        open(point(at: c, in: pack))
+        open(point(at: c, in: pack), isOnMap: true)
     }
 
     private func point(at c: Coordinate, in pack: Pack, isNamed: Bool = false) -> Place {
@@ -412,15 +493,23 @@ final class AppModel {
 
     // MARK: Going from screen to screen
 
-    func open(_ place: Place) {
+    /// Opens a place's card.
+    /// - Parameter isOnMap: whether the person tapped it on the map, which then only moves if the card would cover it.
+    func open(_ place: Place, isOnMap: Bool = false) {
         if let pack = library.pack(at: place.coordinate) {
             change(to: pack)
             // The next search is for something in this town or around this address, which can be far from where its map starts
             if place.kind.group == "place" { looked = place.coordinate }
         }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
-        if size != .middle { size = .middle }
-        move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
+        if size != .small { size = .small }
+        if isOnMap { uncovered = place.coordinate } else { move(.go(place.coordinate, zoom: zoom(at: place.coordinate))) }
+    }
+
+    /// The card of the place on screen is there, or has changed. Only now it's clear what it covers.
+    func showed(card height: CGFloat) {
+        cardHeight = height
+        if case .place(let p) = screen, p.coordinate == uncovered { move(.uncover(p.coordinate)) }
     }
 
     /// A trail's page. A stage's comes on top of the long trail's.
@@ -434,6 +523,105 @@ final class AppModel {
     private func show(_ trails: [Trail]) {
         let points = trails.flatMap { $0.line.parts.flatMap(\.points) }
         if !points.isEmpty { move(.show(points, maxZoom: 16)) }
+    }
+
+    // MARK: Lines
+
+    var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
+
+    /// The buses at a stop, or the boats at a ferry stop.
+    func buses(at place: Place) async -> [TransitLine] {
+        let modes = ["bus_stop": "bus", "ferry_stop": "ferry"]
+        guard let mode = modes[place.kindID], let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
+        let c = place.coordinate, id = pack.id, name = place.name
+        return await Self.off {
+            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c, named: name) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
+        }
+    }
+
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses and boats by the texts with their
+    /// numbers. Where no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], boats: [String], at c: Coordinate, within meters: Double, zoom: Double) {
+        switch screen {
+        case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
+        default: return
+        }
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        Task {
+            let found = await Self.off {
+                var seen: Set<String> = []
+                let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line).map { timetable?.boat($0, near: c, within: 5000)?.from(map: id) ?? $0 }
+                // On a bridge with a bus line, the finger is on the bus and not on the boats below. A boat's next stop can be across a lagoon
+                let (mode, texts, reach) = buses.isEmpty ? ("ferry", boats, 5000.0) : ("bus", buses, 400)
+                guard rails.isEmpty, !texts.isEmpty else { return rails }
+                let near = (timetable?.lines(near: c, within: reach) ?? []).filter { $0.line.mode == mode }, known = Set(near.map(\.line.ref))
+                let refs = texts.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+            }
+            guard screen == before else { return }
+            guard let first = found.first else { tapped(at: c, within: meters, zoom: zoom); return }
+            if found.count == 1 { if case .line(let line, _) = screen, line.id == first.id { return } else { open(first, at: c) } } else {
+                if case .lines = screen { stack[stack.count - 1] = .lines(found) } else { stack.append(.lines(found)) }
+                size = .middle
+            }
+        }
+    }
+
+    /// Opens a line's page.
+    /// - Parameter c: where the person found it, for the way that stops there.
+    func open(_ line: TransitLine, to end: String? = nil, at c: Coordinate? = nil) {
+        let way = line.way(to: end, at: c)
+        if case .line = screen { stack[stack.count - 1] = .line(line, way: way) } else { stack.append(.line(line, way: way)) }
+        size = .middle
+        show(line, way)
+    }
+
+    /// Opens the page of a line that leaves from a stop.
+    func open(_ next: Timetable.Next, from c: Coordinate) {
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
+        Task {
+            let found = await Self.off {
+                guard let rail = next.railway.flatMap(railways.line) else { return next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
+                // The timetable has all of a boat's stops
+                return timetable?.boat(rail, near: c, within: 300)?.from(map: id) ?? rail
+            }
+            if let found, screen == before { open(found, to: next.headsign, at: c) }
+        }
+    }
+
+    /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
+    func open(sign line: TransitLine, from c: Coordinate) {
+        guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
+        let railways = railways, before = screen
+        Task {
+            let found = await Self.off {
+                // A boat has the map's color
+                let rail = line.line.mode == "ferry" ? railways.lines(at: c, place: "", within: 150, boats: true).first { $0.line.ref.caseInsensitiveCompare(line.line.ref) == .orderedSame } : nil
+                return (rail.flatMap { timetable.boat($0, near: c, within: 300) } ?? timetable.line(key))?.from(map: id)
+            }
+            if var found, screen == before {
+                found.line.color = line.line.color
+                open(found, to: line.ways.first?.to, at: c)
+            }
+        }
+    }
+
+    /// Shows another of a line's ways.
+    func show(way: Int) {
+        guard case .line(let line, _) = screen else { return }
+        stack[stack.count - 1] = .line(line, way: way)
+        show(line, way)
+    }
+
+    private func show(_ line: TransitLine, _ way: Int) {
+        let points = line.ways.indices.contains(way) ? line.ways[way].stops.map(\.coordinate) : line.track.flatMap { $0 }
+        if !points.isEmpty { move(.show(points, maxZoom: 15)) }
+    }
+
+    /// Opens the page of a line's stop.
+    func open(_ stop: TransitLine.Stop, isOnMap: Bool = false) {
+        let places = library.pack(at: stop.coordinate)?.places
+        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name), isOnMap: isOnMap)
     }
 
     func openLayers() {
@@ -488,39 +676,152 @@ final class AppModel {
         guard stack.count > 1 else { return }
         if case .navigation = screen { stopGuiding() }
         let was = stack.removeLast()
+        // The map stays as it is when a place closes
+        let wasPlace = if case .place = was { true } else { false }
         switch screen {
         case .home:
             size = query.isEmpty ? restingSize : .middle
             switch was {
             // To the lists, which are below the search field
             case .list, .editList: size = .large; return
+            case .place: return
             // The map stays where the trail was
-            case .trail, .trails, .addTrails: if query.isEmpty { return }
+            case .trail, .trails, .addTrails, .line, .lines: if query.isEmpty { return }
             default: break
             }
             if was != .layers {
-                if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
+                if !query.isEmpty { showResults() } else if let origin { move(.go(origin, zoom: nil)) }
             }
-        case .directions:
+        case .directions, .trip:
             size = .middle
             showTrip()
         case .place(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
-            size = .middle
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            size = placeSize
+            uncovered = p.coordinate
         case .article(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
             size = .large
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            move(.uncover(p.coordinate))
         case .choose: size = .large
+        case .addType, .addPlace:
+            size = .large
+            if let draft { move(.go(draft.at, zoom: nil)) }
+        case .addPin:
+            size = .button
+            if let picked { move(.go(picked, zoom: nil)) }
         case .trail, .trails:
             size = .middle
-            show(screen.trails)
+            if !wasPlace { show(screen.trails) }
+        case .line(let line, let way):
+            size = .middle
+            if !wasPlace { show(line, way) }
         case .list(let id):
             size = .middle
-            show(listWithID: id)
+            if !wasPlace { show(listWithID: id) }
         default: size = .middle
         }
+    }
+
+    // MARK: Adding a place
+
+    /// What the person is adding.
+    struct Draft { var at: Coordinate; var type: PlaceType?; var values: [String: String] = [:] }
+
+    var draft: Draft?
+
+    /// Whether the person can add a place here. Its map has to be there, or nobody could see what it already has.
+    func canAdd(at c: Coordinate?) -> Bool { Community.canFix && c.map(hasMap) == true }
+
+    /// Whether the map is so far away that the pin could be on the wrong house.
+    var isTooFarToAdd: Bool { looksAt.map { $0.zoom < 16 } ?? false }
+
+    /// What the person searched for and didn't find, when it can be a place's name. "Forno Nuovo" can, and "bakery" can't.
+    var missingName: String {
+        let asked = PlaceIndex.read(query)
+        guard !asked.rest.isEmpty, asked.traits.isEmpty, !asked.openNow else { return "" }
+        let isThere = hits.contains { hit in
+            let name = Words.split(hit.place.name)
+            return asked.words.allSatisfy(name.contains)
+        }
+        return isThere ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func addPlace(at c: Coordinate, name: String = "") {
+        draft = Draft(at: c, values: name.isEmpty ? [:] : ["name": name])
+        placePin()
+    }
+
+    /// Puts the pin on the place, at first or again.
+    func placePin() {
+        guard let draft else { return }
+        picked = draft.at
+        stack.append(.addPin)
+        size = .button
+        move(.go(draft.at, zoom: 18))
+    }
+
+    func changeType() {
+        stack.append(.addType)
+        size = .large
+    }
+
+    /// The pin is where it belongs.
+    func pinPlaced() {
+        guard screen == .addPin, let picked else { return }
+        draft?.at = picked
+        toForm(or: .addType)
+    }
+
+    func choose(_ type: PlaceType) {
+        draft?.type = type
+        toForm(or: .addPlace)
+    }
+
+    /// Back to the form that is already open, or on to the next step.
+    private func toForm(or next: Screen) {
+        if let form = stack.firstIndex(of: .addPlace) { stack.removeSubrange((form + 1)...) } else { stack.append(next) }
+        size = .large
+        if let draft { move(.go(draft.at, zoom: nil)) }
+    }
+
+    /// The point of the new place, with its street and town.
+    var draftPoint: Place? { draft.flatMap { d in library.pack(at: d.at).map { point(at: d.at, in: $0) } } }
+
+    /// What the person is adding may be on the map already, or among what they added before.
+    func twins(of draft: Draft) async -> [Place] {
+        guard let type = draft.type, let places = library.pack(at: draft.at)?.places else { return [] }
+        let name = type.asks.contains("name") ? draft.values["name"] ?? "" : "", at = draft.at, kind = type.kindID
+        let own = community.additions.map(\.place).filter { $0.kindID == kind && $0.coordinate.distance(to: at) <= 60 }
+        return own + (await Self.off { places.twins(ofKind: kind, named: name, near: at) })
+    }
+
+    /// Sends the new place, or keeps it until there's a connection, and opens its page.
+    /// - Returns: why OpenStreetMap doesn't want it, or nil.
+    func sendDraft() async -> String? {
+        guard let draft, let type = draft.type else { return nil }
+        let point = draftPoint, new = NewPlace(type, at: draft.at, values: draft.values, street: point?.street ?? "", city: point?.city ?? "")
+        let result = await community.add(new)
+        if case .refused(let why) = result { return why }
+        // The person may have gone on meanwhile
+        if screen == .addPlace {
+            stack.removeAll(where: \.isAdding)
+            // The pin that the person dropped there
+            if screen.place?.kindID == "point" { stack.removeLast() }
+            self.draft = nil
+            open(community.additions.first { $0.id == new.id }?.place ?? new.place)
+        }
+        if !query.isEmpty { search() }
+        say(result == .waiting ? "Saved, sends when online" : "Added to OpenStreetMap")
+        return nil
+    }
+
+    /// Forgets a new place that waits to be sent.
+    func withdraw(_ new: NewPlace) {
+        guard community.withdraw(new) else { say("It’s already on its way"); return }
+        back()
+        if !query.isEmpty { search() }
+        say("It won’t be added")
     }
 
     func goHome() {
@@ -621,7 +922,7 @@ final class AppModel {
     }
 
     /// Searches off the main thread. Unlike in a detached task, a search for what's no longer in the field stops.
-    @concurrent private static func off<Found: Sendable>(_ work: @Sendable () -> Found) async -> Found { work() }
+    @concurrent static func off<Found: Sendable>(_ work: @Sendable () -> Found) async -> Found { work() }
 
     /// The person's own trails first. A question for trails gets those with the words in their name, and those around a
     /// town that the words name. Any other search gets the few trails that are called like that.
@@ -646,8 +947,14 @@ final class AppModel {
         return hits.isEmpty || trail.ref?.caseInsensitiveCompare(asked) == .orderedSame || (asked.count > 3 && title(of: trail).range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
     }
 
-    /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
+    /// Adds what the person added to OpenStreetMap around here and the maps don't have yet, by how far it is, and the places that
+    /// they gave a name like this. Those come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, onMaps: Bool = false) -> [Hit] {
+        var hits = hits
+        for new in community.additions where new.isCalled(text) {
+            let hit = Hit(place: new.place, distance: origin?.distance(to: new.place.coordinate) ?? 0, why: "")
+            if hit.distance < 50000, !hits.contains(where: { $0.id == hit.id }) { hits.insert(hit, at: hits.firstIndex { $0.distance > hit.distance } ?? hits.endIndex) }
+        }
         let known = store.saved.renamed(matching: text).filter { !onMaps || hasMap(at: $0.place.coordinate) }
         guard !known.isEmpty else { return hits }
         let ids = Set(known.map(\.id)), asked = Words.split(text)
@@ -1072,6 +1379,8 @@ final class AppModel {
         settings.mode = mode
         departure = 0
         showTrip()
+        // The engine is still busy with others
+        if ways[mode] == .looking { look(for: TravelMode.allCases.filter { ways[$0] == .looking }) }
     }
 
     func choose(_ options: RouteOptions) {
@@ -1086,6 +1395,16 @@ final class AppModel {
         showTrip()
     }
 
+    /// Opens one of the trips by public transport.
+    func open(departure i: Int) {
+        // Two quick taps would open it twice
+        guard screen == .directions else { return }
+        departure = i
+        stack.append(.trip)
+        size = .middle
+        showTrip()
+    }
+
     /// Looks for public transport from a time on, or from now on.
     func leave(at time: Date?) {
         guard time != leaving else { return }
@@ -1097,7 +1416,7 @@ final class AppModel {
     func keepDeparturesNew() async {
         while !Task.isCancelled, case .found(let trips)? = ways[.transit], let first = trips.compactMap(\.leave).min() {
             // Walks are timed to the second and searched to the minute, so it may have been a little in the past already
-            if first.addingTimeInterval(60) < Date(), screen == .directions { await renewDepartures() }
+            if first.addingTimeInterval(60) < Date(), screen == .directions || screen == .trip { await renewDepartures() }
             try? await Task.sleep(for: .seconds(20))
         }
     }
@@ -1107,19 +1426,27 @@ final class AppModel {
         guard ends.count > 1, let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: .transit) else { return }
         let old = ways[.transit], way = await answer(question)
         guard !Task.isCancelled, ways[.transit] == old, case .found(let trips) = way else { return }
-        let chosen = settings.mode == .transit ? trip : nil, same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive }
+        let chosen = settings.mode == .transit ? trip : nil
+        let same = trips.firstIndex { $0.leave == chosen?.leave && $0.arrive == chosen?.arrive } ?? chosen.flatMap { old in trips.indices.filter { trips[$0].takesTheSameLines(as: old) }.min { trips[$0].leave ?? .distantPast < trips[$1].leave ?? .distantPast } }
+        // The trip that the person looks at doesn't turn into another one
+        if screen == .trip, same == nil { return }
         departure = same ?? 0
         // The first departure has left, so the time to leave has passed too
         leaving = nil
         ways[.transit] = way
-        if chosen != nil, same == nil { showTrip() }
+        if chosen != nil, trip != chosen { showTrip() }
     }
 
     private func findWays(only: TravelMode? = nil) {
         guard ends.count > 1, !library.packs.isEmpty else { return }
         departure = 0
-        // The engine answers one after another, so the one that the person looks at comes first
-        for mode in only.map({ [$0] }) ?? [settings.mode] + TravelMode.allCases.filter({ $0 != settings.mode }) {
+        look(for: only.map { [$0] } ?? TravelMode.allCases)
+    }
+
+    /// The engine answers one after another, so the mode on screen comes first. The bike is last, because a long ride through
+    /// several maps takes the longest to find.
+    private func look(for modes: [TravelMode]) {
+        for mode in modes.sorted(by: { ($0 != settings.mode ? 1 : 0, $0 == .bike ? 1 : 0) < ($1 != settings.mode ? 1 : 0, $1 == .bike ? 1 : 0) }) {
             finding[mode]?.cancel()
             guard let start = place(of: ends[0]), let question = question(from: start.coordinate, after: 0, mode: mode) else {
                 ways[mode] = .noLocation
@@ -1164,12 +1491,6 @@ final class AppModel {
         } catch { return .failed(.broken("\(error)")) }
     }
 
-    /// Gets the list of maps, and looks again for the ones that the way needs.
-    func lookForMaps() async {
-        await downloads.load()
-        if screen == .directions, !downloads.couldNotLoad { findWays() }
-    }
-
     /// Shows the way that does without the maps that the best one needs.
     func goWithoutMoreMaps() {
         guard case .needs(_, let trips)? = ways[settings.mode], !trips.isEmpty else { return }
@@ -1178,13 +1499,19 @@ final class AppModel {
     }
 
     private func showTrip() {
-        guard screen == .directions, let trip else { return }
+        guard screen == .directions || screen == .trip, let trip else { return }
         move(.show(trip.path.points, maxZoom: 17))
     }
 
     // MARK: On the way
 
     private(set) var guide: Guide?
+    /// What the watch hears about the trip. Nil for a preview and without a trip.
+    private(set) var leading: Wrist.Leading?
+    /// The last trip that ended here. After a new start of the app, the watch goes on alone with a trip that isn't this one.
+    private(set) var ended: UUID?
+    /// Where the trip leads.
+    private var goal = ""
     /// Goes along the route on its own, when the person isn't at its start.
     private(set) var isPreview = false
     /// The map turns and moves with the person.
@@ -1192,7 +1519,10 @@ final class AppModel {
     private(set) var isOverview = false
     /// Meters per second.
     private(set) var speed = 0.0
+    /// What time it is on the way by public transport. A preview has its own.
+    private(set) var clock = Date()
     private var preview: Task<Void, Never>?
+    private var ticking: Task<Void, Never>?
     private var lastAt = 0.0
     private var isAskingAgain = false
     /// The stops that were behind the person when the way on screen was found.
@@ -1205,9 +1535,9 @@ final class AppModel {
     }
 
     func startGuiding() {
-        guard let trip, screen == .directions else { return }
+        guard let trip, screen == .directions || screen == .trip else { return }
         passedBefore = 0
-        lead(along: trip, isPreview: !startsHere)
+        lead(along: trip, to: destination.map(title) ?? "", isPreview: !startsHere)
     }
 
     /// What is along the trail that the person follows, with how many meters it is from the start.
@@ -1223,7 +1553,7 @@ final class AppModel {
         let line = TrailLine([trip.path.points])
         let places = trail.line.start.flatMap { library.pack(at: $0) }?.places.places(ofKinds: Trail.kindsOnTheWay, along: line, within: 60, apart: 200) ?? []
         alongTrail = places.map { (place: $0.place, at: $0.at) }
-        lead(along: trip, isPreview: !isNear)
+        lead(along: trip, to: title(of: trail), isPreview: !isNear)
     }
 
     /// The next thing to see or use along the trail.
@@ -1232,8 +1562,9 @@ final class AppModel {
         return (next.place, next.at - at)
     }
 
-    private func lead(along trip: Trip, isPreview: Bool) {
+    private func lead(along trip: Trip, to name: String, isPreview: Bool) {
         self.isPreview = isPreview
+        goal = name
         guide = Guide(trip, units: settings.units)
         stack.append(.navigation)
         size = .small
@@ -1243,37 +1574,58 @@ final class AppModel {
         lastAt = 0
         // A hike takes hours, and the voice says when the person leaves the trail. So the screen may turn off
         UIApplication.shared.isIdleTimerDisabled = !trip.isTrail
+        clock = isPreview ? trip.leave ?? Date() : Date()
+        if trip.mode == .transit, !isPreview {
+            keepTime()
+            notices.ask()
+        }
         if isPreview {
             location.isPreview = true
             runPreview()
-        } else { location.setNavigating(true) }
+        } else {
+            location.setNavigating(true)
+            leading = Wrist.Leading(name: name)
+            if let guide { live.start(glance(guide), to: name) }
+        }
         ride(after: 0.8)
         voice.say(guide?.opening ?? "")
     }
 
     private func stopGuiding() {
-        let wasTrail = guide?.trip.isTrail == true
+        let wasTrail = guide?.trip.isTrail == true, wasTransit = guide?.trip.mode == .transit
         alongTrail = []
         preview?.cancel()
         preview = nil
+        ticking?.cancel()
+        ticking = nil
         guide = nil
+        if let leading { ended = leading.id }
+        leading = nil
+        live.end()
+        notices.clear()
         follows = false
         isOverview = false
         location.isPreview = false
         location.setNavigating(false)
         voice.stop()
         UIApplication.shared.isIdleTimerDisabled = false
-        if !wasTrail { findWays(only: settings.mode) }
+        // The trip's page is still there, and looks for the next departures on its own
+        if !wasTrail, !wasTransit { findWays(only: settings.mode) }
     }
 
     func endGuiding() { back() }
 
     func skipStep() {
         guard var g = guide else { return }
-        g.skip()
+        if !isPreview { clock = Date() }
+        g.skip(time: clock)
         guide = g
+        prompt(g)
         lastAt = g.progress.at
-        if isPreview { runPreview() }
+        if isPreview {
+            setClock()
+            runPreview()
+        }
         ride(after: 0.4)
     }
 
@@ -1291,8 +1643,12 @@ final class AppModel {
         }
         voice.say(g.goOn())
         guide = g
+        showOutside(g)
         lastAt = g.progress.at
-        if isPreview { runPreview() }
+        if isPreview {
+            setClock()
+            runPreview()
+        }
         ride(after: 0.6)
     }
 
@@ -1312,11 +1668,13 @@ final class AppModel {
         guard var g = guide else {
             if !knowsWhereToLook {
                 knowsWhereToLook = true
+                let isAsked = waitsForLocation
+                waitsForLocation = false
                 if stack == [.home], let pack = library.pack(at: c) {
                     // Someone who is already typing gets what's near them, too
                     if pack.id != area?.id { change(to: pack) } else if !query.isEmpty { search() }
                     if query.isEmpty { move(.go(c, zoom: 15)) }
-                }
+                } else if stack == [.home], query.isEmpty, isAsked { goToMyLocation() }
             }
             if ways.values.contains(.noLocation), located != nil { findWays() }
             if !walkTargets.isEmpty, walksFrom.map({ $0.at.distance(to: c) > 50 }) ?? true { findWalks(to: walkTargets) }
@@ -1324,9 +1682,11 @@ final class AppModel {
         }
         speed = max(0, fix.speed)
         lastAt = g.progress.at
-        let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed)
+        if !isPreview { clock = Date() }
+        let text = g.update(c, accuracy: fix.horizontalAccuracy, speed: speed, time: clock)
         guide = g
         if let text { voice.say(text) }
+        prompt(g)
         if g.progress.hasArrived || g.progress.stop != nil { size = .small }
         if g.needsNewRoute, !isAskingAgain { newRoute(from: c, heading: fix.course >= 0 ? fix.course : nil) }
         ride(after: 1)
@@ -1345,10 +1705,13 @@ final class AppModel {
             isAskingAgain = false
             guard guide != nil else { return }
             guard case .found(let all) = way, let trip = all.first else {
-                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than any bus or train." : "No bus or train goes on from here within a week.") }
+                if g.trip.mode == .transit { say(way == .failed(.walkingIsFaster) ? "From here, walking is faster than public transport." : "No public transport goes on from here within a week.") }
                 return
             }
-            guide = Guide(trip, units: settings.units)
+            let next = Guide(trip, units: settings.units)
+            guide = next
+            leading?.route += 1
+            showOutside(next)
             lastAt = 0
             if isPreview { runPreview() }
             ride(after: 0.6)
@@ -1356,30 +1719,35 @@ final class AppModel {
         }
     }
 
-    /// Points the map where the person goes.
+    /// On a bus or train, nobody steers, and the whole of what's around matters more than what's ahead.
+    var isNorthUp: Bool { guide?.current?.line != nil }
+    /// How far down the free part of the map the person is. Below the middle, more of what's ahead is on it.
+    var puckDown: Double { isNorthUp ? 0.5 : 0.72 }
+
+    /// Points the map where the person goes. Positions after the end don't move it, but the last step there does.
     private func ride(after seconds: Double) {
-        guard follows, let g = guide, !g.progress.hasArrived else { return }
+        guard follows, let g = guide, !g.progress.hasArrived || seconds < 1 else { return }
         let p = g.progress, mode = g.trip.mode
-        let isRiding = g.current?.line != nil
+        let isRiding = isNorthUp, isWaiting = if case .wait = g.moment(at: clock) { true } else { false }
         // The map takes a second to get there, and by then the person is further
         let ahead = seconds >= 1 ? max(0, min(60, p.at - lastAt)) : 0
         let at = min(g.trip.path.length, p.at + ahead)
         let center: Coordinate, heading: Double
         if p.isOff, let c = location.coordinate { (center, heading) = (c, location.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? p.heading) } else { (center, heading) = (g.trip.path.point(at: at), g.trip.path.bearing(at: at, over: mode == .car ? 25 : 12)) }
         let isNear = p.toNext < (mode == .car ? 160 : 60)
-        let zoom = isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
-        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, seconds: seconds))
+        let zoom = isWaiting ? 16 : isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
+        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, down: puckDown, seconds: seconds))
     }
 
     private func runPreview() {
         preview?.cancel()
         guard let trip = guide?.trip else { return }
+        guard trip.mode != .transit else { previewTimetable(of: trip); return }
         // Faster than in real life, so that a look at the way doesn't take as long as going there
         let (pace, hurry): (Double, Double) = switch trip.mode {
-        case .walk: (1.35, 4)
+        case .walk, .transit: (1.35, 4)
         case .bike: (4.8, 2.5)
         case .car: (11, 1.6)
-        case .transit: (2, 6)
         }
         // A look at a whole trail takes three minutes at most
         let least = trip.isTrail ? trip.path.length / 180 : 0
@@ -1390,10 +1758,88 @@ final class AppModel {
                 guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
                 let limit = Double(g.progress.limit ?? 50) / 3.6
                 let speed = trip.mode == .car ? min(limit * 0.94, g.progress.toNext < 60 ? 6 : g.progress.toNext < 140 ? 10 : 40) : pace
-                at = min(trip.path.length, at + max(least, speed * hurry * (g.current?.line != nil ? 6 : 1)))
+                at = min(trip.path.length, at + max(least, speed * hurry))
                 let p = trip.path.point(at: at)
                 self.location.pretend(CLLocation(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
                                                  course: trip.path.bearing(at: at), speed: speed, timestamp: Date()))
+            }
+        }
+    }
+
+    /// A preview by public transport follows the timetable, and its clock runs ahead.
+    private func previewTimetable(of trip: Trip) {
+        preview = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, let g = self.guide, !g.progress.hasArrived, g.progress.stop == nil else { return }
+                let wait: TimeInterval? = if case .wait(let ride) = g.moment(at: clock) { ride.start.timeIntervalSince(clock) } else { nil }
+                clock += wait.map { max(30, $0 / 3) } ?? (g.current?.line == nil ? 10 : 20)
+                let from = g.progress.at, at = max(from, trip.meters(at: clock)), p = trip.path.point(at: at)
+                // As fast as the preview is, so that the guide looks far enough ahead
+                location.pretend(CLLocation(coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+                                            course: trip.path.bearing(at: at), speed: (at - from) / 10, timestamp: Date()))
+            }
+        }
+    }
+
+    /// Sets a preview's clock to when the timetable has someone where the preview is. At a stop, that's shortly before the ride.
+    private func setClock() {
+        guard let g = guide, g.trip.mode == .transit else { return }
+        let time = g.trip.time(at: g.progress.at)
+        guard case .wait(let ride) = g.moment(at: .distantPast) else { clock = time; return }
+        let came = g.parts.last { $0.end <= ride.start && $0.ride == nil }?.end ?? ride.start
+        clock = max(came, ride.start.addingTimeInterval(-120))
+    }
+
+    /// By public transport, the phone is often in a pocket and its voice off. So the prompts also come as notifications.
+    private func prompt(_ g: Guide) {
+        showOutside(g)
+        guard g.trip.mode == .transit, !isPreview else { return }
+        let name = goal
+        switch g.cue {
+        case .getOn, .getOff, .offRoute: if let cue = g.cue { notices.show(Guide.Prompt(cue, in: g, to: name, zone: zone, now: clock), isQuiet: voice.isOn) }
+        case .turn, .arrived, nil: break
+        }
+        notices.plan(g.getOffPrompts.map { (Guide.Prompt(.getOff($0.ride), in: g, to: name, zone: zone, now: clock), $0.time) })
+    }
+
+    private func glance(_ g: Guide) -> Glance { g.glance(to: goal, units: settings.units, zone: zone, now: isPreview ? clock : Date()) }
+
+    private func showOutside(_ g: Guide) { if !isPreview { live.show(glance(g)) } }
+
+    /// Whether the app is on screen. While it isn't, a trip by public transport has notifications, and the watch doesn't
+    /// show its own on top of those.
+    func setActive(_ isActive: Bool) {
+        guard leading != nil, guide?.trip.mode == .transit else { return }
+        if isActive { leading?.notifies = false } else { Task { if await notices.isAllowed, UIApplication.shared.applicationState != .active { leading?.notifies = true } } }
+    }
+
+    /// The trip for the watch, which then follows it on its own.
+    var led: Wrist.Led? {
+        guard let leading, let guide, let last = guide.trip.path.points.last else { return nil }
+        let place = guide.trip.isTrail ? nil : destination
+        let spot = Wrist.Spot(id: place?.id ?? "trail", name: goal, symbol: place?.kind.symbol ?? "figure.hiking", group: place?.kind.group ?? "nature", coordinate: place?.coordinate ?? last, note: "")
+        return Wrist.Led(leading, spot: spot, trip: guide.trip, zone: zone.identifier, passed: guide.passed)
+    }
+
+    /// The person ended the trip on the watch.
+    func end(led id: UUID) { if leading?.id == id { endGuiding() } }
+
+    /// Keeps the minutes until a departure right, and goes on by the timetable where no position comes.
+    private func keepTime() {
+        ticking?.cancel()
+        ticking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, var g = guide, g.trip.mode == .transit else { return }
+                clock = Date()
+                let before = g.progress.at, text = g.tick(clock)
+                guard g.progress.at != before else { showOutside(g); continue }
+                lastAt = before
+                guide = g
+                if let text { voice.say(text) }
+                prompt(g)
+                ride(after: 1)
             }
         }
     }

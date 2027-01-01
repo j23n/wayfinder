@@ -3,7 +3,7 @@ import Testing
 @testable import WayfinderKit
 
 /// Valhalla's real answers to a few questions about the maps in TestMaps.
-private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
+func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Answers"))
     let all = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     func text(_ key: String) throws -> String { String(decoding: try JSONSerialization.data(withJSONObject: try #require(all[key])), as: UTF8.self) }
@@ -49,12 +49,22 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         o.avoidStairs = true
         let c = Coordinate(lat: 1, lon: 2)
         #expect(Directions.request(from: c, to: c, mode: .car, options: o).contains(#""use_highways":0"#))
+        #expect(Directions.request(from: c, to: c, mode: .car).contains(#""use_highways":0.5"#))
         #expect(Directions.request(from: c, to: c, mode: .walk, options: o).contains(#""step_penalty":3600"#))
+        // The timetable has the boats. Valhalla doesn't know when they leave, and would take one as a walk
+        #expect(Directions.request(from: c, to: c, mode: .transit).contains(#""exclude_ferries":true"#) && Directions.walksRequest(c, [c], back: false).contains(#""exclude_ferries":true"#))
+        #expect(!Directions.request(from: c, to: c, mode: .walk).contains("exclude_ferries"))
+        // Nor does a walk begin on the water. But a way from one map into the next can cross the border on a ferry
+        #expect(Directions.request(from: c, to: c, mode: .walk).contains(#""search_filter":{"exclude_ferry":true}"#))
+        #expect(!Directions.request(from: c, to: c, mode: .walk, trip: []).contains("search_filter") && !Directions.request(from: c, to: c, mode: .car).contains("search_filter"))
         #expect(Directions.request(from: c, to: c, mode: .bike, options: o, heading: 90).contains(#""heading":90"#))
         // A crossing stays on its road, also where that soon ends. An end of the trip doesn't have to
         let end = Coordinate(lat: 2, lon: 2)
         #expect(!Directions.timesRequest(from: [c], to: [end], mode: .car).contains("reach") && !Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [c, end]).contains("reach"))
         #expect(Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""sources":[{"lat":\(c.lat),"lon":\(c.lon),"minimum_reachability":0}]"#) || Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""minimum_reachability":0}],"targets""#))
+        // Only an end may move to another street
+        let wide = Directions.request(from: c, to: end, mode: .car, trip: [end], within: 200)
+        #expect(wide.contains(#""radius":200"#) && wide.contains(#""minimum_reachability":0"#) && !Directions.request(from: c, to: end, mode: .car).contains("radius"))
     }
 }
 
@@ -268,11 +278,27 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(all.flatMap(\.legs).allSatisfy { if case .ride(_, let headsign, _, _) = $0 { !headsign.isEmpty } else { true } })
     }
 
+    @Test func staysInATrainThatGoesOnAsAnother() {
+        func stop(_ name: String, _ lat: Double, _ minute: Double) -> Journey.Stop { .init(name: name, coordinate: Coordinate(lat: lat, lon: 11), time: Date(timeIntervalSince1970: minute * 60)) }
+        func ride(_ ref: String, _ sign: String, _ stops: Journey.Stop...) -> Journey.Leg { .ride(line: .init(ref: ref, name: "", mode: "train", color: ""), headsign: sign, stops: stops, path: stops.map(\.coordinate)) }
+        let walk = Journey.Leg.walk(from: Coordinate(lat: 47, lon: 11), to: Coordinate(lat: 47, lon: 11), toName: "", meters: 0, seconds: 0)
+        func legs(_ second: Journey.Leg) -> [Journey.Leg] { Timetables.seated([walk, ride("RJ 87", "Bologna", stop("Munich", 48, 0), stop("Kufstein", 47, 60)), walk, second, walk]) }
+        let one = legs(ride("RJ 87", "Bologna", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)))
+        #expect(one.count == 3 && { if case .ride(_, _, let stops, let path) = one[1] { stops.map(\.name) == ["Munich", "Kufstein", "Brenner"] && path.count == 4 } else { false } }())
+        // Another train, one to somewhere else, and one that is much later
+        for other in [ride("RJ 89", "Bologna", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)), ride("RJ 87", "Venice", stop("Kufstein", 47, 62), stop("Brenner", 46, 120)),
+                      ride("RJ 87", "Bologna", stop("Kufstein", 47, 100), stop("Brenner", 46, 120))] {
+            #expect(legs(other).count == 5)
+        }
+    }
+
     @Test func listsDepartures() throws {
         let t = try #require(try Packs.bologna.get().timetable)
         let d = t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2027-01-13 09:00"))
         #expect(d.count == 12)
         #expect(zip(d, d.dropFirst()).allSatisfy { $0.time <= $1.time })
+        // They began somewhere in the region, and the trains not all at the same place
+        #expect(d.allSatisfy { $0.from.distance(to: Coordinate(lat: 44.5, lon: 11.34)) < 1_500_000 } && Set(d.map(\.from)).count > 1)
     }
 
     @Test func walksTakeTheTimeTheyReallyTake() throws {
@@ -281,7 +307,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         let same = try #require(j.timed(walks: [lastWalk: 600]))
         guard case .ride(_, _, let stops, _) = same.legs[lastWalk - 1], let off = stops.last else { Issue.record("no ride before the last walk"); return }
         #expect(same.arrive == off.time.addingTimeInterval(600))
-        #expect(abs(Trip(same, to: "Airport", zone: rome).steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
+        #expect(abs(Trip(same, to: "Airport").steps.reduce(0) { $0 + $1.seconds } - same.duration) < 1)
     }
 
     /// The search asks how long the walks take, and leaves out stops that can't be reached.
@@ -330,18 +356,7 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
     }
 
     @Test func readsDestinationsWell() {
-        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
-    }
-
-    @Test func saysThatABusHasToBeBooked() {
-        let a = Coordinate(lat: 52, lon: 10), b = Coordinate(lat: 52.1, lon: 10), leave = date("2027-01-13 09:00"), arrive = date("2027-01-13 09:20")
-        func detail(_ isOnRequest: Bool) -> String? {
-            let line = Journey.Line(ref: "7", name: "", mode: "bus", color: "", isOnRequest: isOnRequest)
-            let ride = Journey.Leg.ride(line: line, headsign: "", stops: [.init(name: "A", coordinate: a, time: leave), .init(name: "B", coordinate: b, time: arrive)], path: [a, b])
-            return Trip(Journey(leave: leave, arrive: arrive, legs: [ride]), to: "B", zone: rome).steps.first?.detail
-        }
-        #expect(detail(true)?.hasSuffix("get off at B. Book this ride ahead with its operator.") == true)
-        #expect(detail(false)?.hasSuffix("get off at B") == true)
+        for (written, read) in [("VIA MARCONI", "Via Marconi"), ("NAZIONALE/TORINO", "Nazionale/Torino"), ("TERMINI (MA-MB-FS)", "Termini (MA-MB-FS)"), ("Bad Elster|Wagenhalle", "Bad Elster, Wagenhalle"), ("Köln Hbf", "Köln Hbf"), ("", "")] { #expect(Timetable.tidy(written) == read) }
     }
 
     @Test func listsTheNextDeparturesDaysLater() throws {
@@ -366,13 +381,13 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 
     @Test func readsHowLongWalksTake() throws {
         let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
-        #expect(request.contains(#""sources":[{"lat":3,"lon":4}]"#) && request.contains(#""targets":[{"lat":1,"lon":2}]"#))
+        #expect(request.contains(#""sources":[{"lat":3,"lon":4,"#) && request.contains(#""targets":[{"lat":1,"lon":2,"#))
         #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
     }
 
     @Test func aJourneyIsATrip() throws {
         let j = try #require(try ask(try Packs.bologna.get(), (44.49381, 11.34293), (44.5308, 11.2927), "2027-01-13 09:00").first)
-        let t = Trip(j, to: "Airport", zone: rome)
+        let t = Trip(j, to: "Airport")
         #expect(t.rides.count == j.rides && t.steps.last?.sign == .arrive)
         var g = Guide(t), at = 0.0, said: [String] = []
         while at < t.meters + 5, !g.progress.hasArrived { if let s = g.update(t.path.point(at: at), speed: 8) { said.append(s) }; at += 8 }

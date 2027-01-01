@@ -17,7 +17,7 @@ struct SettingsView: View {
                 Section("Accounts") {
                     NavigationLink { ReviewerView() } label: { account("Mangrove", "To post reviews with stars", model.community.reviewer.map { $0.isEmpty ? "No name" : $0 }) }
                     NavigationLink { AccountView() } label: { account("AT Protocol", "To post reviews on cartes.app", model.community.handle.map { "@" + $0 }) }
-                    if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix place information", model.community.mapper) } }
+                    if Community.canFix { NavigationLink { MapAccountView() } label: { account("OpenStreetMap", "To fix and add places", model.community.mapper) } }
                 }
                 Section("Saved places") {
                     NavigationLink("Import and export") { TransferView() }
@@ -359,7 +359,7 @@ private struct MapDetail: View {
     @Environment(\.dismiss) private var dismiss
     let id: String
 
-    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
+    private static let parts = [("map", "Map"), ("places", "Search"), ("trails", "Hiking and bike trails"), ("railways", "Metro, tram, train and boat lines"), ("directions", "Walk, bike and car directions"), ("timetable", "Public transport timetable"), ("articles", "Wikipedia articles and pictures")]
 
     var body: some View {
         // An update replaces the map while this page is open
@@ -478,6 +478,9 @@ private struct AboutView: View {
                 Text("United States 3DEP, GMTED2010 and SRTM: courtesy of the U.S. Geological Survey")
                 Text("ETOPO1: U.S. National Oceanic and Atmospheric Administration")
             } header: { Text("Heights") } footer: { Text("From Terrain Tiles by Mapzen.") }
+            Section("Forests, deserts and ice") {
+                Text("© ESA WorldCover project, contains modified Copernicus Sentinel data (2021) processed by the ESA WorldCover consortium, CC BY 4.0")
+            }
             Section("Timetables") {
                 Text("ZOU! and Orizo, Licence Ouverte 2.0")
                 Text("TPER and Marconi Express, CC BY 3.0 IT")
@@ -491,6 +494,7 @@ private struct AboutView: View {
                 Text("nigiri with cista, ctx, date, fmt, geo, unordered_dense and utl, MIT")
                 Text("OpenTelemetry C++, Apache 2.0")
                 Text("opening-hours-rs and its libraries, MIT or Apache 2.0")
+                Text("OpenStreetMap’s tagging schema, ISC")
                 Text("Noto Sans, SIL Open Font License")
                 Text("Natural Earth, public domain")
                 Text("SQLCipher, BSD 3-Clause")

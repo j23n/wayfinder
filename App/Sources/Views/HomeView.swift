@@ -12,8 +12,9 @@ struct HomeView: View {
                 field
                 if !isResting, model.query.isEmpty { Button("Cancel") { close() }.foregroundStyle(Theme.transit).frame(minHeight: 44).padding(.horizontal, 6) }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
+            // As far from every edge of the bar, whose ends are round like the field's
+            .padding(.horizontal, model.size == .bar ? 12 : 20)
+            .padding(.top, model.size == .bar ? 12 : 20)
             .padding(.bottom, 12)
             if !model.query.isEmpty { results } else if model.size != .bar { ideas }
         }
@@ -53,10 +54,10 @@ struct HomeView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
         .frame(minHeight: 46)
-        .background(Theme.soft, in: .rect(cornerRadius: 12))
+        .background(Theme.soft, in: .capsule)
     }
 
     /// Whether something about sync waits for the person.
@@ -182,6 +183,17 @@ struct HomeView: View {
                 if shown.isEmpty, model.trailHits.isEmpty || !model.hits.isEmpty, !model.isSearching {
                     Text(model.hits.isEmpty ? "Nothing found." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }
+                if !model.isSearching, !model.openOnly, model.canAdd(at: model.origin), let c = model.origin {
+                    Line()
+                    Button { model.addPlace(at: c, name: model.missingName) } label: {
+                        HStack(spacing: 14) {
+                            FoundRow(symbol: "mappin.and.ellipse", ink: Theme.transit, title: "Add a missing place", detail: "It goes to OpenStreetMap, for everyone")
+                            Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)
@@ -190,22 +202,24 @@ struct HomeView: View {
     }
 }
 
-/// Leads to the first map, and shows it arrive.
+/// Leads to the first map, offers the one of the area on screen, and shows it arrive.
 private struct FirstMap: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let onTheWay = model.downloads.onTheWay
+        // One that is on its way is there already
+        let area = model.areaWithoutMap.flatMap { c in onTheWay.contains { $0.info.contains(c) } ? nil : c }
         VStack(alignment: .leading, spacing: 12) {
             Text("Download a map").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("Streets, search and directions come with the map of an area. After that, they work without a connection.").foregroundStyle(Theme.muted)
             ForEach(onTheWay) { map in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(map.info.title).font(.headline)
                     DownloadRow(map: map, label: "Download")
                 }
             }
-            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(BoxButton.main) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
+            if let area { MapOffer(at: area, button: .main) }
+            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(area == nil ? BoxButton.main : BoxButton()) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
         }
         .padding(.top, 6)
     }

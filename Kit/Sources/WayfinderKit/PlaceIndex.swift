@@ -60,6 +60,14 @@ public final class PlaceIndex: Sendable {
         }) ?? []
     }
 
+    /// The stop or station closest to a point.
+    public func stop(near c: Coordinate, within meters: Double) -> Place? {
+        let b = Box(west: c.lon, south: c.lat, east: c.lon, north: c.lat).grown(byMeters: meters)
+        let rows = try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN ('bus_stop','ferry_stop','station') AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                                [.real(b.south), .real(b.north), .real(b.west), .real(b.east)], Self.place)
+        return rows?.min { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }
+    }
+
     /// The place that an entry in Wikidata is about. Older maps don't know.
     public func place(article id: String) -> Place? {
         (try? db.rows("SELECT \(Self.columns) FROM article a JOIN place p ON p.id=a.place WHERE a.wikidata=?", [.text(id)], Self.place))?.first
@@ -71,6 +79,20 @@ public final class PlaceIndex: Sendable {
         let rows = try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind='street' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
                                 [.real(c.lat - d), .real(c.lat + d), .real(c.lon - d), .real(c.lon + d)], Self.place)
         return rows?.min { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }
+    }
+
+    /// What a new place may already be on the map as: places of its kind close by, and those with its name a little farther away.
+    /// The closest come first.
+    public func twins(ofKind kind: String, named name: String, near c: Coordinate, limit: Int = 3) -> [Place] {
+        let b = Box(west: c.lon, south: c.lat, east: c.lon, north: c.lat).grown(byMeters: 200), name = Words.fold(name.trimmingCharacters(in: .whitespaces))
+        let rows = (try? db.rows("SELECT \(Self.columns) FROM place p WHERE osm<>'' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                                 [.real(b.south), .real(b.north), .real(b.west), .real(b.east)], Self.place)) ?? []
+        let close = rows.compactMap { place -> (place: Place, off: Double)? in
+            let off = place.coordinate.distance(to: c)
+            let isOfKind = place.kindID == kind && off <= 60, isNamed = !name.isEmpty && off <= 200 && Words.fold(place.name) == name
+            return place.kind.group != "place" && (isOfKind || isNamed) ? (place, off) : nil
+        }
+        return close.sorted { $0.off < $1.off }.prefix(limit).map(\.place)
     }
 
     public func places(ofKinds kinds: [String]) -> [Place] {

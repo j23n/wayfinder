@@ -23,8 +23,9 @@ struct MapLine: Hashable {
     var color: String
     var isDotted: Bool
 
-    /// The part of a trip that's still to come: dots for walking, and a bike's way in the colors of what it's like.
-    static func lines(of trip: Trip, from at: Double) -> [MapLine] {
+    /// The part of a trip that's still to come, with dots for walking.
+    /// - Parameter isPlanning: shows a bike's way in the colors of what it's like.
+    static func lines(of trip: Trip, from at: Double, isPlanning: Bool) -> [MapLine] {
         func line(_ a: Double, _ b: Double, _ color: String, dotted: Bool = false) -> MapLine? {
             let from = max(a, at)
             guard b > from else { return nil }
@@ -37,7 +38,7 @@ struct MapLine: Hashable {
         case .walk: return [line(0, end, Theme.accentHex, dotted: true)].compactMap { $0 }
         case .car: return [line(0, end, Theme.accentHex)].compactMap { $0 }
         case .bike:
-            guard !trip.ways.isEmpty else { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
+            guard isPlanning, !trip.ways.isEmpty else { return [line(0, end, Theme.accentHex)].compactMap { $0 } }
             return trip.ways.compactMap { line($0.from, $0.to, Theme.wayHex($0.value)) }
         case .transit:
             var out: [MapLine?] = [], last = 0.0
@@ -58,10 +59,13 @@ struct CameraMove: Equatable {
         case none
         /// To a point. Without a zoom, only as close as is needed to see it well.
         case go(Coordinate, zoom: Double?)
+        /// Only as far as a place's card needs, so that it doesn't cover the point. Mostly nowhere.
+        case uncover(Coordinate)
         /// So that all points fit next to the panel.
         case show([Coordinate], maxZoom: Double)
         /// With the person on their way: turned in their direction, and seen from behind.
-        case ride(Coordinate, heading: Double, zoom: Double, pitch: Double, seconds: Double)
+        /// `down` says how far down the free part of the map they are, from 0 to 1.
+        case ride(Coordinate, heading: Double, zoom: Double, pitch: Double, down: Double, seconds: Double)
         case zoom(by: Double)
     }
 

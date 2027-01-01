@@ -9,12 +9,16 @@ final class TourTests: XCTestCase {
         start(hasMaps: true)
     }
 
-    /// Starts the app with the maps that come with the tests, or the way a new person sees it.
-    @MainActor private func start(hasMaps: Bool) {
+    /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
+    /// - Parameter place: where the person is, as latitude and longitude.
+    /// - Parameter mapper: their name on OpenStreetMap, which the app can't reach in the tests.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil, mapper: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
-        if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
+        if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
+        if let place { app.launchEnvironment["WAYFINDER_LOCATION"] = place }
+        if let mapper { app.launchEnvironment["WAYFINDER_MAPPER"] = mapper }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -40,6 +44,20 @@ final class TourTests: XCTestCase {
         field.typeText(text + "\n")
     }
 
+    /// Whether the panel is at the side.
+    @MainActor private var isWide: Bool { app.windows.firstMatch.frame.width > 620 }
+
+    /// Pulls a place's card up to the rest of its page. A swipe in the middle of the screen would move the map. An iPad shows
+    /// all of the page at the side.
+    @MainActor private func pullUp() {
+        let window = app.windows.firstMatch, top = app.buttons["Close"].firstMatch
+        guard !isWide else { return }
+        XCTAssertTrue(top.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.midX, dy: top.frame.midY)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
     /// Shows another map, from the settings.
     @MainActor private func look(at map: String, in country: String = "Italy") {
         tap("Settings")
@@ -63,6 +81,58 @@ final class TourTests: XCTestCase {
         picture("00-choose-a-map", after: 2)
         tap("Done")
         XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
+    }
+
+    /// The app offers the first map for where the person is. It needs a list with a map of Florence, such as the published one:
+    /// TEST_RUNNER_WAYFINDER_MAPS=https://github.com/j23n/wayfinder/releases/download/maps/maps.json
+    @MainActor func testFirstMapForMyLocation() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] == nil)
+        start(hasMaps: false, at: "43.7698,11.2556")
+        tap("My location")
+        XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
+        picture("00-first-map-here", after: 3)
+    }
+
+    @MainActor func testAddAPlace() {
+        start(hasMaps: true, at: "44.4920,11.3188", mapper: "volpe_bo")
+        look(at: "Bologna")
+        search("Forno della Volpe")
+        let add = button(startingWith: "Add a missing place")
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        picture("80-nothing-found")
+        add.tap()
+        // A touch would stop the map on its way here
+        Thread.sleep(forTimeInterval: 3)
+        // Away from the dot for where the person is
+        let map = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        map.press(forDuration: 0.1, thenDragTo: map.withOffset(CGVector(dx: 60, dy: -70)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        picture("81-put-the-pin", after: 3)
+        tap("Next")
+        picture("82-what-is-it")
+        let types = app.textFields["Search, such as bakery or barber"]
+        types.tap()
+        types.typeText("bak")
+        picture("83-what-is-it-search")
+        tap("Bakery")
+        XCTAssertTrue(app.buttons["How to write opening hours"].waitForExistence(timeout: 5))
+        picture("84-new-bakery")
+        tap("How to write opening hours")
+        picture("85-opening-hours")
+        button(startingWith: "Mo-Fr 08:00-12:00").tap()
+        app.swipeUp()
+        picture("86-new-bakery-end")
+        tap("Add place")
+        XCTAssertTrue(app.buttons["Don’t add it"].waitForExistence(timeout: 10))
+        picture("87-waits-to-be-sent", after: 1)
+        tap("Close")
+        tap("Clear search")
+        picture("88-on-the-map", after: 3)
+        search("Briciole golose")
+        button(startingWith: "1, ").tap()
+        pullUp()
+        tap("Fix information")
+        tap("How to write opening hours")
+        picture("89-fix-opening-hours")
     }
 
     @MainActor func testSearchSaveAndPlace() {
@@ -150,12 +220,38 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// The part of the map that no card or button covers.
+    @MainActor private func mapPicture() -> Data? {
+        guard let all = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let part = CGRect(x: 0, y: all.height / 5, width: all.width * 3 / 4, height: all.height / 4)
+        return all.cropping(to: part).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
+    /// Opens places on the map. It only moves for the one that the card would cover, and not when a card closes.
+    @MainActor func testMapStaysStill() {
+        look(at: "Bologna")
+        let map = app.windows.firstMatch
+        picture("60-map", after: 3)
+        let before = mapPicture()
+        for (name, at) in [("free", CGVector(dx: 0.6, dy: 0.35)), ("covered", isWide ? CGVector(dx: 0.2, dy: 0.5) : CGVector(dx: 0.4, dy: 0.86))] {
+            map.coordinate(withNormalizedOffset: at).press(forDuration: 0.8)
+            XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
+            picture("61-\(name)")
+            pullUp()
+            picture("62-\(name)-page")
+            tap("Close")
+            picture("63-\(name)-closed")
+            if name == "free" { XCTAssertEqual(mapPicture(), before, "the map moved") } else { XCTAssertNotEqual(mapPicture(), before, "the card covers the place") }
+        }
+    }
+
     /// Reads the article about a church in two languages, and goes to another church that it names.
     @MainActor func testArticle() {
         look(at: "Bologna")
         search("Basilica di San Petronio")
         button(startingWith: "1, Basilica di San Petronio").tap()
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
+        pullUp()
         picture("12-about")
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
@@ -201,7 +297,6 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Directions"].exists)
         picture("09-town-without-map", after: 3)
-        tap("Look for a map")
         picture("10-map-to-download", after: 4)
     }
 
@@ -226,17 +321,44 @@ final class TourTests: XCTestCase {
                 tap("Done")
                 XCTAssertTrue(app.buttons["Leave now instead"].waitForExistence(timeout: 5))
                 picture("10-directions-later", after: 3)
-                app.swipeUp()
-                picture("10-directions-all-departures")
-                app.swipeDown()
-                picture("10-directions-few-departures")
                 tap("Leave now instead")
+                takeATrip()
+                continue
             }
             guard app.buttons["Preview"].waitForExistence(timeout: 10) else { XCTFail("no way for \(mode)"); continue }
             tap("Preview")
             picture("11-guiding-\(mode)", after: 9)
             tap("End")
         }
+    }
+
+    /// Opens the first way by public transport, and goes through what the banner says on it.
+    @MainActor private func takeATrip() {
+        let way = app.buttons.matching(identifier: "way").firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 20))
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("12-trip", after: 3)
+        app.swipeUp()
+        picture("12-trip-steps")
+        let stops = app.buttons.matching(NSPredicate(format: "label CONTAINS ' stops, '")).firstMatch
+        if stops.exists { stops.tap(); picture("12-trip-stops") }
+        app.swipeDown()
+        app.swipeDown()
+        tap("Preview")
+        picture("13-transit-0", after: 2)
+        let skip = app.buttons["Skip to the next step"]
+        for i in 1 ..< 3 where skip.exists {
+            skip.tap()
+            picture("13-transit-\(i)", after: 1)
+            guard i == 2, app.buttons["End"].exists else { continue }
+            // Pulls up the panel. A swipe in the middle of the screen would move the map
+            let left = app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' left, arrive '")).firstMatch
+            left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+            picture("13-transit-steps")
+            left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        }
+        if app.buttons["End"].exists { tap("End"); picture("14-trip-again") }
     }
 
     /// The end is on another map than the one on screen.
@@ -267,6 +389,8 @@ final class TourTests: XCTestCase {
         search("Bologna Centrale")
         button(startingWith: "1, ").tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        picture("12-station")
+        pullUp()
         app.swipeUp()
         picture("12-departures")
         // A village with few buses, where the next one is often on another day
@@ -277,6 +401,7 @@ final class TourTests: XCTestCase {
         search("Gordes Gendarmerie")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        pullUp()
         app.swipeUp()
         picture("13-departures-in-gordes")
         tap("Close")
@@ -291,8 +416,12 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
         app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
-        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
+        let way = app.buttons.matching(identifier: "way").firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 20))
         picture("14-directions-from-gordes", after: 3)
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("14-trip-from-gordes", after: 3)
     }
 
     /// Downloads a map that follows a region's borders, and looks at its frame. Only runs with a list of maps, as
@@ -315,6 +444,115 @@ final class TourTests: XCTestCase {
         picture("33-region-search", after: 3)
     }
 
+    /// Looks at Rome's metro, trams, trains and buses. Only runs with a folder that has Rome's map, as
+    /// `pipeline/build.py lazio-rome` makes it: TEST_RUNNER_WAYFINDER_TRANSIT_PACKS=<clone>/Maps
+    @MainActor func testTransitLayer() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_TRANSIT_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        start(hasMaps: true, in: folder)
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        let buses = app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Bus lines'")).firstMatch
+        XCTAssertTrue(buses.waitForExistence(timeout: 5))
+        picture("50-layers")
+        // The first time, the panel only gets larger
+        let window = app.windows.firstMatch
+        for _ in 0 ..< 4 where !buses.isHittable {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+            Thread.sleep(forTimeInterval: 1)
+        }
+        picture("50-layers-bus-lines")
+        tap("Back")
+        for i in 0 ... 3 {
+            if i > 0 { tap("Zoom out") }
+            picture("51-center-\(i)", after: 3)
+        }
+
+        // A station, and a line from there in both directions
+        look(for: "Roma Termini", "Station")
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
+        picture("52-station", after: 3)
+        pullUp()
+        app.swipeUp()
+        picture("52-station-departures")
+        app.swipeUp()
+        picture("52-station-more-departures")
+        app.swipeDown()
+        app.swipeDown()
+        tap("Metro A")
+        let direction = button(startingWith: "To ")
+        XCTAssertTrue(direction.waitForExistence(timeout: 10))
+        picture("53-metro", after: 4)
+        let end = direction.label
+        direction.tap()
+        XCTAssertTrue(app.buttons[end].waitForNonExistence(timeout: 10))
+        picture("53-metro-back", after: 4)
+        tap("Zoom in")
+        tap("Zoom in")
+        picture("53-metro-close", after: 3)
+        app.swipeUp()
+        picture("53-metro-stops")
+        app.swipeDown()
+        tap("Close")
+        leaveSearch()
+        picture("54-termini", after: 4)
+        tap("Zoom in")
+        picture("54-termini-close", after: 3)
+
+        // A bus stop, and one of its lines
+        look(for: "C.so Vittorio Emanuele/Argentina", "Bus stop")
+        XCTAssertTrue(app.buttons["Bus 64"].waitForExistence(timeout: 20))
+        picture("55-bus-stop", after: 4)
+        pullUp()
+        app.swipeUp()
+        picture("55-bus-stop-departures")
+        app.swipeDown()
+        tap("Bus 64")
+        XCTAssertTrue(direction.waitForExistence(timeout: 10))
+        picture("56-bus", after: 4)
+        tap("Zoom in")
+        tap("Zoom in")
+        picture("56-bus-close", after: 3)
+        tap("Close")
+        leaveSearch()
+
+        // Where several trains share their tracks, north of this stop
+        look(for: "Labicano/Porta Maggiore", "Bus stop")
+        XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 10))
+        leaveSearch()
+        picture("57-shared-tracks", after: 4)
+        let here = app.staticTexts["Lines here"]
+        for y in stride(from: 0.27, to: 0.1, by: -0.012) where !here.exists {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).tap()
+            _ = here.waitForExistence(timeout: 1.5)
+        }
+        XCTAssertTrue(here.exists)
+        picture("57-lines-here", after: 3)
+        tap("Close")
+
+        // And without the layer
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        tap("Back")
+        look(for: "Roma Termini", "Station")
+        leaveSearch()
+        picture("58-without-the-layer", after: 4)
+    }
+
+    /// Opens what a search finds of a kind.
+    @MainActor private func look(for name: String, _ kind: String) {
+        search(name)
+        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind)).firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 20), "no \(name)")
+        found.tap()
+    }
+
+    /// Closes the place that a search found, and the search. The map stays there.
+    @MainActor private func leaveSearch() {
+        tap("Close")
+        tap("Clear search")
+        app.buttons["Cancel"].firstMatch.tap()
+    }
+
     /// Out to the world and around the maps, and in again where there's no map.
     @MainActor func testWorld() {
         look(at: "Bologna")
@@ -327,9 +565,10 @@ final class TourTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
         picture("42-north")
         for i in 0 ..< 6 { tap("Zoom in"); picture("43-in-\(i)", after: 1.5) }
-        tap("Get maps")
-        XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
-        picture("44-get-maps", after: 1)
+        picture("44-map-of-this-area", after: 1)
+        // With the published list, as in testFirstMapForMyLocation. The page with the maps already got it
+        guard ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] != nil else { return }
+        XCTAssertTrue(button(startingWith: "Download map ").waitForExistence(timeout: 20))
     }
 
     @MainActor func testStops() {

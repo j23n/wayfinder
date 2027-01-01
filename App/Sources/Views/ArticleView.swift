@@ -1,6 +1,4 @@
 import SwiftUI
-// Its session isn't marked as Sendable, and `translationTask` gives it to the main actor. Each is used by one task only
-@preconcurrency import Translation
 import WayfinderKit
 
 /// The start of a place's article from Wikipedia, on the place's page. Nothing without one.
@@ -10,9 +8,7 @@ struct About: View {
     @State private var article: Article?
     @State private var picture: UIImage?
     @State private var languages: [String] = []
-    @State private var translated: String?
-    @State private var translation: TranslationSession.Configuration?
-    @State private var failed = false
+    @State private var translator = Translator()
     @State private var canTranslate = false
 
     var body: some View {
@@ -20,24 +16,29 @@ struct About: View {
             if let article {
                 SectionTitle("About")
                 HStack(alignment: .top, spacing: 14) {
-                    Text(translated ?? article.lead).font(.subheadline).lineLimit(6).environment(\.locale, Locale(identifier: article.language)).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(translator.texts[0] ?? article.lead).font(.subheadline).lineLimit(6).environment(\.locale, Locale(identifier: article.language)).frame(maxWidth: .infinity, alignment: .leading)
                     if let picture {
                         // The article has it in full, with its author
-                        Button { model.read(place, translates: translated != nil) } label: {
+                        Button { model.read(place, translates: isTranslated) } label: {
                             Image(uiImage: picture).resizable().scaledToFill().frame(width: 104, height: 116).clipShape(.rect(cornerRadius: 12)).contentShape(.rect)
                         }
                         .buttonStyle(.plain).accessibilityLabel("Picture of \(place.title)")
                     }
                 }
-                if canTranslate, translated == nil {
-                    Button { failed = false; translation = .to(own, from: article.language, after: translation) } label: { Label("Translate to \(Language.name(own))", systemImage: "translate") }
-                        .buttonStyle(BoxButton()).padding(.top, 10)
-                    if failed { Text(Language.failed).font(.footnote).foregroundStyle(Theme.red).padding(.top, 8) }
+                if canTranslate, !isTranslated {
+                    Button {
+                        // Not disabled, as that would dim the progress
+                        if !translator.isBusy || translator.isWaiting { translator.translate([article.lead], from: article.language) }
+                    } label: {
+                        if let progress = translator.progress { HStack { ProgressView(); Text(progress) } } else { Label("Translate to \(Language.name(own))", systemImage: "translate") }
+                    }
+                    .buttonStyle(BoxButton()).padding(.top, 10)
+                    if translator.progress == nil { TranslationNote(translator: translator).padding(.top, 8) }
                 }
                 HStack {
-                    Button("Read more") { model.read(place, translates: translated != nil) }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect)
+                    Button("Read more") { model.read(place, translates: isTranslated) }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect)
                     Spacer()
-                    Text(translated != nil ? "From Wikipedia, translated" : article.language == own ? "From Wikipedia" : "From Wikipedia, in \(Language.name(article.language))").font(.footnote).foregroundStyle(Theme.muted)
+                    Text(isTranslated ? "From Wikipedia, translated" : article.language == own ? "From Wikipedia" : "From Wikipedia, in \(Language.name(article.language))").font(.footnote).foregroundStyle(Theme.muted)
                 }
                 .font(.subheadline)
             }
@@ -49,16 +50,15 @@ struct About: View {
                 let article = languages.first.flatMap { search.article(of: place, in: $0) }
                 return (languages, article, search.picture(of: place).flatMap { UIImage(data: $0.data)?.preparingForDisplay() })
             }.value
+            if found.1?.lead != article?.lead { translator.clear() }
             (languages, article, picture) = found
             if let article { canTranslate = await Language.canTranslate(article.language, to: own) }
         }
-        .translationTask(translation) { session in
-            guard let lead = article?.lead else { return }
-            do { translated = try await session.translate(lead).targetText } catch { failed = !(error is CancellationError) }
-        }
+        .translates(with: translator)
     }
 
     private var own: String { Language.own }
+    private var isTranslated: Bool { translator.texts[0] != nil }
 }
 
 /// A whole article. Names of places that a map on the device has are links to them.
@@ -71,11 +71,7 @@ struct ArticleView: View {
     /// The entries in Wikidata that a map on the device has a place for.
     @State private var known: Set<String> = []
     @State private var picture: (image: UIImage, about: Picture)?
-    /// The parts in the person's language.
-    @State private var translated: [Article.Part]?
-    @State private var translation: TranslationSession.Configuration?
-    @State private var isTranslating = false
-    @State private var failed = false
+    @State private var translator = Translator()
     @State private var canTranslate = false
     @State private var position = ScrollPosition(idType: Int.self)
     @State private var spot = Spot()
@@ -86,13 +82,15 @@ struct ArticleView: View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(.horizontal, 20)
             if let article {
+                // Not in the text, where the person may have scrolled away from it
+                TranslationNote(translator: translator).padding(.horizontal, 20).padding(.bottom, 10)
                 Line()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if let picture { view(of: picture.image, about: picture.about).padding(.top, 14).id(-2) }
-                        if isTranslating || translated != nil || failed { state(article).padding(.top, 14).id(-1) }
-                        ForEach(Array((translated ?? article.parts).enumerated()), id: \.offset) { index, part in
-                            view(of: part).onGeometryChange(for: Spot.Frame.self) { Spot.Frame(y: $0.frame(in: .scrollView).minY, inText: $0.frame(in: .named(Self.scheme)).minY, height: $0.size.height) } action: { moved(index, to: $0) }
+                        if isTranslated { original(article).padding(.top, 14).id(-1) }
+                        ForEach(Array(article.parts.enumerated()), id: \.offset) { index, part in
+                            view(of: shown(part, index)).onGeometryChange(for: Spot.Frame.self) { Spot.Frame(y: $0.frame(in: .scrollView).minY, inText: $0.frame(in: .named(Self.scheme)).minY, height: $0.size.height) } action: { moved(index, to: $0) }
                         }
                         credit(article).id(Int.max)
                     }
@@ -113,24 +111,13 @@ struct ArticleView: View {
         })
         .task(id: place.id) { await load(model.reading[place.id]?.language) }
         .onDisappear { keep() }
-        .translationTask(translation) { session in
-            guard let article else { return }
-            isTranslating = true
-            defer { isTranslating = false }
-            do {
-                var parts = article.parts
-                for answer in try await session.translations(from: Self.requests(for: parts)) {
-                    if let i = answer.clientIdentifier.flatMap(Int.init), parts.indices.contains(i) { parts[i] = parts[i].translated(answer.targetText) }
-                }
-                translated = parts
-            } catch { failed = !(error is CancellationError) }
-        }
+        .translates(with: translator)
     }
 
-    /// Outside the main actor, so that the session may take them.
-    private nonisolated static func requests(for parts: [Article.Part]) -> sending [TranslationSession.Request] {
-        parts.enumerated().map { TranslationSession.Request(sourceText: $0.element.text, clientIdentifier: String($0.offset)) }
-    }
+    /// Some of it may still be on the way.
+    private var isTranslated: Bool { !translator.texts.isEmpty }
+
+    private func shown(_ part: Article.Part, _ index: Int) -> Article.Part { translator.texts[index].map(part.translated) ?? part }
 
     private func load(_ language: String?) async {
         let search = model.articles, place = place, preferred = Locale.preferredLanguages
@@ -143,8 +130,7 @@ struct ArticleView: View {
         }.value
         (languages, article, known) = (found.0, found.1, found.2)
         picture = found.3.map { (image: $0.0, about: $0.1) }
-        translated = nil
-        failed = false
+        translator.clear()
         guard let article else { return }
         let before = model.reading[place.id]
         position = ScrollPosition(idType: Int.self)  // Its top edge would also move the text 20 points to the left
@@ -159,14 +145,13 @@ struct ArticleView: View {
 
     private func translate() {
         guard let article else { return }
-        failed = false
-        translation = .to(Language.own, from: article.language, after: translation)
+        translator.translate(article.parts.map(\.text), from: article.language)
     }
 
     /// Remembers where the person was, for when they come back from another place.
     private func keep() {
         guard let article else { return }
-        model.reading[place.id] = .init(language: article.language, translates: translated != nil || isTranslating, part: spot.part, past: spot.past)
+        model.reading[place.id] = .init(language: article.language, translates: isTranslated || translator.isBusy, part: spot.part, past: spot.past)
     }
 
     /// A part has a new place on the screen. The one at the top is where the person is.
@@ -199,7 +184,7 @@ struct ArticleView: View {
                 Menu {
                     ForEach(article.contents, id: \.index) { index, part in
                         // A menu can't indent the second line of a long name
-                        Button((part.kind == .subheading ? "–  " : "") + (translated?[index].text ?? part.text)) { withAnimation { position.scrollTo(id: index, anchor: .top) } }
+                        Button((part.kind == .subheading ? "–  " : "") + (translator.texts[index] ?? part.text)) { withAnimation { position.scrollTo(id: index, anchor: .top) } }
                     }
                 } label: { Image(systemName: "list.bullet").font(.system(size: 14, weight: .semibold)) }
                     .menuOrder(.fixed)
@@ -215,14 +200,14 @@ struct ArticleView: View {
     private func languageMenu(_ article: Article) -> some View {
         Menu {
             ForEach(languages, id: \.self) { language in
-                Button { if language == article.language { translated = nil } else { model.reading[place.id] = nil; Task { await load(language) } } } label: {
-                    if language == article.language, translated == nil { Label(Language.ownName(language), systemImage: "checkmark") } else { Text(Language.ownName(language)) }
+                Button { if language == article.language { translator.clear() } else { model.reading[place.id] = nil; Task { await load(language) } } } label: {
+                    if language == article.language, !isTranslated { Label(Language.ownName(language), systemImage: "checkmark") } else { Text(Language.ownName(language)) }
                 }
             }
-            if canTranslate, translated == nil { Button("Translate to \(Language.name(Language.own))", systemImage: "translate") { translate() } }
+            if canTranslate, !isTranslated, !translator.isBusy || translator.isWaiting { Button("Translate to \(Language.name(Language.own))", systemImage: "translate") { translate() } }
         } label: {
             HStack(spacing: 4) {
-                Text(translated == nil ? Language.ownName(article.language) : Language.ownName(Language.own))
+                Text(Language.ownName(isTranslated ? Language.own : article.language))
                 Image(systemName: "chevron.down").imageScale(.small)
             }
             .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink).padding(.horizontal, 12).frame(height: 36).background(Theme.soft, in: .capsule)
@@ -247,11 +232,11 @@ struct ArticleView: View {
         return AttributedString("Picture: \(picture.author), ") + link(picture.license, picture.licenseURL) + AttributedString(", from ") + link("Wikimedia Commons", picture.page)
     }
 
-    @ViewBuilder private func state(_ article: Article) -> some View {
+    private func original(_ article: Article) -> some View {
         HStack {
-            if isTranslating { ProgressView(); Text("Translating…") } else if failed { Text(Language.failed) } else { Text("Translated from \(Language.name(article.language)) on this device") }
+            Text("Translated from \(Language.name(article.language)) on this device")
             Spacer(minLength: 0)
-            if translated != nil { Button("Show original") { translated = nil }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit) }
+            Button("Show original") { translator.clear() }.buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Theme.transit)
         }
         .font(.footnote)
         .padding(12)
@@ -281,7 +266,7 @@ struct ArticleView: View {
         let day = (try? Date(article.date, strategy: .iso8601.year().month().day())).map { ", as of " + $0.formatted(.dateTime.year().month(.wide).day()) } ?? ""
         return VStack(alignment: .leading, spacing: 6) {
             Line()
-            Text("From the Wikipedia article “\(article.title)”, by its authors\(day). Shortened: no tables, notes or references.\(translated == nil ? "" : " Translated on this device.")").padding(.top, 8)
+            Text("From the Wikipedia article “\(article.title)”, by its authors\(day). Shortened: no tables, notes or references.\(isTranslated ? " Translated on this device." : "")").padding(.top, 8)
             if let url = URL(string: "https://creativecommons.org/licenses/by-sa/4.0/") { Link("License: CC BY-SA 4.0", destination: url).foregroundStyle(Theme.transit) }
         }
         .font(.footnote)
@@ -300,30 +285,4 @@ struct ArticleView: View {
     var past: CGFloat = 0
     /// Where to go back to, until that part is there.
     var wanted: (part: Int, past: CGFloat)?
-}
-
-/// The languages of articles, and the system's translation between them. It asks the person before it downloads a language.
-@MainActor private enum Language {
-    /// The person's first language, such as "en".
-    static var own: String { Locale.Language(identifier: Locale.preferredLanguages.first ?? "en").languageCode?.identifier ?? "en" }
-    static let failed = "This couldn’t be translated."
-
-    /// Its name in the app's language: "Italian".
-    static func name(_ code: String) -> String { Locale(identifier: "en_US").localizedString(forLanguageCode: code) ?? code }
-    /// Its name in itself: "Italiano".
-    static func ownName(_ code: String) -> String { Locale(identifier: code).localizedString(forLanguageCode: code).map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? code }
-
-    static func canTranslate(_ code: String, to own: String) async -> Bool {
-        guard code != own else { return false }
-        return await LanguageAvailability().status(from: Locale.Language(identifier: code), to: Locale.Language(identifier: own)) != .unsupported
-    }
-}
-
-private extension TranslationSession.Configuration {
-    /// The same languages again need a new version, or nothing happens.
-    static func to(_ own: String, from code: String, after old: Self?) -> Self {
-        var new = Self(source: Locale.Language(identifier: code), target: Locale.Language(identifier: own))
-        if var old, old.source == new.source, old.target == new.target { old.invalidate(); new = old }
-        return new
-    }
 }

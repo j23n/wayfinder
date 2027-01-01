@@ -9,6 +9,8 @@ import WayfinderKit
 actor DirectionsEngine {
     /// By the map's ID, or "quick-" and its ID. A new copy of a map has another folder, and gets a new engine.
     private var engines: [String: (folder: URL, engine: Valhalla)] = [:]
+    /// The names of the engines, the one that wasn't used for longest in front.
+    private var used: [String] = []
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "directions")
 
     struct Stop: Hashable, Sendable {
@@ -24,6 +26,8 @@ actor DirectionsEngine {
         /// The number of the first of the stops.
         var firstStop = 1
         var mode: TravelMode
+        /// Whether it's a walk between rides, which takes no ferry.
+        var staysOnLand = false
         var options = RouteOptions()
         var miles = false
         /// The direction of travel, when the person is on their way already.
@@ -95,13 +99,15 @@ actor DirectionsEngine {
         return q.mode == .transit ? try rides(q, through: maps) : [try street(q, through: maps)]
     }
 
-    /// The next departures.
+    /// How many ways with other lines to look for, and how many departures of each.
+    private static let mostWays = 4, mostDepartures = 4
+
+    /// The next departures, and for the next hour and a half, those of a few ways with other lines too.
     private func rides(_ q: Question, through maps: Maps) throws -> [Trip] {
         let home = maps.pack(with: q.from, q.to), packs = home.map { [$0] } ?? Timetables.packs(from: q.from, to: q.to, in: maps.packs)
         guard let first = packs.first, let last = packs.last else { throw DirectionsProblem.outside }
         let together = Timetables(packs, networks: maps.networks, from: q.from, to: q.to)
         guard let timetable = first.timetable else { throw DirectionsProblem.noWay }
-        let zone = TimeZone(identifier: first.info.timezone) ?? .current
         // They throw when the directions don't open
         let engines = (try engine(for: first), try engine(for: last))
         func walks(_ engine: Valhalla) -> Timetable.Walks {
@@ -111,21 +117,40 @@ actor DirectionsEngine {
                 return times
             }
         }
-        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving
+        var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving, times: [Ride: [Date]] = [:]
+        func isWanted(_ j: Journey) -> Bool {
+            if found.count < 5 { return true }
+            guard let first = found.compactMap(\.leave).min(), j.leave < first.addingTimeInterval(5400) else { return false }
+            let lines = j.legs.compactMap { if case .ride(let line, _, _, _) = $0 { line.sign } else { nil } }, ways = Trip.ways(of: found)
+            guard let same = ways.first(where: { found[$0[0]].rides.map(\.value.sign) == lines }) else { return ways.count < Self.mostWays }
+            return same.count < Self.mostDepartures
+        }
+        func later(than ride: Ride) -> [Date] {
+            if let known = times[ride] { return known }
+            let next = packs.lazy.compactMap { $0.timetable?.later(than: ride) }.first { !$0.isEmpty } ?? []
+            times[ride] = next
+            return next
+        }
         // When none works out with its walks along the streets, the ones after them may
         for _ in 0 ..< 4 where found.isEmpty {
             try Task.checkCancellation()
             let journeys = together?.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0), walksThere: walks(engines.1))
                 ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0))
             guard let last = journeys.map(\.leave).max() else { break }
-            for j in journeys where found.count < 5 {
+            for j in journeys.prefix(60) where isWanted(j) {
+                try Task.checkCancellation()
                 var walks: [Int: Trip] = [:]
                 for (i, leg) in j.legs.enumerated() {
                     guard case .walk(let a, let b, _, let meters, _) = leg, meters >= 25, let pack = home ?? maps.pack(with: a, b) else { continue }
-                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, options: q.options), in: pack))
+                    walks[i] = known[[a, b]] ?? (try? street(Question(from: a, to: b, name: "", mode: .walk, staysOnLand: true, options: q.options), in: pack))
                     known[[a, b]] = walks[i]
                 }
-                if let timed = j.timed(walks: walks.mapValues(\.seconds)) { found.append(Trip(timed, to: q.name, walks: walks, zone: zone)) }
+                guard let timed = j.timed(walks: walks.mapValues(\.seconds)) else { continue }
+                var next: [Int: [Date]] = [:]
+                for (i, leg) in timed.legs.enumerated() {
+                    if case .ride(let line, let sign, let stops, _) = leg { next[i] = later(than: Ride(line: line, headsign: sign, stops: stops)) }
+                }
+                found.append(Trip(timed, to: q.name, walks: walks, later: next))
             }
             leaving = last.addingTimeInterval(60)
         }
@@ -167,7 +192,7 @@ actor DirectionsEngine {
                 var leg = leg
                 leg.leaving = chain.last?.arrive ?? q.leaving
                 guard let options = try? rideOrWalk(leg, through: maps) else { continue }
-                next += (chains.count == 1 ? options : Array(options.prefix(1))).map { chain + [$0] }
+                next += options.prefix(chains.count == 1 ? 5 : 1).map { chain + [$0] }
             }
             chains = next
         }
@@ -179,12 +204,11 @@ actor DirectionsEngine {
     /// The next journeys, the one that arrives first in front. Between two stops, walking is often faster.
     private func rideOrWalk(_ q: Question, through maps: Maps) throws -> [Trip] {
         let rides = (try? rides(q, through: maps)) ?? [], first = rides.compactMap(\.arrive).min()
-        if q.from.distance(to: q.to) < 3000, let walk = try? street(Question(from: q.from, to: q.to, name: q.name, mode: .walk, options: q.options), through: maps) {
+        if q.from.distance(to: q.to) < 3000, let walk = try? street(Question(from: q.from, to: q.to, name: q.name, mode: .walk, staysOnLand: true, options: q.options), through: maps) {
             let arrive = q.leaving.addingTimeInterval(walk.seconds)
             if arrive <= first ?? .distantFuture {
                 let leg = Journey.Leg.walk(from: q.from, to: q.to, toName: q.name, meters: walk.meters, seconds: walk.seconds)
-                let zone = maps.packs.first { $0.info.contains(q.from) }.flatMap { TimeZone(identifier: $0.info.timezone) } ?? .current
-                return [Trip(Journey(leave: q.leaving, arrive: arrive, legs: [leg]), to: q.name, walks: [0: walk], zone: zone)]
+                return [Trip(Journey(leave: q.leaving, arrive: arrive, legs: [leg]), to: q.name, walks: [0: walk])]
             }
         }
         guard !rides.isEmpty else { throw DirectionsProblem.noWay }
@@ -207,7 +231,11 @@ actor DirectionsEngine {
         try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
-            let times = try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options, trip: [q.from, q.to])))
+            func ask(within meters: Int?) throws -> [[TimeInterval?]] {
+                try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.staysOnLand ? .transit : q.mode, options: q.options, trip: [q.from, q.to], within: meters)))
+            }
+            var times = try ask(within: nil)
+            for meters in Self.around where q.mode == .car && (from == [q.from] || to == [q.to]) && times.allSatisfy({ $0.allSatisfy { $0 == nil } }) { times = try ask(within: meters) }
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
             return times
         }.find()
@@ -247,17 +275,22 @@ actor DirectionsEngine {
 
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
-        let engine = try engine(for: roads)
-        let answer: String
-        do {
-            answer = try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: q.mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip))
-        } catch {
-            Self.log.info("No way: \(String(describing: error), privacy: .public)")
-            throw DirectionsProblem.noWay
+        let engine = try engine(for: roads), mode = q.staysOnLand ? .transit : q.mode
+        func ask(within meters: Int?) throws -> String {
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
         }
-        let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: q.mode, options: q.options))
+        var found: String?
+        for meters in [nil] + (q.mode == .car ? Self.around : []) where found == nil {
+            do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
+        }
+        guard let answer = found else { throw DirectionsProblem.noWay }
+        let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: mode, options: q.options))
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
+
+    /// The meters around an end where a car may take another street, one after the other. Valhalla takes the quickest in them,
+    /// and not the closest.
+    private static let around: [Int?] = [100, 200]
 
     /// The file with the roads of a map or of a country's network.
     private struct Roads {
@@ -275,16 +308,59 @@ actor DirectionsEngine {
     ///   often minutes off, and walks and rides are as fast without it.
     private func engine(for roads: Roads, isQuick: Bool = false) throws -> Valhalla {
         let name = (isQuick ? "quick-" : "") + roads.id
-        if let known = engines[name], known.folder == roads.folder { return known.engine }
+        used.removeAll { $0 == name }
+        if let known = engines[name], known.folder == roads.folder {
+            used.append(name)
+            return known.engine
+        }
+        engines[name] = nil
+        while used.count >= Self.mostOpen { close() }
+        // Without room for the file, Valhalla doesn't throw but ends the app
+        while !Self.hasRoom(for: roads.file) {
+            guard !used.isEmpty else {
+                Self.log.error("No room for the directions of \(roads.id, privacy: .public)")
+                throw DirectionsProblem.broken("No room for \(roads.id)")
+            }
+            close()
+        }
         do {
             var config = try ValhallaConfig(tileExtractTar: roads.file)
+            config.serviceLimits?.allowHardExclusions = true  // Without it, Valhalla may ignore that a walk can't take a ferry
             if isQuick { config.thor?.sourceToTargetAlgorithm = "timedistancematrix" }
+            Self.takeLittle(&config)
             let engine = try Valhalla(config, configName: "directions-\(name).json")
             engines[name] = (roads.folder, engine)
+            used.append(name)
             return engine
         } catch {
             Self.log.error("Directions for \(roads.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")
             throw DirectionsProblem.broken(String(describing: error))
         }
+    }
+
+    /// How many engines stay open. Each keeps some 30 MB, and a long drive asks about many maps. Opening one again is quick.
+    private static let mostOpen = 12
+
+    /// Closes the engine that wasn't used for longest.
+    private func close() { engines[used.removeFirst()] = nil }
+
+    /// Valhalla reserves room for a server's searches: 2 million steps for each place that it's asked about, which for 40 places
+    /// are 8 GB, and it keeps half of that. An iPhone doesn't give an app so much, even when nothing is ever in it. This starts
+    /// small and grows when a search needs it, and the answers and their speed are the same.
+    private static func takeLittle(_ config: inout ValhallaConfig) {
+        let steps = 10_000
+        config.thor?.maxReservedLabelsCountAstar = steps
+        config.thor?.maxReservedLabelsCountBidirAstar = steps
+        config.thor?.maxReservedLabelsCountDijkstras = steps
+        config.thor?.maxReservedLabelsCountBidirDijkstras = steps
+        config.thor?.clearReservedMemory = true
+    }
+
+    /// Whether the app gets enough addresses for a file and for a search in it.
+    static func hasRoom(for file: URL, search: Int = 512 << 20) -> Bool {
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0) + search
+        guard let room = mmap(nil, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), room != MAP_FAILED else { return false }
+        munmap(room, size)
+        return true
     }
 }

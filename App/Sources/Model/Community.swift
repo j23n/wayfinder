@@ -4,7 +4,7 @@ import Observation
 import os
 import WayfinderKit
 
-/// The three accounts, and what goes to them: reviews and corrections. Both wait on this device until there's a
+/// The three accounts, and what goes to them: reviews, corrections and new places. All wait on this device until there's a
 /// connection.
 @MainActor @Observable
 final class Community {
@@ -18,6 +18,8 @@ final class Community {
         var rejected: [Rejected] = []
         /// Reviews that the person deleted, which everyone's list can still have for a day.
         var deleted: Set<String>?
+        /// Places that the person added, until their map has them.
+        var additions: [NewPlace]?
     }
 
     private(set) var handle: String?
@@ -27,6 +29,10 @@ final class Community {
     private(set) var reviewer: String?
     private var file: File { didSet { write() } }
     private var isSending = false
+    /// Whether something came while the rest was on its way.
+    private var sendsAgain = false
+    /// The new place that is on its way to OpenStreetMap.
+    private var leaving: UUID?
     private var everyones = Reviews()
 
     @ObservationIgnored private let url: URL
@@ -139,6 +145,8 @@ final class Community {
         do {
             _ = try await osm.signIn { try await window.open($0, scheme: OpenStreetMap.scheme) }
             await readAccounts()
+            // What waited since the last sign-in ended
+            Task { await send() }
             return nil
         } catch OpenStreetMap.Problem.offline { return "No connection." } catch OpenStreetMap.Problem.refused(let why) { return why } catch { return "OpenStreetMap didn’t answer as expected." }
     }
@@ -146,6 +154,8 @@ final class Community {
     func signOutOfMap() async {
         await osm.signOut()
         file.fixes = []
+        // What OpenStreetMap has is there for everyone, with or without the account
+        file.additions?.removeAll { !$0.isSent }
         await readAccounts()
     }
 
@@ -241,7 +251,7 @@ final class Community {
     // MARK: Corrections
 
     /// The place with the person's corrections that aren't on the map yet.
-    func fixed(_ place: Place) -> Place { file.fixes.filter { $0.place.id == place.id }.reduce(place) { $1.applied(to: $0) } }
+    func fixed(_ place: Place) -> Place { file.fixes.filter { $0.place.id == place.id }.reduce(addition(of: place)?.place ?? place) { $1.applied(to: $0) } }
 
     func send(_ fix: Fix) async -> Bool {
         file.fixes.append(fix)
@@ -249,12 +259,66 @@ final class Community {
         return !file.fixes.contains { $0.id == fix.id }
     }
 
+    // MARK: New places
+
+    enum Added: Equatable { case sent(NewPlace), waiting, refused(String) }
+
+    /// The places that the person added and their map doesn't have yet, the newest last.
+    var additions: [NewPlace] { file.additions ?? [] }
+
+    /// What the person added, for the place on a page. That may still have the ID from before OpenStreetMap had it.
+    func addition(of place: Place) -> NewPlace? { additions.first { $0.place.id == place.id || Place.point($0.place.coordinate).id == place.id } }
+
+    func add(_ new: NewPlace) async -> Added {
+        file.additions = additions + [new]
+        await send()
+        if let now = additions.first(where: { $0.id == new.id }) { return now.isSent ? .sent(now) : .waiting }
+        // The form is still open, and says why itself
+        guard let last = file.rejected.last, last.title == new.place.title else { return .waiting }
+        file.rejected.removeLast()
+        return .refused(last.reason)
+    }
+
+    /// Forgets a place that waits.
+    /// - Returns: false when it's too late for that.
+    func withdraw(_ new: NewPlace) -> Bool {
+        guard leaving != new.id, additions.contains(where: { $0.id == new.id && !$0.isSent }) else { return false }
+        file.additions?.removeAll { $0.id == new.id }
+        return true
+    }
+
+    /// Forgets the places that the maps have by now.
+    func forgetAdditions(on maps: [Pack]) {
+        let left = additions.filter { new in
+            !new.isSent || !maps.contains { $0.info.contains(new.place.coordinate) && (new.isOlder(thanMapOf: $0.info.date) || $0.places.place(new.place.id) != nil) }
+        }
+        if left.count != additions.count { file.additions = left }
+    }
+
+    private func sendAdditions() async {
+        for new in additions where !new.isSent {
+            leaving = new.id
+            defer { leaving = nil }
+            do {
+                let id = try await osm.add(new)
+                if let i = file.additions?.firstIndex(where: { $0.id == new.id }) { file.additions?[i].sent(as: id) }
+            } catch OpenStreetMap.Problem.refused(let why) { reject(new, why) } catch OpenStreetMap.Problem.gone { reject(new, "OpenStreetMap didn’t answer as expected.") } catch { return }
+        }
+    }
+
     // MARK: Sending
 
     func send() async {
-        guard !isSending else { return }
+        guard !isSending else { sendsAgain = true; return }
         isSending = true
-        defer { isSending = false }
+        repeat {
+            sendsAgain = false
+            await sendAll()
+        } while sendsAgain
+        isSending = false
+    }
+
+    private func sendAll() async {
         // One server that can't be reached doesn't hold up the other
         var ready: Set<Review.Source> = []
         if handle != nil { ready.insert(.cartes) }
@@ -274,8 +338,13 @@ final class Community {
                 do {
                     try await osm.send(fix)
                     file.fixes.removeAll { $0.id == fix.id }
-                } catch OpenStreetMap.Problem.refused(let why) { reject(fix, why) } catch OpenStreetMap.Problem.gone { reject(fix, "It’s no longer on OpenStreetMap.") } catch { break }
+                    if let i = file.additions?.firstIndex(where: { $0.place.id == fix.place.id }) { file.additions?[i].apply(fix) }
+                } catch OpenStreetMap.Problem.refused(let why) { reject(fix, why) } catch OpenStreetMap.Problem.gone {
+                    reject(fix, "It’s no longer on OpenStreetMap.")
+                    file.additions?.removeAll { $0.place.id == fix.place.id }
+                } catch { break }
             }
+            await sendAdditions()
         }
         await readAccounts()
     }
@@ -288,6 +357,11 @@ final class Community {
     private func reject(_ fix: Fix, _ why: String) {
         file.fixes.removeAll { $0.id == fix.id }
         file.rejected.append(Rejected(title: fix.place.title, reason: why))
+    }
+
+    private func reject(_ new: NewPlace, _ why: String) {
+        file.additions?.removeAll { $0.id == new.id }
+        file.rejected.append(Rejected(title: new.place.title, reason: why))
     }
 
     func forgetRejected() { file.rejected = [] }

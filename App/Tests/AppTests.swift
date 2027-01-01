@@ -115,6 +115,93 @@ import WayfinderKit
         #expect(community.reviews(of: .point(cafe.coordinate, name: "Café")).isEmpty)
     }
 
+    @Test func showsANewPlaceRightAway() async throws {
+        let m = try model(), bakery = try #require(PlaceType.common.first { $0.id == "shop/bakery" })
+        let new = NewPlace(bakery, at: m.center, values: ["name": "Forno Nuovo"])
+        // Nobody is signed in, so it waits
+        #expect(await m.community.add(new) == .waiting)
+        #expect(m.marks.contains { $0.place.id == new.place.id && $0.icon == "poi-bakery" && !$0.isPin })
+        m.query = "forno nuovo"
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        #expect(m.hits.contains { $0.id == new.place.id })
+        #expect(m.community.withdraw(new) && m.community.additions.isEmpty && !m.community.withdraw(new))
+    }
+
+    @Test func addsAPlaceStepByStep() async throws {
+        let m = try model(), start = m.center, bakery = try #require(PlaceType.common.first { $0.id == "shop/bakery" }), bench = try #require(PlaceType.common.first { $0.id == "amenity/bench" })
+        m.query = "Forno Nuovo"
+        try await wait { !m.isSearching }
+        m.addPlace(at: start, name: m.missingName)
+        #expect(m.screen == .addPin && m.size == .button && m.draft?.values == ["name": "Forno Nuovo"])
+        let there = start.moved(40, bearing: 90)
+        m.mapMoved(to: there)
+        m.pinPlaced()
+        #expect(m.screen == .addType && m.draft?.at == there)
+        m.choose(bench)
+        #expect(m.screen == .addPlace && m.size == .large)
+        // Changing something comes back to the same form
+        m.changeType()
+        m.choose(bakery)
+        m.placePin()
+        m.mapMoved(to: start)
+        m.pinPlaced()
+        #expect(m.screen == .addPlace && m.draft?.at == start && m.draft?.type == bakery && m.draft?.values["name"] == "Forno Nuovo")
+        #expect(await m.sendDraft() == nil)
+        let new = try #require(m.community.additions.first)
+        #expect(m.screen == .place(new.place) && m.draft == nil && !new.place.street.isEmpty)
+        m.withdraw(new)
+        #expect(m.screen == .home && m.community.additions.isEmpty)
+        // A search for a kind isn't a name
+        m.query = "Bakeries"
+        #expect(m.missingName.isEmpty)
+        m.query = ""
+        m.addPlace(at: start, name: m.missingName)
+        #expect(m.draft?.values.isEmpty == true)
+        m.back()
+        #expect(m.screen == .home)
+        // From a dropped pin, whose page the new place's takes over
+        m.dropPin(at: start)
+        m.addPlace(at: start)
+        m.pinPlaced()
+        m.choose(bench)
+        _ = await m.sendDraft()
+        #expect(m.screen.place?.kindID == "bench")
+        m.back()
+        #expect(m.screen == .home)
+    }
+
+    @Test func addsAPlaceToOpenStreetMap() async throws {
+        let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString), configuration = URLSessionConfiguration.ephemeral, secrets = MemorySecrets()
+        configuration.protocolClasses = [FakeOpenStreetMap.self]
+        _ = secrets.write(OpenStreetMap.Session(user: "me", token: "t"), "openstreetmap")
+        let osm = OpenStreetMap(keychain: secrets, web: URLSession(configuration: configuration), version: "1")
+        let community = Community(file: support.appending(path: "community.json"), mangrove: MangroveAccount(keychain: MemorySecrets()), osm: osm)
+        try await wait { community.mapper == "me" }
+        let type = try #require(PlaceType.common.first { $0.id == "amenity/cafe" }), at = Coordinate(lat: 44.5, lon: 11.3)
+        FakeOpenStreetMap.state.withLock { $0 = .init() }
+
+        guard case .sent(let new) = await community.add(NewPlace(type, at: at, values: ["name": "Uno"])) else { Issue.record("not sent"); return }
+        #expect(new.place.id == "n42" && community.additions == [new] && community.addition(of: .point(at)) == new)
+        #expect(FakeOpenStreetMap.state.withLock { $0.calls } == ["GET /api/0.6/map.json", "PUT /api/0.6/changeset/create", "POST /api/0.6/nodes", "PUT /api/0.6/changeset/7/close"])
+
+        // The connection ended before the answer came. The next try finds the place, and doesn't add another
+        FakeOpenStreetMap.state.withLock { $0 = .init(elements: #"{"type":"node","id":43,"user":"me","lat":44.5,"lon":11.3,"tags":{"amenity":"cafe","name":"Due"}}"#) }
+        guard case .sent(let again) = await community.add(NewPlace(type, at: at, values: ["name": "Due"])) else { Issue.record("not sent"); return }
+        #expect(again.place.id == "n43" && FakeOpenStreetMap.state.withLock { $0.calls } == ["GET /api/0.6/map.json"])
+
+        // Someone else was faster
+        FakeOpenStreetMap.state.withLock { $0 = .init(elements: #"{"type":"node","id":44,"user":"you","lat":44.5,"lon":11.3,"tags":{"amenity":"cafe","name":"Tre"}}"#) }
+        guard case .refused = await community.add(NewPlace(type, at: at, values: ["name": "Tre"])) else { Issue.record("not refused"); return }
+        #expect(community.rejected.isEmpty && community.additions.count == 2)
+
+        // Without a connection it waits, and goes out later
+        FakeOpenStreetMap.state.withLock { $0 = .init(isOffline: true) }
+        #expect(await community.add(NewPlace(type, at: at, values: ["name": "Quattro"])) == .waiting)
+        FakeOpenStreetMap.state.withLock { $0 = .init() }
+        await community.send()
+        #expect(community.additions.count == 3 && community.additions.allSatisfy(\.isSent))
+    }
+
     @Test func picturesDontSayWhereTheyWereTaken() async throws {
         let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -129,6 +216,28 @@ import WayfinderKit
         #expect(try properties(photo as Data)[kCGImagePropertyGPSDictionary] != nil)
         let small = try properties(try #require(await Pictures.reduced(photo as Data)))
         #expect(small[kCGImagePropertyGPSDictionary] == nil && small[kCGImagePropertyPixelWidth] as? Int == 1000 && small[kCGImagePropertyPixelHeight] as? Int == 500)
+    }
+
+    @Test func aPictureFromTheCameraIsUpright() async throws {
+        let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = try #require(UIGraphicsImageRenderer(size: size, format: format).image { UIColor.red.setFill(); $0.fill(CGRect(origin: .zero, size: size)) }.cgImage)
+        // The camera's pixels lie on their side when the iPhone is held upright
+        let data = try #require(await Pictures.reduced(UIImage(cgImage: drawn, scale: 1, orientation: .right)))
+        let small = try #require(UIImage(data: data))
+        #expect(small.size == CGSize(width: 500, height: 1000) && small.imageOrientation == .up)
+    }
+
+    @Test func findsReviewsInOtherLanguages() {
+        let italian = "Ottimo caffè e personale molto gentile, ci torneremo sicuramente."
+        #expect(Language.foreign(italian, preferred: ["en-US"]) == "it")
+        #expect(Language.foreign("Sehr schöner Ort, aber am Wochenende ist es zu voll.", preferred: ["en-US", "it-CH"]) == "de")
+        // The person reads it, also when it isn't their first language
+        #expect(Language.foreign(italian, preferred: ["de-CH", "it-CH"]) == nil)
+        #expect(Language.foreign("Great coffee and very friendly staff.", preferred: ["en-GB"]) == nil)
+        #expect(Language.foreign("咖啡很好喝，服务也很周到。", preferred: ["en-US"]) == "zh-Hans")
+        #expect(Language.foreign("咖啡很好喝，服务也很周到。", preferred: ["zh-Hans-CN"]) == nil)
+        #expect(Language.foreign("👍👍 10/10", preferred: ["en-US"]) == nil)
     }
 
     @Test func postsToMangroveAndDeletes() async throws {
@@ -172,7 +281,7 @@ import WayfinderKit
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PackProtocol.self]
         let session = URLSession(configuration: configuration)
-        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "heights/5/16/11.mvt"] {
+        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "world/5/16/11.mvt"] {
             let url = try #require(URL(string: "http://wayfinder.map/" + path))
             let (data, response) = try await session.data(from: url)
             #expect((response as? HTTPURLResponse)?.statusCode == 200 && data.count > 1000, "\(path)")
@@ -190,6 +299,10 @@ import WayfinderKit
         for mode in [TravelMode.walk, .bike, .car] {
             guard case .found(let trips)? = m.ways[mode], let trip = trips.first else { Issue.record("no way for \(mode)"); continue }
             #expect(trip.meters > 1400 && trip.meters < 9000 && trip.steps.count > 1)
+            guard mode == .bike else { continue }
+            // What a bike's way is like only matters while planning
+            #expect(!trip.ways.isEmpty && MapLine.lines(of: trip, from: 0, isPlanning: true).map(\.color) == trip.ways.map { Theme.wayHex($0.value) })
+            #expect(MapLine.lines(of: trip, from: 0, isPlanning: false).map(\.color) == [Theme.accentHex])
         }
     }
 
@@ -378,6 +491,39 @@ import WayfinderKit
         #expect(m.leaving == nil)
     }
 
+    /// A trip by public transport has a page of its own, and the directions end there.
+    @Test func followsATripByItsTimetable() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        m.settings.mode = .transit
+        m.directions(to: .point(Coordinate(lat: 44.52953, lon: 11.29338), name: "Airport"))
+        m.set(.from, to: .place(.point(Coordinate(lat: 44.49381, lon: 11.34293), name: "Square")))
+        m.leave(at: Date().addingTimeInterval(86400))
+        try await wait { m.trip != nil }
+        guard case .found(let trips)? = m.ways[.transit], let last = trips.indices.last else { Issue.record("no way"); return }
+        #expect(trips.allSatisfy { !$0.parts.isEmpty && $0.parts.first?.start == $0.leave })
+        m.open(departure: last)
+        #expect(m.screen == .trip && m.trip == trips[last])
+        m.startGuiding()
+        #expect(m.isPreview && m.clock == trips[last].leave)
+        // Nobody is late yet
+        let arrival = try #require(m.guide?.arrival(at: m.clock)), planned = try #require(trips[last].arrive)
+        #expect(abs(arrival.timeIntervalSince(planned)) < 60)
+        var waits = 0
+        for _ in 0 ..< 60 where m.guide?.progress.hasArrived == false {
+            if case .wait(let ride)? = m.guide?.moment(at: m.clock) {
+                waits += 1
+                #expect(m.clock <= ride.start && ride.start.timeIntervalSince(m.clock) <= 120)
+            }
+            m.skipStep()
+        }
+        #expect(m.guide?.progress.hasArrived == true && waits == trips[last].rides.count)
+        m.endGuiding()
+        #expect(m.screen == .trip && m.guide == nil && m.trip == trips[last])
+        m.back()
+        #expect(m.screen == .directions)
+    }
+
     @Test func leadsFromOnePlaceToAnother() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))
@@ -457,6 +603,21 @@ import WayfinderKit
         #expect(try #require(m.trip?.path.points.first).distance(to: bologna) < 100 && m.startsHere)
     }
 
+    /// The one that the person taps comes first, and the others still come.
+    @Test func changesTheModeWhileItLooks() async throws {
+        let m = try model(), bologna = try #require(m.library.pack("bologna")), c = bologna.info.start.coordinate
+        m.look(at: bologna)
+        m.settings.mode = .car
+        stand(m, at: c)
+        m.directions(to: .point(c.moved(1500, bearing: 120), name: "There"))
+        #expect(TravelMode.allCases.allSatisfy { m.ways[$0] == .looking })
+        m.choose(.bike)
+        try await wait { m.ways[.bike] != .looking }
+        #expect(m.trip?.mode == .bike)
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != .looking } }
+        for mode in TravelMode.allCases where mode != .transit { guard case .found? = m.ways[mode] else { Issue.record("no way for \(mode)"); continue } }
+    }
+
     /// The map on screen may be another one than those of the trip.
     @Test func namesTheTimetableThatEnded() throws {
         let m = try model(), bologna = try #require(m.library.pack("bologna")), last = try #require(bologna.timetable?.last)
@@ -484,6 +645,47 @@ import WayfinderKit
         try await wait { !m.hits.isEmpty }
         m.openResult(try #require(m.hits.first).place)
         #expect(m.area?.id == "gordes")
+    }
+
+    @Test func theMapStaysAroundAPlace() throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let cafe = Place.point(m.center, name: "Café"), before = m.camera
+        m.tapped(cafe)
+        #expect(m.screen == .place(cafe) && m.size == .small && m.camera == before)
+        // Only its card says what it covers
+        m.showed(card: 170)
+        #expect(m.camera.kind == .uncover(cafe.coordinate))
+        let shown = m.camera
+        m.size = .middle
+        m.review(cafe)
+        m.back()
+        #expect(m.screen == .place(cafe) && m.size == .middle)
+        m.back()
+        #expect(m.screen == .home && m.size == .bar && m.camera == shown)
+        // Nor does it move once the person moved it
+        m.tapped(cafe)
+        m.mapMoved(to: cafe.coordinate)
+        m.showed(card: 200)
+        #expect(m.camera == shown)
+        // From a list, it can be anywhere
+        m.goHome()
+        m.open(cafe)
+        #expect(m.size == .small && m.camera.kind == .go(cafe.coordinate, zoom: nil))
+    }
+
+    @Test func movesAPlaceOnlyFromUnderItsCard() {
+        let map = CGRect(x: 0, y: 0, width: 400, height: 800), free = CGRect(x: 0, y: 80, width: 400, height: 500)
+        func shift(_ x: Double, _ y: Double) -> CGVector { MapView.Coordinator.shift(CGPoint(x: x, y: y), to: free, in: map) }
+        #expect(shift(200, 300) == .zero && shift(5, 90) == .zero && shift(390, 200) == .zero)
+        #expect(shift(200, 700) == CGVector(dx: 0, dy: -168))
+        // From below the buttons
+        #expect(shift(390, 500) == CGVector(dx: -62, dy: 0))
+        #expect(shift(-900, 2000) == CGVector(dx: 1100, dy: -1670))
+        // From under an iPad's panel, which is at the side
+        let screen = CGRect(x: 0, y: 0, width: 1000, height: 800), beside = CGRect(x: 416, y: 44, width: 584, height: 732)
+        #expect(MapView.Coordinator.shift(CGPoint(x: 200, y: 300), to: beside, in: screen) == CGVector(dx: 228, dy: 0))
+        #expect(MapView.Coordinator.shift(CGPoint(x: 500, y: 300), to: beside, in: screen) == .zero)
     }
 
     @Test func readsAnArticleAndComesBackFromALink() throws {
@@ -737,6 +939,32 @@ private final class FakeMangrove: URLProtocol {
         if url.path() == "/submit" { Self.tokens.withLock { $0.append(String(decoding: body, as: UTF8.self)) } } else if url.host() == "upload.mangrove.reviews" {
             let parts = String(decoding: body, as: UTF8.self).components(separatedBy: "\r\n")
             answer = "[\"" + Data(SHA256.hash(data: Data(parts[4].utf8))).base64URL + "\"]"
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Answers as OpenStreetMap does, so that no test adds a place to the real one.
+private final class FakeOpenStreetMap: URLProtocol {
+    struct State { var elements = ""; var isOffline = false; var calls: [String] = [] }
+    static let state = Mutex(State())
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+        let call = "\(request.httpMethod ?? "") \(url.path())"
+        let (elements, isOffline) = Self.state.withLock { $0.calls.append(call); return ($0.elements, $0.isOffline) }
+        if isOffline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        let answer = switch call {
+        case "GET /api/0.6/map.json": "{\"elements\":[\(elements)]}"
+        case "PUT /api/0.6/changeset/create": "7"
+        case "POST /api/0.6/nodes": "42"
+        default: ""
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(answer.utf8))

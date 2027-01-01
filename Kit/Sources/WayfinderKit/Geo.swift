@@ -64,6 +64,8 @@ public struct Box: Hashable, Sendable {
         p.lon >= west && p.lon <= east && p.lat >= south && p.lat <= north
     }
 
+    public func overlaps(_ other: Box) -> Bool { west <= other.east && east >= other.west && south <= other.north && north >= other.south }
+
     /// Meters from its edge to a point, or 0 for a point inside.
     public func distance(to p: Coordinate) -> Double {
         p.distance(to: Coordinate(lat: min(max(p.lat, south), north), lon: min(max(p.lon, west), east)))
@@ -184,6 +186,16 @@ public struct Path: Hashable, Sendable {
             if best == nil || off < best!.off { best = (meters[i] + span * t, off) }
         }
         return best
+    }
+}
+
+/// Saved as its points alone, and as text, because that is a tenth as long.
+extension Path: Codable {
+    public init(from decoder: any Decoder) throws { self.init(Polyline.decode(try decoder.singleValueContainer().decode(String.self))) }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(Polyline.encode(points))
     }
 }
 

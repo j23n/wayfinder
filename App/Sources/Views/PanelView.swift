@@ -14,8 +14,12 @@ struct PanelView: View {
             case .place(let place): PlaceView(place: model.community.fixed(place)).id(place.id)
             case .article(let place): ArticleView(place: place).id(place.id)
             case .directions: DirectionsView()
+            case .trip: TripView()
             case .choose(let spot): ChooseView(spot: spot)
             case .pickOnMap(let spot): PickView(spot: spot)
+            case .addPin: AddPinView()
+            case .addType: AddTypeView()
+            case .addPlace: AddPlaceView()
             case .navigation: GuidanceView()
             case .review(let place): ReviewView(place: place)
             case .edit(let place): FixView(place: place)
@@ -23,6 +27,8 @@ struct PanelView: View {
             case .editList(let id): EditListView(id: id)
             case .trail(let trail): TrailView(trail: trail).id(trail.id)
             case .trails(let trails): TrailsHereView(trails: trails)
+            case .line(let line, let way): LineView(line: line, way: way).id(line.id)
+            case .lines(let lines): LinesHereView(lines: lines)
             case .addTrails(let trails, let file): AddTrailsView(trails: trails, file: file)
             }
         }
@@ -92,6 +98,17 @@ struct LayersView: View {
                     }
                     .font(.footnote)
                     .padding(.top, 14)
+                }
+                if settings.overlays.contains(.transit) {
+                    Line().padding(.top, 18)
+                    Toggle(isOn: .init(get: { settings.showsBusLines }, set: { settings.showsBusLines = $0 })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Bus lines")
+                            Text("When off, tap a stop to see its lines").font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .tint(Theme.green)
+                    .frame(minHeight: 60)
                 }
                 if lists.count > 1 {
                     SectionTitle("Lists")

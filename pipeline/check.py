@@ -9,6 +9,7 @@ one build to the next: of 19,558 updates of CoMaps' maps, 60 shrank by more than
 
 - The parts, their sizes, the places of each kind, the drawn tiles and the squares of the roads.
 - 60 trips between the area's towns, on foot, by bike and by car. Needs `pip install pyvalhalla`.
+- The main roads at the border, which a neighbor that was built in the same run must have too: `borders`, for release.py.
 - In the app's own code, `packcheck` in the Kit: whether it opens the map, trips by public transport, departures and searches,
   the stops in OpenStreetMap that nothing leaves from, and departures picked from the operators' files.
 
@@ -38,13 +39,14 @@ from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
-FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
-NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "timetable": "the timetable", "articles": "the articles"}
+FILES = {"map": "map.mbtiles", "directions": "routing.tar", "places": "places.sqlite", "trails": "trails.sqlite", "railways": "railways.sqlite", "timetable": "timetable", "articles": "articles.sqlite"}
+NAMES = {"map": "the drawn map", "directions": "the directions", "places": "the places", "trails": "the trails", "railways": "the metro, tram, train and boat lines", "timetable": "the timetable", "articles": "the articles"}
 SHRINK, GROW = 0.95, 1.15
 TRIPS = 60
 ODD = 0.03  # Of a map's articles in one language, with the same sign of a broken text. Usually it's less than 1%
 TWICE = 0.05  # Of the departures at some stops. Two buses to one place can really leave in the same minute
 ONCE = 50  # Stops to look for doubles at
+SAME_PLACE = 100  # Meters between a road's points on a border in two maps
 UNLIKE_ONE = 0.7  # Of what one file has by one kind on one weekday
 UNLIKE_TRAINS = 0.3  # Of the trains in all files together. Five files have Trenitalia's, and some are a few weeks old
 UNLIKE = 0.15  # The same for all files together. Two versions of a timetable differ a little
@@ -126,17 +128,42 @@ def rows(path, query):
 def compare_places(new, old):
     query = "SELECT kind, count(*) FROM place GROUP BY kind"
     a, b, found = dict(rows(old, query)), dict(rows(new, query)), []
+    # A place that has a kind now which the published map doesn't know isn't lost
+    were = dict(rows(old, "SELECT osm, kind FROM place WHERE osm != ''"))
+    moved = collections.Counter(were.get(osm) for osm, kind in rows(new, "SELECT osm, kind FROM place WHERE osm != ''") if kind not in a)
     for kind, n in sorted(a.items()):
-        m = b.get(kind, 0)
+        m = b.get(kind, 0) + moved[kind]
         if (n >= 50 and m < 0.9 * n) or (n >= 10 and m < 0.5 * n):
             found.append(f"{m:,} places of the kind {kind}, and {n:,} before")
     return found
 
 
+def without_pictures(path):
+    """The size of the articles' file without its pictures. They come later than the articles, and then take the most room."""
+    has = rows(path, "SELECT 1 FROM sqlite_master WHERE name='picture'")
+    return os.path.getsize(path) - (int(rows(path, "SELECT total(length(data)) FROM picture")[0][0]) if has else 0)
+
+
+def not_about(places):
+    """The entries that pictures.py takes the articles away from, because they aren't about the place that names them."""
+    import data
+    import pictures
+    path = data.at("pictures.sqlite")
+    if not os.path.exists(places) or not os.path.exists(path):
+        return set()
+    with pictures.store(path) as db:
+        return pictures.not_about(db, pictures.places_of(places))
+
+
 def compare_articles(new, old):
-    query = "SELECT lang, count(*) FROM article GROUP BY lang"
-    a, b = dict(rows(old, query)), dict(rows(new, query))
-    found = [f"{b.get(lang, 0):,} articles in {lang}, and {n:,} before" for lang, n in sorted(a.items()) if n >= 10 and b.get(lang, 0) < 0.9 * n]
+    def count(path, without=()):
+        return collections.Counter(lang for lang, id in rows(path, "SELECT lang, wikidata FROM article") if id not in without)
+
+    a, b = count(old), count(new)
+    fewer = lambda: [lang for lang, n in sorted(a.items()) if n >= 10 and b[lang] < 0.9 * n]
+    if fewer():  # A person whom a street is named after isn't missed
+        a = count(old, not_about(os.path.join(os.path.dirname(new), FILES["places"])))
+    found = [f"{b[lang]:,} articles in {lang}, and {a[lang]:,} before" for lang in fewer()]
     # Older maps have no pictures
     a, b = (rows(f, "SELECT count(*) FROM picture")[0][0] if rows(f, "SELECT 1 FROM sqlite_master WHERE name='picture'") else 0 for f in (old, new))
     return found + ([f"{b:,} pictures, and {a:,} before"] if a >= 10 and b < 0.8 * a else [])
@@ -158,6 +185,12 @@ def compare_trails(new, old):
     a, b = dict(rows(old, query)), dict(rows(new, query))
     return [f"{b.get(kind, 0):,} trails of the kind {kind}, and {n:,} before" for kind, n in sorted(a.items())
             if (n >= 50 and b.get(kind, 0) < 0.9 * n) or (n >= 10 and b.get(kind, 0) < 0.5 * n)]
+
+
+def compare_railways(new, old):
+    query = "SELECT mode, count(*) FROM line GROUP BY mode"
+    a, b = dict(rows(old, query)), dict(rows(new, query))
+    return [f"{b.get(mode, 0)} {mode} lines, and {n} before" for mode, n in sorted(a.items()) if b.get(mode, 0) < 0.8 * n]
 
 
 def compare_tiles(new, old):
@@ -214,11 +247,15 @@ def driven(tar, trips):
     for way in ("pedestrian", "bicycle", "auto"):
         found[way] = []
         for (_, a, b), (_, c, d) in trips:
-            try:
-                r = actor.route({"locations": [{"lat": a, "lon": b}, {"lat": c, "lon": d}], "costing": way})
-                found[way].append((r if isinstance(r, dict) else json.loads(r))["trip"]["summary"]["time"] / 60)
-            except RuntimeError:
-                found[way].append(None)
+            found[way].append(None)
+            # Like the app, which drives to another street where a car can't reach the closest one
+            for more in ({}, {"radius": 100}, {"radius": 200}) if way == "auto" else ({},):
+                try:
+                    r = actor.route({"locations": [{"lat": a, "lon": b, **more}, {"lat": c, "lon": d, **more}], "costing": way})
+                    found[way][-1] = (r if isinstance(r, dict) else json.loads(r))["trip"]["summary"]["time"] / 60
+                    break
+                except RuntimeError:
+                    pass
     return found
 
 
@@ -362,14 +399,32 @@ def compare_app(new, old, tool, today, expected=(), like=()):
 # All of it
 
 def first_roads(new):
-    """Without an older map to compare with, most trips need a way."""
-    found, trips = [], pairs(towns(new))
+    """Without an older map to compare with, most trips need a way. The few without one are worth knowing."""
+    problems, notes, trips = [], [], pairs(towns(new))
     if not trips:
-        return found
+        return problems, notes
     for way, minutes in drive(os.path.join(new, FILES["directions"]), trips).items():
-        lost = sum(m is None for m in minutes)
-        if lost > 0.25 * len(trips):  # Islands have some
-            found.append(f"{lost} of {len(trips)} test trips have no way for a {way}")
+        lost = [f"{a[0]} to {b[0]}" for (a, b), m in zip(trips, minutes) if m is None]
+        if lost:  # Islands have some
+            (problems if len(lost) > 0.25 * len(trips) else notes).append(f"{len(lost)} of {len(trips)} test trips have no way for a {way}, such as {', '.join(lost[:3])}")
+    return problems, notes
+
+
+def borders(info, others):
+    """The main roads that only one of two neighbors has at their border, so that long drives end there. `info` is a map's
+    manifest, and `others` has those of other maps by their ID, all from the same days."""
+    import crossings
+    main, found = {crossings.ROADS.index(r) for r in crossings.MAIN - {"ferry"}}, []  # Two maps may cut a ferry's way apart at sea
+    points = lambda a, b: [p for p in (a.get("crossings") or {}).get("points", []) if p[0] == b["id"] and p[1] in main]
+    apart = lambda p, q: math.hypot(p[3] - q[3], (p[4] - q[4]) * math.cos(math.radians(p[3]))) * 111_200
+    for id, other in others.items():
+        if id == info["id"]:
+            continue
+        mine, theirs = points(info, other), points(other, info)
+        for a, b, here, there in ((mine, theirs, info, other), (theirs, mine, other, info)):
+            lost = [p for p in a if not any(apart(p, q) < SAME_PLACE for q in b)]
+            if lost:
+                found.append(f"{len(lost)} main road{'s' if len(lost) > 1 else ''} from {here['name']} into {there['name']} {'are' if len(lost) > 1 else 'is'} only in {here['name']}'s map, such as the {crossings.ROADS[lost[0][1]]} at {lost[0][3]:.5f}, {lost[0][4]:.5f}")
     return found
 
 
@@ -380,8 +435,8 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     info = json.load(open(os.path.join(new, "manifest.json")))
     before = json.load(open(os.path.join(old, "manifest.json"))) if old else None
     path = lambda folder, part: os.path.join(folder, FILES[part])
-    # Older maps have no trails and no articles
-    has = {"timetable": lambda i: i["timetables"], "trails": lambda i: "trails" in i["sizes"], "articles": lambda i: "articles" in i["sizes"]}
+    # Older maps have no trails, no railways and no articles
+    has = {"timetable": lambda i: i["timetables"], "trails": lambda i: "trails" in i["sizes"], "railways": lambda i: "railways" in i["sizes"], "articles": lambda i: "articles" in i["sizes"]}
     parts = [p for p in FILES if p not in has or has[p](info) or (before and has[p](before))]
     missing = [p for p in parts if not os.path.exists(path(new, p))]
     if missing:
@@ -405,15 +460,18 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
     elif "directions" in info["sizes"] and "articles" not in info["sizes"]:
         notes.append("it has no articles")
     if not before and "directions" in info["sizes"]:
-        problems += first_roads(new)
+        found = first_roads(new)
+        problems += found[0]
+        notes += found[1]
     for p in old_parts:
         if p == "timetable":
             continue  # It gets smaller each day until the operators publish more
-        a, b = os.path.getsize(path(old, p)), os.path.getsize(path(new, p))
-        if not SHRINK <= b / a <= GROW:
+        a, b = (without_pictures(path(f, p)) if p == "articles" else os.path.getsize(path(f, p)) for f in (old, new))
+        # A few lines take so little room that one more is a large part of it
+        if p != "railways" and not SHRINK <= b / a <= GROW:
             problems.append(f"{NAMES[p]}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
         try:
-            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "trails": compare_trails, "articles": compare_articles}[p](path(new, p), path(old, p))
+            problems += {"map": compare_tiles, "directions": compare_squares, "places": compare_places, "trails": compare_trails, "railways": compare_railways, "articles": compare_articles}[p](path(new, p), path(old, p))
             if p == "directions":
                 problems += compare_roads(path(new, p), path(old, p), pairs(towns(old)))
         except (sqlite3.Error, tarfile.TarError) as e:
@@ -422,6 +480,20 @@ def check(new, old, tool=None, today=None, expected=(), like=()):
         more = compare_app(new, old, tool or packcheck(), today, expected, like)
         problems += more[0]
         notes += more[1]
+    return problems, notes
+
+
+def check_articles(new, old):
+    """The same for a map with only new articles and pictures. Each folder has the manifest and the articles, if any."""
+    path, before = os.path.join(new, FILES["articles"]), os.path.join(old, FILES["articles"])
+    if not os.path.exists(path):
+        return [f"{NAMES['articles']}: missing"], []
+    problems, notes = read_articles(path)
+    if os.path.exists(before):
+        a, b = without_pictures(before), without_pictures(path)
+        if not SHRINK <= b / a <= GROW:
+            problems.append(f"{NAMES['articles']}: {b / 1e6:.1f} MB, and {a / 1e6:.1f} MB before")
+        problems += compare_articles(path, before)
     return problems, notes
 
 

@@ -14,10 +14,15 @@ struct MapView: UIViewRepresentable {
     let camera: CameraMove
     /// What covers the map at its edges.
     let insets: UIEdgeInsets
+    /// What covers it next to a place's card.
+    let cardInsets: UIEdgeInsets
     let follows: Bool
     let isGuiding: Bool
     /// Without places and house numbers, so that a route stands out.
     let isPlain: Bool
+    /// With the other lines of the public transport layer pale, so that one stands out.
+    let isFaded: Bool
+    let showsBusLines: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(model) }
 
@@ -43,13 +48,13 @@ struct MapView: UIViewRepresentable {
 
     func updateUIView(_ map: MLNMapView, context: Context) {
         let c = context.coordinator
-        c.insets = insets
+        (c.insets, c.cardInsets) = (insets, cardInsets)
         map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
         map.compassView.isHidden = isGuiding
         let shows = !follows && model.location.fix != nil
         if map.showsUserLocation != shows { map.showsUserLocation = shows }
         c.use(maps)
-        c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain)
+        c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain, isFaded: isFaded, showsBusLines: showsBusLines)
         c.move(camera)
     }
 
@@ -57,10 +62,10 @@ struct MapView: UIViewRepresentable {
     final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
         private let model: AppModel
         private weak var map: MLNMapView?
-        var insets = UIEdgeInsets.zero
+        var insets = UIEdgeInsets.zero, cardInsets = UIEdgeInsets.zero
         private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
         private var shownOverlays: Set<Overlay>?
-        private var isPlain = false
+        private var isPlain = false, isFaded = false, showsBusLines = false
         private var lastMove = -1
         private var waiting: CameraMove?
         private var maps: Int?
@@ -88,10 +93,13 @@ struct MapView: UIViewRepresentable {
             self.maps = maps
         }
 
-        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool) {
+        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool, isFaded: Bool, showsBusLines: Bool) {
             let changedMarks = marks != self.marks, changedLines = lines != self.lines
             (self.marks, self.lines, self.overlays) = (marks, lines, overlays)
-            if isPlain != self.isPlain { self.isPlain = isPlain; shownOverlays = nil }
+            if (isPlain, isFaded, showsBusLines) != (self.isPlain, self.isFaded, self.showsBusLines) {
+                (self.isPlain, self.isFaded, self.showsBusLines) = (isPlain, isFaded, showsBusLines)
+                shownOverlays = nil
+            }
             guard let style = map?.style else { return }
             if changedMarks { draw(marks, in: style) }
             if changedLines { draw(lines, in: style) }
@@ -111,11 +119,13 @@ struct MapView: UIViewRepresentable {
                 return MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
             }
             (style.source(withIdentifier: "map-edges") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: edges)
-            // A detailed map has its own names of towns
+            // A detailed map has its own names
             guard !polygons.isEmpty else { return }
             let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
-            let isTown: [Any] = ["==", ["get", "t"], "city"]
-            (style.layer(withIdentifier: "world-town") as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", isTown, ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]])
+            let outside: [Any] = ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]
+            for (id, kind) in [("world-town", "city"), ("world-peak-outside", "peak"), ("world-lake-name-outside", "lake-name")] {
+                (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", ["==", ["get", "t"], kind], ["has", "name"], outside])
+            }
         }
 
         /// The lines around all maps together. Neighbors have the same points along their border, where nothing ends.
@@ -135,7 +145,9 @@ struct MapView: UIViewRepresentable {
             let shapes = marks.map { m in
                 let f = MLNPointFeature()
                 f.coordinate = m.place.coordinate.location
-                f.attributes = ["icon": m.icon, "name": m.name, "at": m.isPin ? "bottom" : "center", "order": m.order, "id": m.place.id]
+                // A new place looks like the map's own ones
+                let at = m.icon.hasPrefix("poi-") ? "place" : m.isPin ? "bottom" : "center"
+                f.attributes = ["icon": m.icon, "name": m.name, "at": at, "group": m.place.kind.group, "order": m.order, "id": m.place.id]
                 return f
             }
             (style.source(withIdentifier: "marks") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
@@ -157,7 +169,28 @@ struct MapView: UIViewRepresentable {
             for layer in style.layers where layer.identifier.hasPrefix("overlay-") {
                 layer.isVisible = overlays.contains { layer.identifier.hasPrefix("overlay-\($0.rawValue)-") }
             }
-            for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain }
+            let hasLines = overlays.contains(.transit)
+            if !showsBusLines || isFaded { style.layer(withIdentifier: "overlay-transit-bus")?.isVisible = false }
+            // The names and signs of the other lines would be above the one that the person chose
+            for id in ["overlay-transit-badge", "overlay-transit-ferry-name", "overlay-transit-entrance", "overlay-transit-station-points", "overlay-transit-points"] where isFaded { style.layer(withIdentifier: id)?.isVisible = false }
+            // So they're pale then, and the map below them stays as clear as without the layer: people look where the line goes
+            // Once hidden, the light cover would only come back when the map moves, so it's always there, without color
+            let wash = style.layer(withIdentifier: "overlay-transit-wash") as? MLNBackgroundStyleLayer
+            wash?.isVisible = true
+            wash?.backgroundOpacity = NSExpression(forConstantValue: hasLines && !isFaded ? 0.45 : 0)
+            for (id, usual) in [("rail", 0.8), ("ferry", 0.9), ("regional-case", 1), ("regional", 1), ("case", 1), ("line", 1), ("link", 1)] {
+                let layer = style.layer(withIdentifier: "overlay-transit-" + id) as? MLNLineStyleLayer
+                layer?.lineOpacity = NSExpression(forConstantValue: isFaded ? 0.3 : usual)
+                // The round ends of a line's short pieces lie on each other, which shows as dark dots in a pale one. The links are dots
+                if !["link", "rail", "ferry"].contains(id) { layer?.lineCap = NSExpression(forConstantValue: isFaded ? "butt" : "round") }
+            }
+            for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
+            // Names of parts of a town look like those of the line's stops
+            for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
+            style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
+            style.layer(withIdentifier: "without-transit-ferry")?.isVisible = !hasLines
+            // Between the lines, cafés and shops only have room up close
+            style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10
             // Next to its street, a name leaves the route in one piece
             for id in ["street-name", "path-name"] {
                 (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.textOffset = NSExpression(forConstantValue: NSValue(cgVector: CGVector(dx: 0, dy: isPlain ? 1.25 : 0)))
@@ -195,6 +228,11 @@ struct MapView: UIViewRepresentable {
             switch move.kind {
             case .none: break
             case .go(let c, let zoom): go(c, zoom: zoom ?? max(map.zoomLevel, 15.5), seconds: 0.5, insets: insets)
+            case .uncover(let c):
+                let free = map.bounds.inset(by: cardInsets), by = Self.shift(map.convert(c.location, toPointTo: map), to: free, in: map.bounds)
+                guard by != .zero else { return }
+                let middle = map.convert(CGPoint(x: free.midX - by.dx, y: free.midY - by.dy), toCoordinateFrom: map)
+                go(Coordinate(middle), zoom: map.zoomLevel, heading: map.direction, pitch: map.camera.pitch, seconds: 0.3, insets: cardInsets)
             case .show(let points, let maxZoom):
                 guard let box = Box(points) else { return }
                 // Not under the buttons
@@ -204,9 +242,8 @@ struct MapView: UIViewRepresentable {
                 let y = { (lat: Double) in log(tan(.pi / 4 + lat * .pi / 360)) / (2 * .pi) }
                 let zoom = min(log2(width / 512 / max(1e-9, (box.east - box.west) / 360)), log2(height / 512 / max(1e-9, y(box.north) - y(box.south))))
                 go(box.center, zoom: min(maxZoom, zoom), seconds: 0.6, insets: insets)
-            case .ride(let c, let heading, let zoom, let pitch, let seconds):
-                // The person is below the middle, to see more of what's ahead
-                let puck = Self.puck(in: size, insets)
+            case .ride(let c, let heading, let zoom, let pitch, let down, let seconds):
+                let puck = Self.puck(in: size, insets, down: down)
                 let below = 2 * puck.y - size.height
                 let around = UIEdgeInsets(top: max(0, below), left: insets.left, bottom: max(0, -below), right: insets.right)
                 go(c, zoom: zoom, heading: heading, pitch: pitch, seconds: seconds, timing: .linear, insets: around)
@@ -214,9 +251,22 @@ struct MapView: UIViewRepresentable {
             }
         }
 
+        /// How far a point has to move to be seen: not at all in the free part of the map, and to its middle from outside the map.
+        static func shift(_ p: CGPoint, to free: CGRect, in map: CGRect) -> CGVector {
+            guard map.contains(p) else { return CGVector(dx: free.midX - p.x, dy: free.midY - p.y) }
+            // The map's copyright line is there too, right above the card
+            let y = min(p.y, free.maxY - 48)
+            // The map's buttons are on the right, above the card
+            let right = y > free.maxY - 220 ? free.maxX - 72 : free.maxX
+            // On an iPad, the panel is on the left, and would cut off half of a pin at its edge
+            let left = free.minX > map.minX ? free.minX + 12 : map.minX
+            return CGVector(dx: max(left, min(right, p.x)) - p.x, dy: y - p.y)
+        }
+
         /// Where the person is on screen while the map follows them.
-        static func puck(in size: CGSize, _ insets: UIEdgeInsets) -> CGPoint {
-            CGPoint(x: insets.left + (size.width - insets.left - insets.right) / 2, y: insets.top + (size.height - insets.top - insets.bottom) * 0.72)
+        /// - Parameter down: how far down the free part of the map, from 0 to 1.
+        static func puck(in size: CGSize, _ insets: UIEdgeInsets, down: Double) -> CGPoint {
+            CGPoint(x: insets.left + (size.width - insets.left - insets.right) / 2, y: insets.top + (size.height - insets.top - insets.bottom) * down)
         }
 
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
@@ -243,9 +293,9 @@ struct MapView: UIViewRepresentable {
             guard let map, tap.state == .ended else { return }
             let at = tap.location(in: map), around = CGRect(x: at.x - 18, y: at.y - 18, width: 36, height: 36)
             // A pin's body is above the point it stands for
-            let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots"]).compactMap { $0.attribute(forKey: "id") as? String }
+            let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots", "mark-places"]).compactMap { $0.attribute(forKey: "id") as? String }
             if let mark = marks.first(where: { hit.contains($0.place.id) }) { model.tapped(mark.place); return }
-            let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
+            let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0 == "without-transit-stations" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
             let features = map.visibleFeatures(in: around, styleLayerIdentifiers: ids).sorted { distance($0, at, map) < distance($1, at, map) }
             for f in features {
                 if let place = model.place(osm: f.attribute(forKey: "osm") as? String, name: f.attribute(forKey: "name") as? String, near: Coordinate(f.coordinate)) {
@@ -253,8 +303,14 @@ struct MapView: UIViewRepresentable {
                     return
                 }
             }
-            let c = Coordinate(map.convert(at, toCoordinateFrom: map))
-            model.tapped(at: c, within: 18 * map.metersPerPoint(atLatitude: c.lat), zoom: map.zoomLevel)
+            let c = Coordinate(map.convert(at, toCoordinateFrom: map)), close = CGRect(x: at.x - 12, y: at.y - 12, width: 24, height: 24)
+            func lineIDs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
+            // The regional trains are below the others, where nobody sees them
+            let local = lineIDs(in: "overlay-transit-line"), lines = local.isEmpty ? lineIDs(in: "overlay-transit-regional") : local
+            func signs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "refs") as? String } }
+            let buses = signs(in: "overlay-transit-bus"), boats = signs(in: "overlay-transit-ferry")
+            let within = 18 * map.metersPerPoint(atLatitude: c.lat)
+            if lines.isEmpty, buses.isEmpty, boats.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, boats: boats, at: c, within: within, zoom: map.zoomLevel) }
         }
 
         private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {

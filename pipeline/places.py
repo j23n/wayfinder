@@ -102,7 +102,7 @@ def kind_of(tags):
 
 # A place that people only look for by its kind doesn't need a name. The rest does.
 NAMELESS_OK = {"toilets", "water_point", "atm", "bike_parking", "car_parking", "charging", "picnic", "playground",
-               "viewpoint", "post_box", "recycling", "bike_hire", "taxi", "swimming", "laundry", "fuel", "bakery",
+               "viewpoint", "post_box", "recycling", "bike_hire", "taxi", "water_taxi", "swimming", "laundry", "fuel", "bakery",
                "pharmacy", "market", "luggage", "spring", "climbing", "bike_repair"}
 
 
@@ -285,7 +285,7 @@ def build(osm_path, area, out_path):
             db.execute("INSERT INTO number VALUES(?,?,?,?)", (sid, one.strip().lower(), lat, lon))
             kept += 1
     db.executescript("""
-        CREATE INDEX place_kind ON place(kind);
+        CREATE INDEX place_kind ON place(kind, lat, lon);
         CREATE INDEX place_osm ON place(osm) WHERE osm<>'';
         CREATE INDEX number_street ON number(street, number);
         INSERT INTO place_fts(place_fts) VALUES('optimize');

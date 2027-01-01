@@ -10,6 +10,8 @@ final class Settings {
     var isVoiceOn: Bool { didSet { defaults.set(isVoiceOn, forKey: "voice") } }
     var options: RouteOptions { didSet { defaults.set(try? JSONEncoder().encode(options), forKey: "routeOptions") } }
     var overlays: Set<Overlay> { didSet { defaults.set(overlays.map(\.rawValue).sorted(), forKey: "overlays") } }
+    /// Whether the public transport layer also has the buses' lines. There are so many that they cover the map.
+    var showsBusLines: Bool { didSet { defaults.set(showsBusLines, forKey: "busLines") } }
     /// Which lists' pins are on the map.
     var shownLists: ShownLists {
         didSet {
@@ -37,6 +39,7 @@ final class Settings {
         isVoiceOn = defaults.object(forKey: "voice") as? Bool ?? true
         options = defaults.data(forKey: "routeOptions").flatMap { try? JSONDecoder().decode(RouteOptions.self, from: $0) } ?? RouteOptions()
         overlays = Set((defaults.stringArray(forKey: "overlays") ?? []).compactMap(Overlay.init))
+        showsBusLines = defaults.bool(forKey: "busLines")
         shownLists = ShownLists(isOn: defaults.object(forKey: "showsSaved") as? Bool ?? true, hidden: Set(defaults.stringArray(forKey: "hiddenLists") ?? []))
         usesMobileData = defaults.bool(forKey: "mobileData")
         reviewsOnMangrove = defaults.object(forKey: "reviewsOnMangrove") as? Bool ?? true
@@ -67,7 +70,7 @@ enum Overlay: String, CaseIterable, Identifiable {
         switch self {
         case .hiking: "Marked trails, how hard they are, contour lines"
         case .cycling: "Marked routes, cycle paths, mountain bike trails"
-        case .transit: "Lines, stations, bus stops"
+        case .transit: "Metro, trams, trains, boats and stops"
         case .parking: "Car parks, charging stations"
         case .amenities: "Public toilets, drinking water"
         }

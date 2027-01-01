@@ -21,10 +21,12 @@ struct MapTile {
 
     var layers: [Layer] = []
 
-    init?(_ data: Data) {
+    /// - Parameter only: the layers that count, by their names, or nil for all.
+    init?(_ data: Data, only: Set<String>? = nil) {
         guard let fields = Self.fields(of: [UInt8](data)) else { return nil }
         for f in fields where f.number == 3 {
             guard let inside = Self.fields(of: f.bytes) else { return nil }
+            if let only, let name = inside.first(where: { $0.number == 1 })?.bytes, !only.contains(String(decoding: name, as: UTF8.self)) { continue }
             var layer = Layer()
             for g in inside {
                 switch g.number {
@@ -85,6 +87,41 @@ struct MapTile {
     }
 
     // MARK: Protocol buffers
+
+    /// A key's value, as a field with the number of its type.
+    fileprivate static func value(_ bytes: [UInt8]) -> (text: String?, number: Int?) {
+        guard let f = fields(of: bytes)?.first else { return (nil, nil) }
+        return switch f.number {
+        case 1: (String(decoding: f.bytes, as: UTF8.self), nil)
+        // A double and a float, whose whole numbers can be read exactly
+        case 3: (nil, f.whole.count == 9 ? Int(exactly: Double(bitPattern: f.whole.dropFirst().reversed().reduce(0) { $0 << 8 | UInt64($1) })) : nil)
+        case 2: (nil, f.whole.count == 5 ? Int(exactly: Float(bitPattern: f.whole.dropFirst().reversed().reduce(0) { $0 << 8 | UInt32($1) })) : nil)
+        case 6: (nil, f.value & 1 == 1 ? -(f.value >> 1) - 1 : f.value >> 1)
+        default: (nil, f.value)
+        }
+    }
+
+    /// A feature's lines, or the edges of its areas, in the layer's units.
+    fileprivate static func lines(in rest: [UInt8]) -> [[(x: Int, y: Int)]] {
+        guard let geometry = fields(of: rest)?.first(where: { $0.number == 4 }), let all = numbers(in: geometry.bytes) else { return [] }
+        var out: [[(x: Int, y: Int)]] = [], x = 0, y = 0, i = 0
+        func step(_ v: Int) -> Int { v & 1 == 1 ? -(v >> 1) - 1 : v >> 1 }
+        while i < all.count {
+            let command = all[i] & 7, count = all[i] >> 3
+            i += 1
+            if command == 7 {
+                if let last = out.indices.last, let first = out[last].first { out[last].append(first) }
+                continue
+            }
+            for _ in 0 ..< max(0, count) {
+                guard i + 1 < all.count else { return out }
+                (x, y) = (x &+ step(all[i]), y &+ step(all[i + 1]))
+                i += 2
+                if command == 1 { out.append([(x, y)]) } else if !out.isEmpty { out[out.count - 1].append((x, y)) }
+            }
+        }
+        return out
+    }
 
     private struct Field {
         var number: Int
@@ -163,6 +200,30 @@ struct MapTile {
     }
 }
 
+extension MapTile.Layer {
+    /// What a feature says in words.
+    func texts(of feature: MapTile.Feature) -> [String: String] {
+        var out: [String: String] = [:]
+        for i in stride(from: 0, to: feature.tags.count - 1, by: 2) {
+            guard keys.indices.contains(feature.tags[i]), values.indices.contains(feature.tags[i + 1]), let text = MapTile.value(values[feature.tags[i + 1]]).text else { continue }
+            out[String(decoding: keys[feature.tags[i]], as: UTF8.self)] = text
+        }
+        return out
+    }
+
+    /// A feature's whole number under a key.
+    func number(_ key: String, of feature: MapTile.Feature) -> Int? {
+        for i in stride(from: 0, to: feature.tags.count - 1, by: 2) where keys.indices.contains(feature.tags[i]) && keys[feature.tags[i]] == Array(key.utf8) {
+            return values.indices.contains(feature.tags[i + 1]) ? MapTile.value(values[feature.tags[i + 1]]).number : nil
+        }
+        return nil
+    }
+}
+
+extension MapTile.Feature {
+    var lines: [[(x: Int, y: Int)]] { MapTile.lines(in: rest) }
+}
+
 extension [Pack] {
     /// The tile that these maps have together, or nil when none has anything there.
     public func tile(z: Int, x: Int, y: Int) -> Data? {
@@ -173,13 +234,13 @@ extension [Pack] {
     }
 }
 
-/// The land in steps of height, for the world around the maps.
-public final class Heights: Sendable {
+/// The tiles of the world around the maps: land and sea in steps of height, forests, sand, ice, roads and borders.
+public final class WorldTiles: Sendable {
     private let tiles: Database
 
     public init(file: URL) throws { tiles = try Database(readOnly: file) }
 
-    /// A tile, unpacked, or nil when all of it is below the first step.
+    /// A tile, unpacked, or nil when it has none of these.
     public func tile(z: Int, x: Int, y: Int) -> Data? {
         let found = try? tiles.rows("SELECT tile_data FROM tiles WHERE zoom_level=? AND tile_column=? AND tile_row=?", [.int(z), .int(x), .int((1 << z) - 1 - y)]) { $0.bytes(0) }
         return found?.first.flatMap { Data($0).unpacked() }

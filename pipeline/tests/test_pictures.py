@@ -8,11 +8,13 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import urllib.parse
 from importlib.util import find_spec
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import articles
+import check
 import pictures
 
 TODAY = datetime.date(2027, 1, 1)
@@ -27,7 +29,7 @@ class Commons:
     """Stands in for Wikidata and Wikimedia Commons."""
 
     def __init__(self, entries, licenses):
-        self.entries, self.licenses, self.asked, self.loaded = entries, licenses, [], []
+        self.entries, self.licenses, self.asked, self.loaded, self.changed = entries, licenses, [], [], "2020-05-01"
 
     def ask(self, params):
         ids = params["ids"].split("|")
@@ -39,7 +41,7 @@ class Commons:
         if "titles" not in query:
             self.loaded.append(url)
             return picture()
-        pages = [{"title": t, "imageinfo": [{"thumburl": "https://upload.example/" + t[5:], "descriptionurl": "https://commons.example/" + t,
+        pages = [{"title": t, "imageinfo": [{"thumburl": "https://upload.example/" + t[5:], "descriptionurl": "https://commons.example/" + t, "timestamp": self.changed + "T10:00:00Z",
                   "extmetadata": {"Artist": {"value": '<a href="//x">Ada &amp; Bo</a>'}, "LicenseShortName": {"value": self.licenses[t[5:]]}, "LicenseUrl": {"value": "//cc.example/by"}}}]}
                  for t in query["titles"][0].split("|")]
         return json.dumps({"query": {"pages": pages}}).encode()
@@ -120,6 +122,20 @@ class PicturesTests(unittest.TestCase):
         self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("CC BY-SA 3.0")), {})
         self.assertEqual(pictures.details({"A.jpg"}, lambda _: answer("Public domain"))["A.jpg"]["author"], "unknown author")
 
+    def test_takes_the_next_smaller_version_of_a_narrow_file(self):
+        widths, asked = {"Wide.jpg": 4000, "Narrow.jpg": 700, "Tiny.jpg": 300}, []
+
+        def answer(url):
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            width, names = int(query["iiurlwidth"][0]), [t[5:] for t in query["titles"][0].split("|")]
+            asked.append((width, names))
+            at = lambda n: f"https://upload.example/thumb/{n}/{width}px-{n}" if widths[n] > width else f"https://upload.example/{n}"
+            return json.dumps({"query": {"pages": [{"title": "File:" + n, "imageinfo": [{"thumburl": at(n), "descriptionurl": "y", "extmetadata": {"LicenseShortName": {"value": "CC0"}}}]} for n in names]}}).encode()
+
+        found = {n: x["url"].split("example/")[1] for n, x in pictures.details(widths, answer).items()}
+        self.assertEqual(found, {"Wide.jpg": "thumb/Wide.jpg/960px-Wide.jpg", "Narrow.jpg": "thumb/Narrow.jpg/500px-Narrow.jpg", "Tiny.jpg": "Tiny.jpg"})
+        self.assertEqual(asked, [(960, ["Narrow.jpg", "Tiny.jpg", "Wide.jpg"]), (500, ["Narrow.jpg", "Tiny.jpg"])])
+
     def test_takes_free_licenses_only(self):
         for name in ("CC BY-SA 4.0", "CC BY 2.0", "CC-BY-SA-3.0", "CC0", "Public domain", "CC BY-SA 3.0 de"):
             self.assertTrue(pictures.FREE.match(name), name)
@@ -132,6 +148,9 @@ class PicturesTests(unittest.TestCase):
         commons = Commons({"Q1": claims("Old walls.jpg", **HERE), "Q2": claims("Writer.jpg", P569=[{}]), "Q3": claims("Hall.jpg", **HERE), "Q4": claims(**HERE)},
                           {"Old walls.jpg": "CC BY-SA 4.0", "Hall.jpg": "CC BY-NC 4.0"})
         get = lambda today=TODAY, ask=commons.ask: pictures.get(places, self.at("store.sqlite"), today, ask, commons.load, {"Q1": 9, "Q2": 99, "Q3": 8, "Q4": 7, "Q5": 6})
+        # Nobody is asked when only what's there is wanted
+        self.assertEqual(pictures.get(places, self.at("store.sqlite"), TODAY, commons.ask, commons.load, {"Q1": 9}, fetches=False), ({}, set()))
+        self.assertEqual((commons.asked, commons.loaded), ([], []))
         found, wrong = get()
         self.assertEqual((set(found), wrong), ({"Q1"}, {"Q2"}))
         data, *credit = found["Q1"]
@@ -144,10 +163,49 @@ class PicturesTests(unittest.TestCase):
         self.assertEqual(get(TODAY + datetime.timedelta(days=100)), (found, wrong))
         self.assertEqual((commons.asked, commons.loaded), (["Q5"], []))
 
+        # After that, the picture itself only comes again when it changed
+        for days, changed, loaded in ((200, "2020-05-01", 0), (400, "2027-08-01", 1)):
+            commons.changed = changed
+            commons.loaded.clear()
+            self.assertEqual(get(TODAY + datetime.timedelta(days=days)), (found, wrong))
+            self.assertEqual(len(commons.loaded), loaded)
+
         def closed(_):
             raise articles.Failed(0, "no connection")
 
-        self.assertEqual(get(TODAY + datetime.timedelta(days=300), closed), (found, wrong))
+        self.assertEqual(get(TODAY + datetime.timedelta(days=700), closed), (found, wrong))
+
+    @unittest.skipUnless(find_spec("PIL"), "needs pillow")
+    def test_asks_first_about_the_places_that_get_a_picture(self):
+        towns = {f"Q{n}": "village" for n in range(1, 31)}
+        places = self.places(**{id: "place:" + kind for id, kind in towns.items()})
+        # Q1 isn't a village, so that the 21st gets a picture too
+        commons = Commons({id: claims(f"{id}.jpg", **(HERE if id != "Q1" else {"P569": [{}]})) for id in towns}, {f"{id}.jpg": "CC0" for id in towns})
+        views, has = {id: 100 - int(id[1:]) for id in towns}, set(towns) - {"Q3", "Q30"}
+        get = lambda rest: pictures.get(places, self.at("store.sqlite"), TODAY, commons.ask, commons.load, views, has=has, rest=rest)
+        found, wrong = get(False)
+        # And nobody is asked about one without an article
+        self.assertEqual((set(found), wrong, set(commons.asked)), ({f"Q{n}" for n in range(2, 22) if n != 3}, {"Q1"}, {f"Q{n}" for n in range(1, 22) if n != 3}))
+        commons.asked.clear(), commons.loaded.clear()
+        self.assertEqual(get(True), (found, wrong))
+        self.assertEqual((set(commons.asked), commons.loaded), ({f"Q{n}" for n in range(22, 30)}, []))
+
+    def test_misses_no_article_about_who_a_street_is_named_after(self):
+        self.places(**{f"Q{n}": "street" if n < 8 else "church" for n in range(20)})
+        os.mkdir(self.at("old"))
+        for folder, ids in (("old", range(20)), ("", range(8, 20))):
+            with contextlib.closing(sqlite3.connect(os.path.join(self.at(folder), "articles.sqlite"))) as db:
+                db.execute("CREATE TABLE article(wikidata, lang)")
+                db.executemany("INSERT INTO article VALUES(?,'it')", [(f"Q{n}",) for n in ids])
+                db.commit()
+        found = []
+        for people in (8, 2):
+            with unittest.mock.patch.dict(os.environ, WAYFINDER_DATA=self.at(str(people))):
+                with pictures.store() as db:
+                    db.executemany("INSERT INTO entry VALUES(?,'2027-01-01',?,'')", [(f"Q{n}", "P31=Q5" if n < people else "P625") for n in range(20)])
+                    db.commit()
+                found.append(check.compare_articles(self.at("articles.sqlite"), self.at("old/articles.sqlite")))
+        self.assertEqual(found, [[], ["12 articles in it, and 18 before"]])
 
     def test_reads_the_ranks(self):
         import gzip
