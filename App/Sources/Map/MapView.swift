@@ -182,7 +182,7 @@ struct MapView: UIViewRepresentable {
             }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
-            for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
+            for id in ["place-minor", "place-district", "main-districts", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
             // The best known sights and stations, which are there before all others
             for id in ["main", "main-names"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded && !hasLines }
