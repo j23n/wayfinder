@@ -137,6 +137,9 @@ class Articles(unittest.TestCase):
         # A list of books, or a text about the town's writers
         books, writers = listed("Literature", item("A. Author, A book, 1950"), item("B. Author, Another, 1951")), section("Literature", paragraph("A poet was born here."))
         self.assertEqual([p["h"] for p in articles.text_of(article("Gordes", section("Abstract", paragraph("A village.")), books, writers), "en") if "h" in p], ["Literature"])
+        for heading in ("Literature and maps", "Sources and maps", "Literatur und Karte", "Literatur & Karten", "Karten und Literatur", "Literature / maps"):
+            maps = listed(heading, item("A. Author, Alpine Club Guide, ISBN 3-7633-1268-4"), item("Alpine Club map, sheet 3/3"), item("Hiking map, sheet 24"))
+            self.assertEqual([p["p"] for p in articles.text_of(article("Olperer", section("Abstract", paragraph("A peak.")), maps), "en") if "h" not in p], ["A peak."], heading)
 
     def test_starts_after_a_poem(self):
         verse = {"type": "list", "has_parts": [{"type": "list_item", "value": "Surge nel chiaro inverno"}]}
