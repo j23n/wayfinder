@@ -54,7 +54,7 @@ security add-generic-password -s wikimedia-enterprise -a <name> -w
 
 - `.build/articles.sqlite` keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
 - Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
-- A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead.
+- A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead. `make release` needs the sign-in for it, unless `pipeline/release.py --stored-articles` takes what was fetched ahead.
 - The text leaves out tables, pictures, notes, and sections that only list sources.
 - The rules for the text are in `tidy` and `text_of`. They hold for every article, and none is for a single one. After a change to them, `build.py <area> --only articles --stored-articles` builds the file again from what was fetched.
 
