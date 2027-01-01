@@ -124,6 +124,7 @@ final class AppModel {
         location.onFix = { [weak self] in self?.moved($0) }
         // Without any map, the world
         camera = CameraMove(id: 0, kind: area.map { .go($0.info.start.coordinate, zoom: 14.5) } ?? Self.world, animated: false)
+        community.forgetAdditions(on: library.packs)
     }
 
     // MARK: Where the person is and looks
@@ -211,6 +212,7 @@ final class AppModel {
     private func mapsChanged() {
         let same = area.flatMap { library.pack($0.id) }
         area = same
+        community.forgetAdditions(on: library.packs)
         // A new timetable has other numbers for its lines
         stopLines = nil
         stack.removeAll { screen in
@@ -304,12 +306,13 @@ final class AppModel {
             let found = asksForTrails ? trailHits.map(\.trail.place) : shown.map(\.place)
             for (i, place) in found.prefix(25).enumerated().reversed() { out.append(MapMark(place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
-            out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
+            out = additions() + store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
             // The stops of the lines at a bus stop
             if !linesHere.isEmpty { out = Set(linesHere.flatMap { $0.ways.flatMap(\.stops) }.map(\.coordinate)).map { MapMark(.point($0), icon: "stops", isPin: false) } }
+            out += additions(besides: p)
             out += [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
         case .trails, .lines: break
         case .line(let line, let way):
@@ -345,6 +348,12 @@ final class AppModel {
             }
         }
         return out
+    }
+
+    /// The places that the person added. They look like the map's own, because its next update has them.
+    private func additions(besides place: Place? = nil) -> [MapMark] {
+        let open = place.flatMap { community.addition(of: $0)?.id }
+        return community.additions.filter { $0.id != open }.map { MapMark($0.place, icon: "poi-" + $0.place.kindID, name: $0.place.name, isPin: false) }
     }
 
     private func marks(of list: SavedList) -> [MapMark] {
@@ -814,8 +823,14 @@ final class AppModel {
         return hits.isEmpty || trail.ref?.caseInsensitiveCompare(asked) == .orderedSame || (asked.count > 3 && title(of: trail).range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
     }
 
-    /// Adds the places that the person gave a name like this. They come first, but one far away only when that's its whole name.
+    /// Adds what the person added to OpenStreetMap around here and the maps don't have yet, by how far it is, and the places that
+    /// they gave a name like this. Those come first, but one far away only when that's its whole name.
     private func withOwnNames(_ hits: [Hit], asked text: String, onMaps: Bool = false) -> [Hit] {
+        var hits = hits
+        for new in community.additions where new.isCalled(text) {
+            let hit = Hit(place: new.place, distance: origin?.distance(to: new.place.coordinate) ?? 0, why: "")
+            if hit.distance < 50000, !hits.contains(where: { $0.id == hit.id }) { hits.insert(hit, at: hits.firstIndex { $0.distance > hit.distance } ?? hits.endIndex) }
+        }
         let known = store.saved.renamed(matching: text).filter { !onMaps || hasMap(at: $0.place.coordinate) }
         guard !known.isEmpty else { return hits }
         let ids = Set(known.map(\.id)), asked = Words.split(text)

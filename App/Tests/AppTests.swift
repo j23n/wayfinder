@@ -115,6 +115,50 @@ import WayfinderKit
         #expect(community.reviews(of: .point(cafe.coordinate, name: "Café")).isEmpty)
     }
 
+    @Test func showsANewPlaceRightAway() async throws {
+        let m = try model(), bakery = try #require(PlaceType.common.first { $0.id == "shop/bakery" })
+        let new = NewPlace(bakery, at: m.center, values: ["name": "Forno Nuovo"])
+        // Nobody is signed in, so it waits
+        #expect(await m.community.add(new) == .waiting)
+        #expect(m.marks.contains { $0.place.id == new.place.id && $0.icon == "poi-bakery" && !$0.isPin })
+        m.query = "forno nuovo"
+        try await wait { !m.isSearching && !m.hits.isEmpty }
+        #expect(m.hits.contains { $0.id == new.place.id })
+        #expect(m.community.withdraw(new) && m.community.additions.isEmpty && !m.community.withdraw(new))
+    }
+
+    @Test func addsAPlaceToOpenStreetMap() async throws {
+        let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString), configuration = URLSessionConfiguration.ephemeral, secrets = MemorySecrets()
+        configuration.protocolClasses = [FakeOpenStreetMap.self]
+        _ = secrets.write(OpenStreetMap.Session(user: "me", token: "t"), "openstreetmap")
+        let osm = OpenStreetMap(keychain: secrets, web: URLSession(configuration: configuration), version: "1")
+        let community = Community(file: support.appending(path: "community.json"), mangrove: MangroveAccount(keychain: MemorySecrets()), osm: osm)
+        try await wait { community.mapper == "me" }
+        let type = try #require(PlaceType.common.first { $0.id == "amenity/cafe" }), at = Coordinate(lat: 44.5, lon: 11.3)
+        FakeOpenStreetMap.state.withLock { $0 = .init() }
+
+        guard case .sent(let new) = await community.add(NewPlace(type, at: at, values: ["name": "Uno"])) else { Issue.record("not sent"); return }
+        #expect(new.place.id == "n42" && community.additions == [new] && community.addition(of: .point(at)) == new)
+        #expect(FakeOpenStreetMap.state.withLock { $0.calls } == ["GET /api/0.6/map.json", "PUT /api/0.6/changeset/create", "POST /api/0.6/nodes", "PUT /api/0.6/changeset/7/close"])
+
+        // The connection ended before the answer came. The next try finds the place, and doesn't add another
+        FakeOpenStreetMap.state.withLock { $0 = .init(elements: #"{"type":"node","id":43,"user":"me","lat":44.5,"lon":11.3,"tags":{"amenity":"cafe","name":"Due"}}"#) }
+        guard case .sent(let again) = await community.add(NewPlace(type, at: at, values: ["name": "Due"])) else { Issue.record("not sent"); return }
+        #expect(again.place.id == "n43" && FakeOpenStreetMap.state.withLock { $0.calls } == ["GET /api/0.6/map.json"])
+
+        // Someone else was faster
+        FakeOpenStreetMap.state.withLock { $0 = .init(elements: #"{"type":"node","id":44,"user":"you","lat":44.5,"lon":11.3,"tags":{"amenity":"cafe","name":"Tre"}}"#) }
+        guard case .refused = await community.add(NewPlace(type, at: at, values: ["name": "Tre"])) else { Issue.record("not refused"); return }
+        #expect(community.rejected.isEmpty && community.additions.count == 2)
+
+        // Without a connection it waits, and goes out later
+        FakeOpenStreetMap.state.withLock { $0 = .init(isOffline: true) }
+        #expect(await community.add(NewPlace(type, at: at, values: ["name": "Quattro"])) == .waiting)
+        FakeOpenStreetMap.state.withLock { $0 = .init() }
+        await community.send()
+        #expect(community.additions.count == 3 && community.additions.allSatisfy(\.isSent))
+    }
+
     @Test func picturesDontSayWhereTheyWereTaken() async throws {
         let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -785,6 +829,32 @@ private final class FakeMangrove: URLProtocol {
         if url.path() == "/submit" { Self.tokens.withLock { $0.append(String(decoding: body, as: UTF8.self)) } } else if url.host() == "upload.mangrove.reviews" {
             let parts = String(decoding: body, as: UTF8.self).components(separatedBy: "\r\n")
             answer = "[\"" + Data(SHA256.hash(data: Data(parts[4].utf8))).base64URL + "\"]"
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Answers as OpenStreetMap does, so that no test adds a place to the real one.
+private final class FakeOpenStreetMap: URLProtocol {
+    struct State { var elements = ""; var isOffline = false; var calls: [String] = [] }
+    static let state = Mutex(State())
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else { return }
+        let call = "\(request.httpMethod ?? "") \(url.path())"
+        let (elements, isOffline) = Self.state.withLock { $0.calls.append(call); return ($0.elements, $0.isOffline) }
+        if isOffline { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)); return }
+        let answer = switch call {
+        case "GET /api/0.6/map.json": "{\"elements\":[\(elements)]}"
+        case "PUT /api/0.6/changeset/create": "7"
+        case "POST /api/0.6/nodes": "42"
+        default: ""
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(answer.utf8))
