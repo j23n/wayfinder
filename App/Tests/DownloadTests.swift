@@ -308,7 +308,7 @@ import WayfinderKit
 }
 
 /// A host at maps.test that gives out parts of files on this device, as its plan for the test's folder says.
-private final class Host: URLProtocol, @unchecked Sendable {
+private final class Host: URLProtocol {
     enum Answer { case part, refused, broken, silent }
 
     final class Plan: @unchecked Sendable {
