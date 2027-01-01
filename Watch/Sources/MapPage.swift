@@ -14,7 +14,7 @@ struct MapPage: View {
                 HStack(spacing: 8) {
                     Image(systemName: glance.symbol).font(.system(size: 22, weight: .bold)).frame(minWidth: 26)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(glance.main).font(.headline).monospacedDigit().lineLimit(1)
+                        Text(glance.main).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                         Text(glance.title).font(.footnote).lineLimit(2).minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
