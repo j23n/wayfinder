@@ -48,7 +48,7 @@ Format 4 brought both, and a timetable that is downloaded as one file.
 - A place that such a mark stands for has the attribute `dot` in the layer `poi`, so that the app doesn't draw it twice.
 - The layer `transit` still has the metro's, the trams' and the trains' tracks, for apps from before these layers.
 
-In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`.
+In `railways.sqlite`, the table `line` has a row for each line, with its sign `ref`, `mode`, `color` and its JSON. That has the same, the `name` where the sign leaves something out, such as "Roma Viterbo (Urbana)", and `line` with the tracks as polylines, and `ways`, the stops of each branch. A stop is the number of its station, and the latitude and longitude of the line there. The table `station` has the name, the point and the `lines` of each station, and its place's ID in OpenStreetMap as `id`. The table `place` has the IDs of all places that a station stands for, such as a tram stop's two platforms.
 
 ## What gets a page
 

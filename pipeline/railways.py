@@ -578,6 +578,7 @@ def build(map, area, out_path):
         PRAGMA page_size=4096;
         CREATE TABLE line(id TEXT PRIMARY KEY, ref TEXT, mode TEXT, color TEXT, west REAL, south REAL, east REAL, north REAL, data TEXT) WITHOUT ROWID;
         CREATE TABLE station(n INTEGER PRIMARY KEY, id TEXT, name TEXT, lat REAL, lon REAL, lines TEXT);
+        CREATE TABLE place(id TEXT, n INTEGER, PRIMARY KEY(id, n)) WITHOUT ROWID;
     """)
     used, count = set(), defaultdict(int)
     for n, line in enumerate(map.lines):
@@ -599,7 +600,7 @@ def build(map, area, out_path):
         s = map.stations[n]
         x, y = map.round([s["at"]])[0]
         db.execute("INSERT INTO station VALUES(?,?,?,?,?,?)", (n, s["id"], s["name"], y, x, json.dumps(s["lines"])))
-    db.executescript("CREATE INDEX station_id ON station(id);")
+        db.executemany("INSERT INTO place VALUES(?,?)", [(id, n) for id in sorted({*s["ids"], *filter(None, [s["id"]])})])
     db.commit()
     db.execute("VACUUM")
     db.close()

@@ -162,7 +162,8 @@ function way_function()
   local closed = IsClosed()
 
   -- Bus, tram, train, cycle, mountain bike and hiking routes that use this way
-  local refs, mode, order, cycle, mtb, hike, hikes = {}, nil, 9, nil, nil, nil, {}
+  local refs, mode, order, cycle, mtb, hike, hikes = { bus = {}, rail = {} }, nil, 9, nil, nil, nil, {}
+  local hasBus = false
   local MODES = { subway = 1, monorail = 1, light_rail = 2, tram = 2, train = 3, trolleybus = 4, bus = 5 }
   while true do
     local rel = NextRelation()
@@ -178,21 +179,30 @@ function way_function()
       local ref = FindInRelation("ref")
       hikes[#hikes + 1] = { rank = rank, name = ref ~= "" and #ref <= 12 and ref or FindInRelation("name") }
     elseif MODES[r] then
-      if MODES[r] < order then order = MODES[r]; mode = r end
+      local isBus = r == "bus" or r == "trolleybus"
+      local mine = isBus and refs.bus or refs.rail
+      if isBus then hasBus = true elseif MODES[r] < order then order = MODES[r]; mode = r end
       local ref = FindInRelation("ref")
-      if ref ~= "" and #refs < 6 then
+      if ref ~= "" and #mine < 6 then
         local known = false
-        for _, x in ipairs(refs) do if x == ref then known = true end end
-        if not known then refs[#refs + 1] = ref end
+        for _, x in ipairs(mine) do if x == ref then known = true end end
+        if not known then mine[#mine + 1] = ref end
       end
     end
   end
   if mode and (highway ~= "" or railway ~= "") then
     Layer("transit", false)
     -- The layer "railway" has all but the buses' lines. Apps from before it draw them from here, and newer ones leave out "rail"
-    Attribute("mode", (mode == "bus" or mode == "trolleybus") and "bus" or "rail")
-    if #refs > 0 then table.sort(refs); Attribute("refs", table.concat(refs, " ")) end
-    MinZoom(mode == "train" and 9 or (order < 4 and 11 or 12))
+    Attribute("mode", "rail")
+    if #refs.rail > 0 then table.sort(refs.rail); Attribute("refs", table.concat(refs.rail, " ")) end
+    MinZoom(mode == "train" and 9 or 11)
+  end
+  -- A bus can share its lane with a tram
+  if hasBus and (highway ~= "" or railway ~= "") then
+    Layer("transit", false)
+    Attribute("mode", "bus")
+    if #refs.bus > 0 then table.sort(refs.bus); Attribute("refs", table.concat(refs.bus, " ")) end
+    MinZoom(12)
   end
   if cycle and highway ~= "" then
     Layer("cycle", false)

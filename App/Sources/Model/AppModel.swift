@@ -203,6 +203,15 @@ final class AppModel {
     private func mapsChanged() {
         let same = area.flatMap { library.pack($0.id) }
         area = same
+        // A new timetable has other numbers for its lines
+        stopLines = nil
+        stack.removeAll { screen in
+            switch screen {
+            case .line(let line, _): line.map != nil
+            case .lines(let lines): lines.contains { $0.map != nil }
+            default: false
+            }
+        }
         if case .place(let p) = screen, let pack = library.pack(at: p.coordinate) {
             // The map of the place on screen has arrived
             if pack.id != same?.id { open(p) }
@@ -479,27 +488,31 @@ final class AppModel {
 
     /// Finds the buses at a stop for the map.
     func findLines(at place: Place) async {
-        guard place.kindID == "bus_stop", stopLines?.place != place.id, let timetable = library.pack(at: place.coordinate)?.timetable else { return }
-        let c = place.coordinate
-        let found = await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" } }
+        guard place.kindID == "bus_stop", stopLines?.place != place.id, let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return }
+        let c = place.coordinate, id = pack.id
+        let found = await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
         if !Task.isCancelled { stopLines = (place.id, found) }
     }
 
-    /// The person tapped lines on the map: those of the railways by their IDs, and buses by their numbers.
-    func tapped(lines ids: [String], buses: [String], at c: Coordinate) {
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where
+    /// no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
         case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
         }
-        let railways = railways, timetable = library.pack(at: c)?.timetable, before = screen
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
             let found = await Self.off {
                 var seen: Set<String> = []
                 let rails = ids.filter { seen.insert($0).inserted }.compactMap(railways.line)
                 guard rails.isEmpty, !buses.isEmpty else { return rails }
-                return (timetable?.lines(near: c, within: 400) ?? []).filter { buses.contains($0.line.ref) && $0.line.mode == "bus" }.compactMap { $0.line.key.flatMap { timetable?.line($0) } }
+                let near = (timetable?.lines(near: c, within: 400) ?? []).filter { $0.line.mode == "bus" }, known = Set(near.map(\.line.ref))
+                let refs = buses.reduce(into: Set<String>()) { $0.formUnion(TransitLine.refs(in: $1, among: known)) }
+                return near.filter { refs.contains($0.line.ref) }.compactMap { $0.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
             }
-            guard let first = found.first, screen == before else { return }
+            guard screen == before else { return }
+            guard let first = found.first else { tapped(at: c, within: meters, zoom: zoom); return }
             if found.count == 1 { if case .line(let line, _) = screen, line.id == first.id { return } else { open(first, at: c) } } else {
                 if case .lines = screen { stack[stack.count - 1] = .lines(found) } else { stack.append(.lines(found)) }
                 size = .middle
@@ -518,19 +531,19 @@ final class AppModel {
 
     /// Opens the page of a line that leaves from a stop.
     func open(_ next: Timetable.Next, from c: Coordinate) {
-        let railways = railways, timetable = library.pack(at: c)?.timetable, before = screen
+        let railways = railways, pack = library.pack(at: c), before = screen, id = pack?.id ?? "", timetable = pack?.timetable
         Task {
-            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) } }
+            let found = await Self.off { next.railway.flatMap(railways.line) ?? next.line.key.flatMap { timetable?.line($0) }?.from(map: id) }
             if let found, screen == before { open(found, to: next.headsign, at: c) }
         }
     }
 
     /// Opens the page of a line from its sign at a stop. A bus that was found there has only the way through this stop.
     func open(sign line: TransitLine, from c: Coordinate) {
-        guard let key = line.line.key, let timetable = library.pack(at: c)?.timetable else { return open(line, at: c) }
+        guard let key = line.line.key, let id = line.map, let timetable = library.pack(id)?.timetable else { return open(line, at: c) }
         let before = screen
         Task {
-            if let found = await Self.off({ timetable.line(key) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
+            if let found = await Self.off({ timetable.line(key)?.from(map: id) }), screen == before { open(found, to: line.ways.first?.to, at: c) }
         }
     }
 

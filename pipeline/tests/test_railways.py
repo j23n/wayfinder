@@ -151,6 +151,17 @@ class Stations(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_a_stop_with_a_place_for_each_direction(self):
+        w = World().line(1, [up(0, 40)], [("South", at(0)), ("North", at(40))], ref="5", route="tram")
+        w.places = {"n7": ("South", at(0, 12.0502)), "n8": ("South", at(0.6, 12.0498)), "n9": ("Elsewhere", at(20))}
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            path = os.path.join(folder, "railways.sqlite")
+            railways.build(w.map(), {"bbox": [12, 40.9, 12.1, 41.2]}, path)
+            db = sqlite3.connect(path)
+            found = db.execute("SELECT p.id, s.name FROM place p JOIN station s USING(n) ORDER BY 1").fetchall()
+            db.close()
+        self.assertEqual(found, [("n7", "South"), ("n8", "South")])
+
     def test_what_is_written(self):
         w = World().line(1, [up(0, 40)], [("South", at(0)), ("North", at(40))], network="ATAC")
         w.line(2, [up(0, 40, 13)], [("Far", at(0, 13)), ("Away", at(40, 13))], ref="Z")

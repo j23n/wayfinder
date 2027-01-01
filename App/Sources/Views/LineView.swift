@@ -26,7 +26,7 @@ struct LineView: View {
         }
         .task(id: way) {
             service = nil
-            guard let c = stops.first?.coordinate, let timetable = model.library.pack(at: c)?.timetable else { return }
+            guard let c = stops.first?.coordinate, let timetable = (line.map.flatMap { model.library.pack($0) } ?? model.library.pack(at: c))?.timetable else { return }
             let line = line, way = way, zone = model.zone
             let found = await Task.detached { timetable.service(of: line, way: way, at: Date(), in: zone) }.value
             if !Task.isCancelled { service = found }
@@ -58,11 +58,11 @@ struct LineView: View {
 
     /// Two ways are mostly there and back. A line with branches has more.
     @ViewBuilder private var direction: some View {
-        let to = line.ways.indices.contains(way) ? line.ways[way].to : ""
+        let to = line.ways.indices.contains(way) ? line.ways[way].toward : ""
         if line.ways.count == 2 {
             Button { model.show(way: 1 - way) } label: { direction(to, symbol: "arrow.up.arrow.down") }
                 .buttonStyle(.plain)
-                .accessibilityHint("Shows the way to \(line.ways[1 - way].to)")
+                .accessibilityHint("Shows the way to \(line.ways[1 - way].toward)")
         } else if line.ways.count > 2 {
             Menu {
                 ForEach(line.ways.indices, id: \.self) { i in
@@ -75,7 +75,7 @@ struct LineView: View {
         }
     }
 
-    private func name(_ i: Int) -> String { "\(line.ways[i].stops.first?.name ?? "") – \(line.ways[i].to)" }
+    private func name(_ i: Int) -> String { "\(line.ways[i].stops.first?.name ?? "") – \(line.ways[i].toward)" }
 
     private func direction(_ to: String, symbol: String) -> some View {
         HStack {

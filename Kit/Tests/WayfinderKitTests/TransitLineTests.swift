@@ -31,6 +31,8 @@ struct TransitLineTests {
     @Test func findsTheLinesAtAStation() throws {
         let lines = try Self.rome().lines(at: termini, place: "", within: 300)
         #expect(Set(lines.map(\.line.ref)).isSuperset(of: ["A", "B"]))
+        // By its place, wherever that is
+        #expect(try !Self.rome().lines(at: stop, place: "n5216453777").isEmpty)
         #expect(try Self.rome().lines(at: stop, place: "", within: 300).isEmpty)
     }
 
@@ -39,7 +41,34 @@ struct TransitLineTests {
         #expect(line.way(to: "Laurentina", at: nil) == 1 && line.way(to: "REBIBBIA (MB)", at: nil) == 0 && line.way(to: nil, at: nil) == 0 && line.way(to: "Elsewhere", at: nil) == 0)
         // Nobody gets on at the end, so there it's the way back
         #expect(line.way(to: nil, at: line.ways[0].stops[2].coordinate) == 0)
-        #expect(TransitLine.sharedWords("Termini (MA-MB-FS)", "Roma Termini") == 1 && TransitLine.sharedWords("Città", "CITTA") == 1)
+        // The city's name says nothing
+        let city = TransitLine(id: "2", line: line.line, ways: [way("Ovest", "Roma Tiburtina"), way("Est", "Roma Ostiense")])
+        #expect(city.fits("Ostiense FS") == [0, 1] && city.fits("Roma Termini") == [0, 0] && city.fits("ROMA TIBURTINA") == [100, 0])
+        #expect(TransitLine.words("Città (MA)") == TransitLine.words("CITTA"))
+    }
+
+    @Test func opensTheWayFromABranch() {
+        func stops(_ names: [String], lon: Double) -> TransitLine.Way { .init(stops: names.enumerated().map { .init(name: $1, coordinate: Coordinate(lat: 45 + Double($0) / 100, lon: lon)) }) }
+        let a = ["A1", "A2", "A3", "Fork", "Center"], b = ["B1", "B2", "B3", "Fork", "Center"]
+        // Each branch has its way there and back
+        let ways = Timetable.main([stops(a, lon: 11), stops(a.reversed(), lon: 11), stops(b, lon: 12), stops(b.reversed(), lon: 12)])
+        #expect(ways.map(\.to) == ["Center", "A1", "Center", "B1"])
+        let line = TransitLine(id: "1", line: .init(ref: "1", name: "", mode: "bus", color: ""), ways: ways)
+        #expect(line.way(to: "Center", at: ways[2].stops[1].coordinate) == 2)
+        // Without that way, the other branch's goes to the right end at least
+        let less = TransitLine(id: "1", line: line.line, ways: [ways[0], ways[1], ways[3]])
+        #expect(less.way(to: "Center", at: ways[3].stops[3].coordinate) == 0)
+    }
+
+    @Test func aCircleHasTwoDirections() {
+        let there = way("P0", "P1", "P2", "P3", "P4", "P0"), back = TransitLine.Way(stops: there.stops.reversed())
+        #expect(Timetable.main([there, back, there]).count == 2)
+        #expect(there.toward == "P0 via P2" && back.toward == "P0 via P3" && way("A", "B", "C", "D").toward == "D")
+    }
+
+    @Test func readsTheBusesOfAStreet() {
+        #expect(TransitLine.refs(in: "12 64 N 12", among: ["12", "N 12", "4", "64"]) == ["12", "64", "N 12"])
+        #expect(TransitLine.refs(in: "N 12", among: ["12", "N 12"]) == ["N 12"] && TransitLine.refs(in: "X 30", among: ["12"]).isEmpty)
     }
 
     @Test func namesLinesAsTheirSigns() {
@@ -61,7 +90,7 @@ struct TransitLineTests {
             // The way through this stop
             #expect(bus.ways.count == 1 && bus.ways[0].stops.contains { $0.coordinate.distance(to: stop) < 200 } && bus.ways[0].path.count >= bus.ways[0].stops.count)
             let whole = try #require(bus.line.key.flatMap { t.line($0) })
-            #expect(whole.id == bus.id && (1 ... 6).contains(whole.ways.count) && Set(whole.ways.map(\.to)).count == whole.ways.count)
+            #expect(whole.id == bus.id && (1 ... 6).contains(whole.ways.count))
         }
     }
 
@@ -101,6 +130,11 @@ struct TransitLineTests {
         var long = metro
         long.ways[0].stops += (0 ..< 3 * long.ways.map(\.stops.count).max()!).map { .init(name: "\($0)", coordinate: Coordinate(lat: 46, lon: 11)) }
         #expect(t.railway(of: signed.line, among: [long]) == nil)
+        // Metro 1 and tram 1 are two lines
+        let named = ["subway", "tram"].map { TransitLine(id: $0, line: .init(ref: "1", name: "1", mode: $0, color: ""), ways: [way("X", "Y", "Z")]) }
+        #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: named)?.id == "tram")
+        #expect(t.railway(of: .init(ref: "1", name: "", mode: "tram", color: ""), among: [named[0]]) == nil)
+        #expect(t.railway(of: .init(ref: "1", name: "", mode: "train", color: ""), among: [named[0]])?.id == "subway")
         signed.line.ref = "b"
         #expect(t.railway(of: signed.line, among: [other, metro])?.id == "r2")
         signed.line.mode = "bus"

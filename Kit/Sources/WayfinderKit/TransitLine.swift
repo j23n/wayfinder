@@ -19,9 +19,16 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
         /// Empty when the line has only one track for all its ways.
         public var path: [Coordinate] = []
         public var to: String { stops.last?.name ?? "" }
+        /// Its end, and for a circle also a stop on the way, because both directions end at the same one.
+        public var toward: String {
+            guard stops.count > 3, stops.first?.name == stops.last?.name else { return to }
+            return "\(to) via \(stops[stops.count / 3].name)"
+        }
     }
 
     public var id: String
+    /// The map whose timetable it's from. Nil for the map's railways.
+    public var map: String?
     public var line: Journey.Line
     /// Who runs it.
     public var network: String?
@@ -51,21 +58,48 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
         return [ways[way].path]
     }
 
-    /// The way to an end, as a timetable or a sign calls it. Otherwise the first one that stops close to a point.
+    /// The way to an end, as a timetable or a sign calls it, that stops close to a point. Otherwise the first one that stops there.
     public func way(to end: String?, at c: Coordinate?) -> Int {
         let off = ways.map { way in c.map { c in way.stops.dropLast().map { $0.coordinate.distance(to: c) }.min() ?? .infinity } ?? 0 }
         let near = ways.indices.filter { off[$0] < (off.min() ?? 0) + 50 }
-        let words = end.map { end in near.map { ways[$0].to == end ? 100 : Self.sharedWords(ways[$0].to, end) } } ?? []
-        if let most = words.max(), most > 0, let i = words.firstIndex(of: most) { return near[i] }
+        let fits = end.map(fits) ?? ways.map { _ in 0 }
+        // Better the right end on another branch than the other direction
+        for some in [near, Array(ways.indices)] {
+            if let most = some.map({ fits[$0] }).max(), most > 0, let i = some.first(where: { fits[$0] == most }) { return i }
+        }
         return near.first ?? 0
     }
 
-    /// How many words two names of a stop have in common: "Termini (MA-MB-FS)" and "Roma Termini" have one.
-    static func sharedWords(_ a: String, _ b: String) -> Int {
-        func words(_ s: String) -> Set<String> {
-            Set(s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter }.filter { $0.count > 2 }.map(String.init))
+    /// How well a name fits the end of each way: 0 when it's elsewhere. Words that several ends have, such as their city's name, say nothing.
+    func fits(_ end: String) -> [Int] {
+        let words = Self.words(end), ends = ways.map { Self.words($0.to) }
+        let counts = Dictionary(Set(ends).flatMap { $0 }.map { ($0, 1) }, uniquingKeysWith: +)
+        return zip(ways, ends).map { way, theirs in
+            way.to == end || (!words.isEmpty && words == theirs) ? 100 : words.intersection(theirs).count { counts[$0] == 1 }
         }
-        return words(a).intersection(words(b)).count
+    }
+
+    /// The words of a stop's name: "Termini (MA-MB-FS)" and "Roma Termini" share one.
+    static func words(_ name: String) -> Set<String> {
+        Set(name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.filter { $0.count > 2 }.map(String.init))
+    }
+
+    /// Which of some lines are on a street. The map has their signs in one text, with spaces between them, and "N 12" has one itself.
+    public static func refs(in text: String, among known: Set<String>) -> Set<String> {
+        var rest = " " + text + " ", out: Set<String> = []
+        for ref in known.sorted(by: { ($0.count, $0) > ($1.count, $1) }) where !ref.isEmpty {
+            guard let found = rest.range(of: " " + ref + " ") else { continue }
+            rest.replaceSubrange(found, with: "  ")
+            out.insert(ref)
+        }
+        return out
+    }
+
+    /// A line from the timetable of a map, whose numbers mean nothing in another one's.
+    public func from(map: String) -> TransitLine {
+        var out = self
+        (out.map, out.id) = (map, map + "/" + id)
+        return out
     }
 }
 
@@ -122,14 +156,17 @@ public final class RailwayIndex: Sendable {
             })
         }
         // The file has each way once, and the trains also come back
-        let back = ways.map { TransitLine.Way(stops: $0.stops.reversed()) }.filter { way in !ways.contains { $0.stops.first?.name == way.stops.first?.name && $0.to == way.to } }
+        let back = ways.map { TransitLine.Way(stops: $0.stops.reversed()) }.filter { way in !ways.contains { $0.stops.map(\.name) == way.stops.map(\.name) } }
         return TransitLine(id: id, line: Journey.Line(ref: stored.ref, name: stored.name ?? stored.ref, mode: stored.mode, color: stored.color), network: stored.network, ways: ways + back,
                            track: stored.line.map(Polyline.decode))
     }
 
     /// The IDs of the lines at a station: of the place itself, or of the closest one.
     func lines(at c: Coordinate, place: String, within meters: Double) -> [String] {
-        if let own = stations("id=?", [.text(place)]).first { return own.station.lines }
+        // A tram stop can have a place for each direction, and two stops without one of their own can have the same
+        let own = stations("n IN (SELECT n FROM place WHERE id=?)", [.text(place)]).flatMap(\.station.lines)
+        var seen: Set<String> = []
+        if !own.isEmpty { return own.filter { seen.insert($0).inserted } }
         let b = Box(west: c.lon, south: c.lat, east: c.lon, north: c.lat).grown(byMeters: meters)
         let near = stations("lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?", [.real(b.south), .real(b.north), .real(b.west), .real(b.east)]).map(\.station)
         return near.min { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }?.lines ?? []
@@ -198,7 +235,10 @@ extension Timetable {
             let names = way.stops.map(\.name)
             let isKnown = out.contains { other in
                 let others = other.stops.map(\.name)
-                return others.last == names.last || Set(others).isSuperset(of: names) && (others.firstIndex(of: names[0]) ?? 0) <= (others.lastIndex(of: names[names.count - 1]) ?? 0)
+                // Another branch to the same end has many stops of its own. And a circle's two directions have the same ones
+                let at = names.compactMap { others.firstIndex(of: $0) }, steps = zip(at, at.dropFirst()).map { $1 - $0 }
+                guard steps.count(where: { $0 > 0 }) >= steps.count(where: { $0 < 0 }) else { return false }
+                return Double(at.count) >= (others.last == names.last ? 0.7 : 1) * Double(names.count)
             }
             if !isKnown { out.append(way) }
         }
@@ -216,7 +256,10 @@ extension Timetable {
     /// timetable. So where no name is the same, it's the line that has nearly all of its stops.
     func railway(of line: Journey.Line, among railways: [TransitLine]) -> TransitLine? {
         guard line.mode != "bus", line.mode != "ferry", !railways.isEmpty else { return nil }
-        if let named = railways.first(where: { $0.line.ref.caseInsensitiveCompare(line.ref) == .orderedSame }) { return named }
+        let named = railways.filter { $0.line.ref.caseInsensitiveCompare(line.ref) == .orderedSame }
+        if let same = named.first(where: { $0.line.mode == line.mode }) { return same }
+        // Some call a light rail a tram and others a train, but metro 1 and tram 1 are two lines
+        if let other = named.first(where: { Set([$0.line.mode, line.mode]) != ["subway", "tram"] || line.ref.contains(where: \.isLetter) }) { return other }
         guard let stops = line.key.flatMap(self.line)?.ways.first?.stops, stops.count > 2 else { return nil }
         let shared = railways.map { railway in
             let others = railway.ways.flatMap(\.stops)
@@ -255,8 +298,15 @@ extension Timetable {
         let most = Dictionary(grouping: all) { $0.line.key?.source }.max { ($0.value.count, $1.key ?? 0) < ($1.value.count, $0.key ?? 0) }
         all = (most?.value ?? []).sorted { $0.time < $1.time }
         // Where a line has branches, only the trains to this end
-        let own = all.filter { TransitLine.sharedWords($0.headsign, line.ways[way].to) > 0 }
-        guard own.isEmpty else { return Service(own.map(\.time), now: now) }
+        let fits = Dictionary(Set(all.map(\.headsign)).map { ($0, line.fits($0)) }, uniquingKeysWith: { a, _ in a })
+        let own = all.filter { d in fits[d.headsign].map { $0[way] > 0 && $0[way] == $0.max() } == true }
+        guard own.isEmpty else {
+            var service = Service(own.map(\.time), now: now)
+            // Nobody knows which way around a circle they go
+            let mine = line.ways[way].stops
+            if line.ways.indices.contains(where: { $0 != way && line.ways[$0].to == mine.last?.name && line.ways[$0].stops.first?.name == mine.first?.name }) { service?.minutes = nil }
+            return service
+        }
         // Nobody knows which are this way's, unless none gets to its end: those go elsewhere, or the other way
         let goThere = Set(all.compactMap(\.line.key)).contains { key in
             self.line(key)?.ways.contains { $0.stops.dropFirst().contains { $0.coordinate.distance(to: end) < 400 } } == true

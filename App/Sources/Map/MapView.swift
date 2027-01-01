@@ -273,12 +273,9 @@ struct MapView: UIViewRepresentable {
             func lineIDs(in layer: String) -> [String] { map.visibleFeatures(in: close, styleLayerIdentifiers: [layer]).compactMap { $0.attribute(forKey: "id") as? String } }
             // The regional trains are below the others, where nobody sees them
             let local = lineIDs(in: "overlay-transit-line"), lines = local.isEmpty ? lineIDs(in: "overlay-transit-regional") : local
-            let buses = map.visibleFeatures(in: close, styleLayerIdentifiers: ["overlay-transit-bus"]).flatMap { ($0.attribute(forKey: "refs") as? String ?? "").split(separator: " ").map(String.init) }
-            if !lines.isEmpty || !buses.isEmpty {
-                model.tapped(lines: lines, buses: buses, at: c)
-                return
-            }
-            model.tapped(at: c, within: 18 * map.metersPerPoint(atLatitude: c.lat), zoom: map.zoomLevel)
+            let buses = map.visibleFeatures(in: close, styleLayerIdentifiers: ["overlay-transit-bus"]).compactMap { $0.attribute(forKey: "refs") as? String }
+            let within = 18 * map.metersPerPoint(atLatitude: c.lat)
+            if lines.isEmpty, buses.isEmpty { model.tapped(at: c, within: within, zoom: map.zoomLevel) } else { model.tapped(lines: lines, buses: buses, at: c, within: within, zoom: map.zoomLevel) }
         }
 
         private func distance(_ f: any MLNFeature, _ p: CGPoint, _ map: MLNMapView) -> CGFloat {

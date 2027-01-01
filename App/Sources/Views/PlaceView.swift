@@ -192,7 +192,8 @@ private struct Departures: View {
                 if let time = next.flatMap(\.times).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
             }
         }
-        .task(id: place.id) {
+        // Again when a new timetable arrives, whose lines have other numbers
+        .task(id: [AnyHashable(place.id), AnyHashable(model.library.pack(at: place.coordinate)?.timetable.map(ObjectIdentifier.init))]) {
             let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0, railways = model.railways, id = place.id, isStation = place.kindID == "station"
             let timetable = model.library.pack(at: c)?.timetable
             let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
