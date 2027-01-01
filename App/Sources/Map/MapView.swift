@@ -121,7 +121,7 @@ struct MapView: UIViewRepresentable {
             guard !polygons.isEmpty else { return }
             let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
             let outside: [Any] = ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]
-            for (id, kind) in [("world-town", "city"), ("world-peak-outside", "peak"), ("world-lake-name-outside", "lake-name"), ("world-river-name-outside", "river")] {
+            for (id, kind) in [("world-town", "city"), ("world-peak-outside", "peak"), ("world-lake-name-outside", "lake-name")] {
                 (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", ["==", ["get", "t"], kind], ["has", "name"], outside])
             }
         }

@@ -64,6 +64,12 @@ NAMES = {
     "NULLARBOR PLAIN": "Nullarbor Plain", "COLUMBIA MTS.": "Columbia Mountains", "SOUTHERN ALPS": "Southern Alps", "PAMIRS": "Pamir Mountains", "Serra da Mantiqueira": "Serra da Mantiqueira",
     "KOLYMA RANGE": "Kolyma Mountains", "Tannu-Ola Ra.": "Tannu-Ola Mountains",
 }
+# Names of lakes that are wrong, cut short or out of date in Natural Earth. What it calls Lago di Como is Lake Maggiore.
+LAKES = {"Lago di Como": "Lake Maggiore", "Lago Buenos Aires": "Lake General Carrera", "Kiev Reservoir": "Kyiv Reservoir", "Lake Disappointment": "Kumpupintil Lake", "Lake Il'Men'": "Lake Ilmen",
+         "Lac la Martre": "Lac la Martre", "Lac la Ronge": "Lac la Ronge", "Lac Seul": "Lac Seul", "Lac des Mille Lacs": "Lac des Mille Lacs", "Danjiangkou Shuiku": "Danjiangkou Reservoir",
+         "Ozero Chërnoye": "Lake Chernoye", "Presa Nezahualcyotl": "Nezahualcóyotl Reservoir"}
+# The words that show that a name is whole
+WATER = re.compile(r"\b(lakes?|r[ée]servoir|dam|sea|bay|channel|river|lagoon|lough|lagoa|tso)\b", re.I)
 REGIONS = {"Range/mtn", "Desert", "Plateau", "Basin", "Plain", "Lowland", "Tundra"}
 
 
@@ -100,6 +106,17 @@ def named(g, p, **more):
     return feature(g.representative_point(), name=name.title() if name.isupper() else name, rank=p["scalerank"], **more)
 
 
+def lake(p):
+    """Its English name, which Natural Earth only has without the word "Lake"."""
+    name, english = p["name"], p["name_en"] or p["name"]
+    if name in LAKES:
+        return LAKES[name]
+    for whole in (name, english):
+        if WATER.search(whole):
+            return whole
+    return english if english == name else "Lake " + english
+
+
 def town(p):
     """Its English name, unless that is the name of the region around it, or has a mark in it that isn't a letter."""
     name = p["name_en"] or p["name"]
@@ -118,7 +135,7 @@ def shapes():
             out += [feature(g, t="sea") for g in getattr(sea, "geoms", [sea]) if g.geom_type == "Polygon" and not g.is_empty]
     lakes = [(g, p) for g, p in read("10m_physical/ne_10m_lakes") if g.area > 0.004]
     out += [feature(g.simplify(0.02), t="lake") for g, _ in lakes]
-    out += [named(g, p, t="lake-name") for g, p in lakes if p["name"] and g.area > 0.02 and p["scalerank"] <= 8]
+    out += [feature(g.representative_point(), t="lake-name", name=lake(p), rank=p["scalerank"]) for g, p in lakes if p["name"] and g.area > 0.02 and p["scalerank"] <= 8]
     for g, p in read("10m_physical/ne_10m_rivers_lake_centerlines"):
         if g.length > 0.05 and p["scalerank"] <= 8:
             name = p["name_en"] or p["name"]
@@ -128,7 +145,8 @@ def shapes():
             for g, p in read("10m_physical/ne_10m_geography_regions_elevation_points") if p["name"] and p["featurecla"] == "mountain" and p["elevation"] >= 300]
     for g, p in read("50m_cultural/ne_50m_admin_0_countries"):
         x, y = p.get("label_x"), p.get("label_y")
-        if x is not None and p["labelrank"] <= 6:
+        # Natural Earth has this disputed glacier among the countries.
+        if x is not None and p["labelrank"] <= 6 and p["name_en"] != "Siachen Glacier":
             out.append({"type": "Feature", "properties": {"t": "country", "name": p["name_en"], "rank": p["labelrank"]}, "geometry": {"type": "Point", "coordinates": [round(x, 2), round(y, 2)]}})
     out += [feature(g, t="city", name=town(p), rank=p["scalerank"]) for g, p in read("10m_cultural/ne_10m_populated_places")]
     out += [named(g, p, t="sea-name") for g, p in read("50m_physical/ne_50m_geography_marine_polys") if p["featurecla"] in SEAS and p["scalerank"] <= 5]
