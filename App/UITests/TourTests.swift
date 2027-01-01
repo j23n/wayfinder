@@ -1,4 +1,3 @@
-import CoreLocation
 import XCTest
 
 /// Goes through the app the way a person does, and takes a picture of each screen.
@@ -11,11 +10,13 @@ final class TourTests: XCTestCase {
     }
 
     /// Starts the app with the maps that come with the tests or those in a folder, or the way a new person sees it.
-    @MainActor private func start(hasMaps: Bool, in folder: String? = nil) {
+    /// - Parameter place: where the person is, as latitude and longitude.
+    @MainActor private func start(hasMaps: Bool, in folder: String? = nil, at place: String? = nil) {
         app = XCUIApplication()
         app.launchArguments = ["-tour"]
         if let maps = ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] { app.launchEnvironment["WAYFINDER_MAPS"] = maps }
         if hasMaps { app.launchEnvironment["WAYFINDER_PACKS"] = folder ?? Bundle(for: Self.self).url(forResource: "TestMaps", withExtension: nil)?.path }
+        if let place { app.launchEnvironment["WAYFINDER_LOCATION"] = place }
         app.launch()
         XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 20))
     }
@@ -66,14 +67,12 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
     }
 
-    /// The app finds the first map for where the person is.
-    @MainActor func testFirstMapForMyLocation() {
-        XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 43.7698, longitude: 11.2556))
-        app.resetAuthorizationStatus(for: .location)
-        start(hasMaps: false)
+    /// The app finds the first map for where the person is. It needs a list with a map of Florence, such as the published one:
+    /// TEST_RUNNER_WAYFINDER_MAPS=https://github.com/j23n/wayfinder/releases/download/maps/maps.json
+    @MainActor func testFirstMapForMyLocation() throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] == nil)
+        start(hasMaps: false, at: "43.7698,11.2556")
         tap("Find the map for my location")
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow While Using App"]
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
         XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
         picture("00-first-map-here", after: 3)
     }
@@ -478,11 +477,10 @@ final class TourTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
         picture("42-north")
         for i in 0 ..< 6 { tap("Zoom in"); picture("43-in-\(i)", after: 1.5) }
-        // The page with the maps already got the list, unless there was no connection
-        let offer = button(startingWith: "Download map ")
-        if !offer.waitForExistence(timeout: 10) { tap("Try again") }
-        XCTAssertTrue(offer.waitForExistence(timeout: 20))
         picture("44-map-of-this-area", after: 1)
+        // With the published list, as in testFirstMapForMyLocation. The page with the maps already got it
+        guard ProcessInfo.processInfo.environment["WAYFINDER_MAPS"] != nil else { return }
+        XCTAssertTrue(button(startingWith: "Download map ").waitForExistence(timeout: 20))
     }
 
     @MainActor func testStops() {
