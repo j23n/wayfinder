@@ -6,6 +6,10 @@
     pipeline/build.py gordes --only map places    rebuilds some parts
     pipeline/build.py gordes --only timetable     needs no OpenStreetMap file
     pipeline/build.py gordes --only articles      nor does this
+    pipeline/build.py gordes --keep               leaves the working files there, so that the next build downloads less
+
+It works in .build/maps/<area>. At the end only the operators' files stay there, because older ones can't be downloaded
+again. All areas share .build/maps/heights, so that stays too.
 
 The areas are in areas.json and regions.geojson. release.py builds the regions, and finds their timetables.
 """
@@ -249,6 +253,18 @@ def build_directions(osm, area, out, work, cores, hills=True):
     shutil.rmtree(tiles)
 
 
+def tidy(work, keeps):
+    """Deletes what a build worked with, but for the files in `keeps`."""
+    for name in os.listdir(work):
+        path = os.path.join(work, name)
+        if os.path.isdir(path):
+            shutil.rmtree(path)
+        elif not keeps(name):
+            os.remove(path)
+    if not os.listdir(work):
+        os.rmdir(work)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("area")
@@ -260,6 +276,7 @@ def main():
     p.add_argument("--out", help="the folder for the map's folder: TestMaps for a map that the tests use, else Maps")
     p.add_argument("--feeds", help="a folder with the operators' files, to take instead of downloading them, or a list in JSON of a region's")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that were fetched before, and doesn't sign in for more")
+    p.add_argument("--keep", action="store_true", help="leaves the working files there, such as the OpenStreetMap file, so that the next build downloads less")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help="how many cores tilemaker and Valhalla may use. The other steps use one")
     a = p.parse_args()
     tests = os.path.join(ROOT, "TestMaps")
@@ -329,6 +346,9 @@ def main():
         json.dump(info, f, ensure_ascii=False, indent=2)
         f.write("\n")
     print(json.dumps(info["sizes"]))
+    if not a.keep:
+        operators = tuple("-" + feed_file(f) for f in area.get("timetables", []))
+        tidy(work, lambda name: bool(operators) and name.endswith(operators))
 
 
 if __name__ == "__main__":

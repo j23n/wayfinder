@@ -242,6 +242,7 @@ def main():
         sys.exit("Nothing is published. When these changes are meant, run it again with --anyway.")
     place = Folder(a.to) if a.to else GitHub()
     publish([found[x] for x in a.areas or found], place)
+    shutil.rmtree(os.path.join(ROOT, ".build/published"), ignore_errors=True)  # The maps from before, which check.py got
     print("Published", place.url(LIST))
 
 

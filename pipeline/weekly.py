@@ -13,7 +13,8 @@
 3. check.py compares the result with the published map. Without a problem, publish.py publishes it, and the new files
    become the last good ones.
 
-It works in .build/weekly and leaves Maps and TestMaps alone. report.txt there says what happened. On a Mac, a
+It works in .build/weekly and leaves Maps and TestMaps alone. At its end only the last good files and the maps that
+weren't published stay there. report.txt says what happened. On a Mac, a
 notification comes only when something needs a look.
 """
 import argparse
@@ -120,6 +121,7 @@ class Run:
             return False
         # The check has just run
         run(os.path.join(HERE, "publish.py"), name, "--from", self.maps, "--anyway", *(["--to", self.to] if self.to else []))
+        shutil.rmtree(new)
         self.say(f"{name}: published")
         return True
 
@@ -145,6 +147,11 @@ class Run:
         # A file that several areas use is good once it's good in all of them
         for name in changed - failed:
             os.replace(os.path.join(self.new, name), os.path.join(self.good, name))
+
+    def tidy(self):
+        """Deletes what the run worked with. The next one gets the published maps again."""
+        for name in ("chosen", "published", "files", "build"):
+            shutil.rmtree(os.path.join(self.work, name), ignore_errors=True)
 
 
 def run(script, *args):
@@ -204,6 +211,7 @@ def main():
     except Exception as e:
         traceback.print_exc()
         r.say(f"it stopped: {e}", look=True)
+    r.tidy()
     with open(os.path.join(a.work, "report.txt"), "w") as f:
         f.write("\n".join(r.lines) + "\n")
     if r.look:
