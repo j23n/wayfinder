@@ -112,9 +112,13 @@ actor DirectionsEngine {
         let engines = (try engine(for: first), try engine(for: last))
         func walks(_ engine: Valhalla) -> Timetable.Walks {
             { place, others, back in
-                guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options)),
-                      let times = try? Directions.walks(from: answer), times.count == others.count else { return Timetable.estimate(place, others, back) }
-                return times
+                var found: [TimeInterval?]?
+                for meters in [nil] + Self.around where found?.contains(where: { $0 != nil }) != true {
+                    guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options, within: meters)),
+                          let times = try? Directions.walks(from: answer), times.count == others.count else { continue }
+                    found = times
+                }
+                return found ?? Timetable.estimate(place, others, back)
             }
         }
         var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving, times: [Ride: [Date]] = [:]
@@ -280,7 +284,7 @@ actor DirectionsEngine {
             try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
         }
         var found: String?
-        for meters in [nil] + (q.mode == .car ? Self.around : []) where found == nil {
+        for meters in [nil] + Self.around where found == nil {
             do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
         }
         guard let answer = found else { throw DirectionsProblem.noWay }
@@ -288,7 +292,7 @@ actor DirectionsEngine {
         return try Directions.trip(from: answer, details: details, mode: q.mode, to: q.name)
     }
 
-    /// The meters around an end where a car may take another street, one after the other. Valhalla takes the quickest in them,
+    /// The meters around an end that may start on another street, one after the other, when the closest one leads nowhere. Valhalla takes the quickest in them,
     /// and not the closest.
     private static let around: [Int?] = [100, 200]
 

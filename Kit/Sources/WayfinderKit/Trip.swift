@@ -190,7 +190,7 @@ public enum Directions {
     /// - Parameters:
     ///   - trip: the ends of a trip through several maps. Any other place is a crossing.
     ///   - meters: takes any street so close to an end, for when the closest one can't be reached. In an old town, a car may
-    ///     only leave some.
+    ///     only leave some, and a palace's garden has paths of its own behind its walls.
     private static func place(_ c: Coordinate, _ mode: TravelMode, _ trip: [Coordinate]?, _ meters: Int?) -> [String: Any] {
         var out: [String: Any] = ["lat": c.lat, "lon": c.lon]
         if trip?.contains(c) == false { out["minimum_reachability"] = 0; return out }
@@ -216,8 +216,10 @@ public enum Directions {
     }
 
     /// The question for how long the walks from one place to many take, or back from each of them. They stay on land.
-    public static func walksRequest(_ place: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions()) -> String {
-        timesRequest(from: back ? others : [place], to: back ? [place] : others, mode: .transit, options: options)
+    /// - Parameter meters: takes any street so close to the one place, for when the closest one can't be reached.
+    public static func walksRequest(_ one: Coordinate, _ others: [Coordinate], back: Bool, options: RouteOptions = RouteOptions(), within meters: Int? = nil) -> String {
+        let cost = costing(.transit, options), one = [place(one, .transit, nil, meters)], others = others.map { place($0, .transit, nil, nil) }
+        return json(["sources": back ? others : one, "targets": back ? one : others, "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.

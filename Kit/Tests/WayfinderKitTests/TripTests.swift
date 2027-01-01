@@ -381,6 +381,9 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 
     @Test func readsHowLongWalksTake() throws {
         let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
+        // Only the place itself can be behind a wall, and never a stop
+        let around = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true, within: 100)
+        #expect(around.components(separatedBy: #""radius":100"#).count == 2 && around.contains(#""targets":[{"lat":1,"lon":2,"radius":100"#) && !request.contains("radius"))
         #expect(request.contains(#""sources":[{"lat":3,"lon":4,"#) && request.contains(#""targets":[{"lat":1,"lon":2,"#))
         #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
     }
