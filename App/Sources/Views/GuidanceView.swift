@@ -9,42 +9,81 @@ struct GuidanceView: View {
 
     var body: some View {
         if let guide = model.guide {
-            ScrollView {
+            VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     if guide.progress.hasArrived { arrived } else if let stop = guide.progress.stop { atStop(stop, guide) } else {
                         HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(Units.duration(left(guide))).font(.title2.bold())
-                                Text("\(model.settings.units.distance(guide.progress.left)) left, arrive \(Units.time(arrival(guide), in: model.zone))").font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
-                            }
+                            figures(guide)
                             Spacer(minLength: 0)
                             if !guide.trip.isTrail {
                                 Button { model.skipStep() } label: { Image(systemName: "forward.end").font(.system(size: 15, weight: .semibold)) }
                                     .buttonStyle(BoxButton(isWide: false))
                                     .accessibilityLabel("Skip to the next step")
                             }
-                            Button("End") { model.endGuiding() }.buttonStyle(BoxButton(fill: Theme.red, ink: .white, isWide: false))
+                            Button("End") { model.endGuiding() }.buttonStyle(BoxButton(ink: Theme.red, isWide: false))
                         }
-                        if !guide.trip.ways.isEmpty { WayBar(trip: guide.trip, at: guide.progress.at) } else { bar(guide) }
-                        if guide.trip.isTrail { along(guide).opacity(isLow ? 0 : 1).accessibilityHidden(isLow) } else {
-                            if guide.trip.mode != .transit { OptionsRow() }
-                            StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
-                        }
+                        if guide.trip.mode == .transit { TripStrip(guide: guide) } else if !guide.trip.ways.isEmpty { WayBar(trip: guide.trip, at: guide.progress.at) } else { bar(guide) }
+                        if !guide.trip.isTrail, guide.trip.mode != .transit { OptionsRow() }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
-                .padding(.bottom, 40)
+                .padding(.bottom, 12)
+                if !guide.progress.hasArrived {
+                    if !isLow { Line() }
+                    steps(guide).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
+                }
             }
-            .scrollDisabled(isLow)
+            .frame(maxHeight: .infinity, alignment: .top)
             .onGeometryChange(for: Bool.self) { $0.size.height < 220 } action: { isLow = $0 }
         }
     }
 
+    /// Everything that comes, and what is behind the person. It opens where they are.
+    private func steps(_ guide: Guide) -> some View {
+        let now = guide.trip.mode == .transit ? guide.part(at: model.clock)?.id ?? 0 : guide.progress.step
+        return ScrollViewReader { scroll in
+            ScrollView {
+                Group {
+                    if guide.trip.isTrail { along(guide) } else if guide.trip.mode == .transit { TripLine(trip: guide.trip, guide: guide).padding(.top, 8) } else { StepList(trip: guide.trip, current: guide.progress.step) }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 40)
+            }
+            .scrollDisabled(isLow)
+            .onChange(of: isLow) { if !guide.trip.isTrail, now > 0 { scroll.scrollTo(now, anchor: .center) } }
+            .onChange(of: now) { if !guide.trip.isTrail { withAnimation { scroll.scrollTo(now, anchor: .center) } } }
+        }
+    }
+
+    /// When the person gets there, and how long and how far it still is.
+    private func figures(_ guide: Guide) -> some View {
+        let left = left(guide), day = Units.day(arrival(guide), in: model.zone), isLong = left >= 3570
+        let time = isLong ? String(format: "%d:%02d", minutes(left) / 60, minutes(left) % 60) : String(minutes(left))
+        let distance = model.settings.units.distance(guide.progress.left), parts = distance.split(separator: " ").map(String.init)
+        return HStack(alignment: .top, spacing: 18) {
+            figure(Units.clock(arrival(guide), in: model.zone), day.isEmpty ? "arrive" : "arrive " + day)
+            figure(time, isLong ? "h" : "min")
+            if guide.trip.mode != .transit, parts.count == 2 { figure(parts[0], parts[1]) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(Units.duration(left)), \(distance) left, arrive \(Units.time(arrival(guide), in: model.zone))")
+        .accessibilityAddTraits(.isStaticText)
+    }
+
+    private func figure(_ value: String, _ name: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(value).font(.title2.bold()).monospacedDigit()
+            Text(name).font(.subheadline).foregroundStyle(Theme.muted)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
     /// With a timetable, waiting for the next bus takes time too.
     private func left(_ guide: Guide) -> TimeInterval {
-        guard !model.isPreview, let arrive = guide.trip.arrive else { return guide.progress.secondsLeft }
-        return max(0, arrive.timeIntervalSinceNow)
+        guide.trip.arrive.map { max(0, $0.timeIntervalSince(model.clock)) } ?? guide.progress.secondsLeft
     }
 
     private func arrival(_ guide: Guide) -> Date { guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
@@ -70,7 +109,6 @@ struct GuidanceView: View {
             Button("End") { model.endGuiding() }.buttonStyle(BoxButton(isWide: false))
             Button("Go on") { model.goOn() }.buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
         }
-        StepList(trip: guide.trip, current: guide.progress.step).opacity(isLow ? 0 : 1).accessibilityHidden(isLow)
     }
 
     /// How the trail goes on: up or down, and what is still to come.
@@ -110,8 +148,12 @@ struct Banner: View {
     let guide: Guide
 
     var body: some View {
+        if let moment = guide.moment(at: model.clock) { TransitBanner(moment: moment) } else { banner }
+    }
+
+    private var banner: some View {
         let p = guide.progress, isCar = guide.trip.mode == .car
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(.system(size: isCar ? 40 : 30, weight: .semibold)).frame(width: isCar ? 58 : 44)
                 VStack(alignment: .leading, spacing: 1) {
@@ -130,13 +172,10 @@ struct Banner: View {
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
     }
 
-    private var isRiding: Bool { guide.current?.line != nil }
-
     private var symbol: String {
         if guide.progress.hasArrived { return "flag.fill" }
         if guide.progress.isOff { return guide.trip.isTrail ? "arrow.uturn.backward" : "arrow.triangle.2.circlepath" }
         if guide.trip.isTrail { return model.nextOnTrail?.place.kind.symbol ?? (guide.trip.mode == .bike ? "bicycle" : "figure.hiking") }
-        if isRiding { return guide.current?.sign.symbol ?? "bus.fill" }
         return guide.next?.sign.symbol ?? "arrow.up"
     }
 
@@ -146,7 +185,6 @@ struct Banner: View {
         if let stop = p.stop { return "You’re at stop \(stop)" }
         if p.isOff { return guide.trip.isTrail ? "Off the trail" : guide.trip.mode == .transit ? "Off the route" : "New route" }
         if guide.trip.isTrail { return model.settings.units.distance(model.nextOnTrail?.meters ?? p.left) }
-        if isRiding, let n = p.stopsLeft { return n == 1 ? "1 stop" : "\(n) stops" }
         return model.settings.units.distance(p.toNext)
     }
 
@@ -159,9 +197,7 @@ struct Banner: View {
         }
         if guide.trip.isTrail { return model.nextOnTrail.map { "to " + ($0.place.name.isEmpty ? "the " + $0.place.kind.label.lowercased() : $0.place.name) } ?? "to the end of the trail" }
         if p.isOff { return guide.trip.mode == .transit ? "Go back to the line on the map" : "Looking for another way" }
-        if isRiding { return "Get off at " + (guide.current?.stops.last?.name ?? "") }
         if case .stop(let n) = guide.next?.sign { return (p.stop == nil ? "Stop \(n): " : "") + (guide.next?.text ?? "") }
-        if let line = guide.next?.line, let first = guide.next?.stops.first { return "Take the \(line.ref.isEmpty ? line.name : line.ref) at \(Units.time(first.time, in: model.zone)) from \(first.name)" }
         return guide.next?.text ?? ""
     }
 
@@ -182,15 +218,7 @@ struct Banner: View {
                     }
                 }
                 .accessibilityLabel("Lanes")
-            } else if let then = guide.afterNext, let next = guide.next, next.meters < 400 {
-                divider
-                HStack(spacing: 8) {
-                    Text("Then")
-                    Image(systemName: then.sign.symbol).fontWeight(.semibold)
-                    Text(then.text).lineLimit(1)
-                }
-                .font(.subheadline)
-            }
+            } else { then(within: 400) }
         case .bike:
             if let way = p.way {
                 divider
@@ -200,11 +228,121 @@ struct Banner: View {
                 }
                 .font(.subheadline)
             }
-        case .walk, .transit: EmptyView()
+        case .walk: if !guide.trip.isTrail { then(within: 130) }
+        case .transit: EmptyView()
+        }
+    }
+
+    /// The turn after the next one, when it comes soon after it.
+    @ViewBuilder private func then(within meters: Double) -> some View {
+        if let then = guide.afterNext, let next = guide.next, next.meters < meters {
+            divider
+            HStack(spacing: 8) {
+                Text("Then")
+                Image(systemName: then.sign.symbol).fontWeight(.semibold)
+                Text(then.text).lineLimit(1)
+            }
+            .font(.subheadline)
         }
     }
 
     private var divider: some View { Rectangle().fill(.white.opacity(0.18)).frame(height: 1) }
+}
+
+/// What to do next by public transport: where to walk, what to take, how many stops are left and where to get off.
+private struct TransitBanner: View {
+    @Environment(AppModel.self) private var model
+    let moment: TransitMoment
+
+    /// What is below the line.
+    private enum More {
+        case line(Ride, text: String)
+        case text(String, time: String = "")
+    }
+
+    var body: some View {
+        let isLast = if case .getOff = moment { true } else { false }, units = model.settings.units
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                switch moment {
+                case .walk(let to, let turn, let meters, _): head(symbol: turn?.sign.symbol ?? "figure.walk", units.distance(meters), turn?.text ?? "Walk to " + to)
+                case .change(let ride, let seconds): head(symbol: "figure.walk", "Walk \(Units.duration(seconds)) to the \(ride.line.sign)", "Change at " + (ride.stops.first?.name ?? ""))
+                case .wait(let ride):
+                    RideBadge(line: ride.line, isLarge: true)
+                    texts(leaves(ride), ride.headsign.isEmpty ? "" : "towards " + ride.headsign)
+                case .ride(let ride, let stops, _):
+                    RideBadge(line: ride.line, isLarge: true)
+                    texts("Ride \(stops) \(stops == 1 ? "stop" : "stops")", "Get off at " + (ride.stops.last?.name ?? ""))
+                // What to do counts more here than how far it is
+                case .getOff(let ride, _): head(symbol: "figure.walk.departure", "Get off at the next stop", (ride.stops.last?.name ?? "") + ", " + clock(ride.end), isLast: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            if let more {
+                Rectangle().fill(.white.opacity(isLast ? 0.4 : 0.18)).frame(height: 1)
+                HStack(spacing: 8) {
+                    switch more {
+                    case .line(let ride, let text):
+                        RideBadge(line: ride.line)
+                        Text(text).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(clock(ride.departures(from: model.clock).first ?? ride.start)).monospacedDigit()
+                    case .text(let text, let time):
+                        Text(text).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(time).monospacedDigit().fixedSize()
+                    }
+                }
+                .font(.callout)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(isLast ? Theme.accent : Theme.ink, in: .rect(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    }
+
+    @ViewBuilder private func head(symbol: String, _ title: String, _ text: String, isLast: Bool = false) -> some View {
+        Image(systemName: symbol).font(.system(size: 30, weight: .semibold)).frame(width: 44)
+        texts(title, text, isLast: isLast)
+    }
+
+    private func texts(_ title: String, _ text: String, isLast: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(isLast ? .title3.bold() : .title2.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            if !text.isEmpty { Text(text).font(isLast ? .title3 : .body).lineLimit(2) }
+        }
+    }
+
+    private func clock(_ time: Date) -> String { Units.clock(time, in: model.zone) }
+
+    private func leaves(_ ride: Ride) -> String {
+        let now = model.clock
+        // One that is late may still come, and nobody knows when
+        guard let next = ride.departures(from: now).first else { return "Was due at " + clock(ride.start) }
+        let seconds = next.timeIntervalSince(now)
+        // Hours ahead, the time says more
+        return seconds < 30 ? "Leaves now" : seconds < 5400 ? "Leaves in " + Units.duration(seconds) : "Leaves at " + clock(next)
+    }
+
+    private var more: More? {
+        func to(_ ride: Ride) -> String { ride.headsign.isEmpty ? "from " + (ride.stops.first?.name ?? "") : "towards " + ride.headsign }
+        switch moment {
+        case .walk(_, _, _, let then): return then.map { .line($0, text: to($0)) }
+        case .change(let ride, _): return .line(ride, text: to(ride))
+        case .wait(let ride): return .text(ride.stops.first?.name ?? "", time: ride.departures(from: model.clock).prefix(3).map(clock).joined(separator: ", "))
+        case .ride(_, _, let next): return .text("Next: " + next.name, time: clock(next.time))
+        case .getOff(_, let then):
+            switch then?.kind {
+            case .change(let ride): return .line(ride, text: "Then change to the " + ride.line.sign)
+            case .walk: return then.map { .text("Then walk " + Units.duration($0.seconds)) }
+            case .ride, .stop, nil: return nil
+            }
+        }
+    }
 }
 
 /// The speed limit and how fast the car goes.

@@ -19,6 +19,7 @@ enum MapImages {
         switch name {
         case "target": return target()
         case "stop": return dot(UIColor.white, UIColor(Theme.ink), size: 13)
+        case "between": return dot(UIColor.white, UIColor(Theme.ink), size: 9)
         case "start": return dot(UIColor.white, UIColor(Theme.location), size: 16)
         case "oneway": return symbol("arrow.right", UIColor(Theme.muted), points: 10)
         case "shield-motorway": return shield(UIColor(red: 0.17, green: 0.36, blue: 0.67, alpha: 1), nil)

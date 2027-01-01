@@ -3,7 +3,6 @@ import WayfinderKit
 
 struct DirectionsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var width
 
     var body: some View {
         ScrollView {
@@ -12,14 +11,13 @@ struct DirectionsView: View {
                     PanelHeader(title: "Directions") { model.back() }.padding(.bottom, -8)
                     EndsCard()
                     modes
-                    if model.settings.mode == .transit { LeavingCard(trips: trips, isShort: isShort) } else { OptionsRow() }
+                    if model.settings.mode == .transit { LeavingCard(trips: trips) } else { OptionsRow() }
                     way
                 }
                 .padding(.bottom, 26)
-                // The panel is as high as this, so the rest comes when it's pulled up. Then it can have more departures, which
-                // go again when it's pulled down.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { if model.size != .large || trips.count <= LeavingCard.few { model.headHeight = $0 } }
-                if let trip = model.trip {
+                // The panel is as high as this, so the rest comes when it's pulled up
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { model.headHeight = $0 }
+                if let trip = model.trip, trip.mode != .transit {
                     if !trip.ways.isEmpty { WayBar(trip: trip).padding(.bottom, 12) }
                     StepList(trip: trip)
                 }
@@ -35,9 +33,6 @@ struct DirectionsView: View {
         guard model.settings.mode == .transit, case .found(let trips)? = model.ways[.transit] else { return [] }
         return trips
     }
-
-    /// Whether the panel only has room for a few departures.
-    private var isShort: Bool { width != .regular && model.size != .large }
 
     @ViewBuilder private var way: some View {
         switch model.ways[model.settings.mode] {
@@ -109,17 +104,18 @@ struct DirectionsView: View {
 
     @ViewBuilder private var found: some View {
         if let trip = model.trip {
-            if trip.mode == .transit { notes(trip) }
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Arrive " + Units.time(trip.arrive ?? Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
-                    Text(summary(trip)).font(.subheadline).foregroundStyle(Theme.muted)
+            // By public transport, each way in the card above opens its own page
+            if trip.mode == .transit { notes(trip) } else {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Arrive " + Units.time(Date().addingTimeInterval(trip.seconds), in: model.zone)).font(.headline)
+                        Text(summary(trip)).font(.subheadline).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    StartButton()
                 }
-                Spacer(minLength: 0)
-                Button { model.startGuiding() } label: { Label(model.startsHere ? "Start" : "Preview", systemImage: model.startsHere ? "location.north.fill" : "play.fill") }
-                    .buttonStyle(BoxButton(fill: Theme.accent, ink: .white, isWide: false))
+                .frame(minHeight: 46)
             }
-            .frame(minHeight: 46)
         }
     }
 
@@ -127,15 +123,10 @@ struct DirectionsView: View {
         let units = model.settings.units
         var out = [Units.duration(trip.seconds)]
         if !trip.stops.isEmpty { out.append(trip.stops.count == 1 ? "1 stop" : "\(trip.stops.count) stops") }
-        if trip.mode == .transit {
-            out.append(trip.rides.count == 1 ? "1 ride" : "\(trip.rides.count) rides")
-            out.append(units.distance(trip.steps.filter { $0.line == nil }.reduce(0) { $0 + $1.meters }) + " on foot")
-        } else {
-            out.append(units.distance(trip.meters))
-            if let ascent = trip.ascent, ascent >= 20, trip.mode != .car { out.append(model.settings.units.height(ascent) + " ascent") }
-            if trip.mode == .car { out.append(trip.hasToll ? "with tolls" : "parking not included") }
-            if trip.hasFerry { out.append("with a ferry") }
-        }
+        out.append(units.distance(trip.meters))
+        if let ascent = trip.ascent, ascent >= 20, trip.mode != .car { out.append(units.height(ascent) + " ascent") }
+        if trip.mode == .car { out.append(trip.hasToll ? "with tolls" : "without parking") }
+        if trip.hasFerry { out.append("with a ferry") }
         // A number stays with its unit
         return out.map { $0.replacingOccurrences(of: " ", with: "\u{A0}") }.joined(separator: ", ")
     }
@@ -316,21 +307,12 @@ private struct EndsCard: View {
     }
 }
 
-/// When to leave by public transport, and what leaves then. It looks like the card with the ends above it.
+/// When to leave by public transport, and the ways to go then. It looks like the card with the ends above it.
 private struct LeavingCard: View {
     @Environment(AppModel.self) private var model
     @ScaledMetric private var height = 48.0
     @State private var isChoosing = false
     let trips: [Trip]
-    /// Shows only a few departures, with the chosen one among them.
-    let isShort: Bool
-    static let few = 3
-
-    private var shown: Range<Int> {
-        guard isShort, trips.count > Self.few else { return trips.indices }
-        let end = min(max(Self.few, model.departure + 1), trips.count)
-        return end - Self.few ..< end
-    }
 
     private var title: String {
         guard let time = model.leaving else { return "Leave now" }
@@ -359,44 +341,13 @@ private struct LeavingCard: View {
                 }
             }
             .padding(.trailing, 6)
-            ForEach(shown, id: \.self) { i in
-                Rectangle().fill(Theme.cardLine).frame(height: 1)
-                row(i)
-            }
+            WayRows(trips: trips)
         }
         .padding(.leading, 14)
         .foregroundStyle(Theme.ink)
         .buttonStyle(.plain)
         .background(Theme.soft, in: .rect(cornerRadius: 14))
         .sheet(isPresented: $isChoosing) { LeavingView(leaving: model.leaving).environment(model).preferredColorScheme(.light).tint(Theme.accent) }
-    }
-
-    private func row(_ i: Int) -> some View {
-        let trip = trips[i], isOn = i == model.departure
-        let times = Text(Units.times(trip.leave ?? Date(), trip.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.body.weight(isOn ? .semibold : .regular)).monospacedDigit()
-        let lines = HStack(spacing: 4) { ForEach(Array(trip.rides.enumerated()), id: \.offset) { _, r in LineBadge(line: r.value) } }
-        return Button { model.choose(departure: i) } label: {
-            HStack(spacing: 12) {
-                Circle().fill(.white).strokeBorder(isOn ? Theme.ink : Color(hex: "8A9199"), lineWidth: isOn ? 6 : 2).frame(width: 18, height: 18).frame(width: 24)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        times.lineLimit(1)
-                        Spacer(minLength: 0)
-                        lines
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        times
-                        lines
-                    }
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(.trailing, 14)
-            .frame(minHeight: 44)
-            .contentShape(.rect)
-        }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -544,29 +495,27 @@ struct WayBar: View {
     }
 }
 
+/// The turns of a trip on foot, by bike or by car.
 struct StepList: View {
     @Environment(AppModel.self) private var model
     let trip: Trip
     var current: Int?
 
     var body: some View {
-        let start = trip.leave ?? Date(), after = Dictionary(trip.stops.map { ($0.number, $0.after) }) { a, _ in a }
+        let start = Date(), after = Dictionary(trip.stops.map { ($0.number, $0.after) }) { a, _ in a }
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(Array(trip.steps.enumerated()), id: \.offset) { i, step in
                 Line()
                 HStack(spacing: 12) {
-                    if let line = step.line { LineBadge(line: line).frame(minWidth: 32) } else if case .stop(let n) = step.sign {
+                    if case .stop(let n) = step.sign {
                         Text("\(n)").font(.footnote.bold()).foregroundStyle(.white).frame(width: 32, height: 32).background(Theme.accent, in: .circle).accessibilityLabel("Stop \(n)")
                     } else {
-                        Image(systemName: trip.mode == .transit && step.sign == .straight ? "figure.walk" : step.sign.symbol)
+                        Image(systemName: step.sign.symbol)
                             .font(.system(size: 14, weight: .semibold))
                             .frame(width: 32, height: 32)
                             .background(Theme.soft, in: .rect(cornerRadius: 8))
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(step.text).font(.subheadline.weight(i == current || isStop(step) ? .bold : .medium))
-                        if !step.detail.isEmpty { Text(step.detail).font(.footnote).foregroundStyle(Theme.muted) }
-                    }
+                    Text(step.text).font(.subheadline.weight(i == current || isStop(step) ? .bold : .medium))
                     Spacer(minLength: 4)
                     Text(measure(step, start, after)).font(.subheadline).foregroundStyle(Theme.muted)
                 }
@@ -582,7 +531,6 @@ struct StepList: View {
     private func measure(_ step: Step, _ start: Date, _ after: [Int: TimeInterval]) -> String {
         // During the way, the times from its start are no longer right
         if case .stop(let n) = step.sign { return current == nil ? after[n].map { Units.clock(start.addingTimeInterval($0), in: model.zone) } ?? "" : "" }
-        if step.line != nil { return step.stops.count == 2 ? "1 stop" : "\(step.stops.count - 1) stops" }
-        return step.sign == .arrive || step.meters < 5 ? "" : trip.mode == .transit ? Units.duration(step.seconds) : model.settings.units.distance(step.meters)
+        return step.sign == .arrive || step.meters < 5 ? "" : model.settings.units.distance(step.meters)
     }
 }
