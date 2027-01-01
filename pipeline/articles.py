@@ -221,9 +221,16 @@ def read_all(file, ids):
         raise Failed(0, "the snapshot's articles name no entry in Wikidata, so its format changed")
 
 
+def pause(wait, error=None):
+    """Waits as long as the server that refused says, or else `wait` seconds."""
+    said = error.headers.get("Retry-After", "") if isinstance(error, urllib.error.HTTPError) and error.headers else ""
+    time.sleep(min(int(said) + 1, 600) if said.isdigit() else wait)
+
+
 def wikidata(params, open_url=urllib.request.urlopen):
     url = WIKIDATA + "?" + urllib.parse.urlencode({"action": "wbgetentities", "props": "sitelinks", "format": "json", **params})
     for wait in (2, 10, 60, 120, 300, None):  # It refuses some when several maps ask at once
+        error = None
         try:
             with open_url(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
                 answer = json.load(r)
@@ -235,9 +242,10 @@ def wikidata(params, open_url=urllib.request.urlopen):
         except (OSError, http.client.HTTPException) as e:
             if wait is None:
                 raise Failed(0, f"Wikidata can't be reached: {type(e).__name__}") from None
+            error = e
         if wait is None:
             raise Failed(0, "Wikidata is too busy")
-        time.sleep(wait)
+        pause(wait, error)
 
 
 def titles_of(ids, langs, ask=wikidata):
@@ -261,6 +269,7 @@ def wikipedia(lang, titles, open_url=urllib.request.urlopen):
     """The entries in Wikidata of up to 50 pages, also of those that were renamed. Not of a page that lists what a name means."""
     body = urllib.parse.urlencode({"action": "query", "prop": "pageprops", "ppprop": "wikibase_item|disambiguation", "redirects": 1, "format": "json", "formatversion": 2, "titles": "|".join(titles)}).encode()
     for wait in (2, 10, 60, 120, 300, None):
+        error = None
         try:
             with open_url(urllib.request.Request(f"https://{lang}.wikipedia.org/w/api.php", body, {"User-Agent": AGENT}), timeout=60) as r:
                 answer = json.load(r).get("query")
@@ -271,6 +280,7 @@ def wikipedia(lang, titles, open_url=urllib.request.urlopen):
                 return {}  # There is no Wikipedia in this language
             if wait is None:
                 raise Failed(e.code, f"Wikipedia answers {e.code}") from None
+            error = e
         except ValueError:
             return {}
         except (OSError, http.client.HTTPException) as e:
@@ -278,7 +288,7 @@ def wikipedia(lang, titles, open_url=urllib.request.urlopen):
                 raise Failed(0, f"Wikipedia can't be reached: {type(e).__name__}") from None
         if wait is None:
             raise Failed(0, "Wikipedia is too busy")
-        time.sleep(wait)
+        pause(wait, error)
     entries = {p["title"]: p["pageprops"]["wikibase_item"] for p in answer.get("pages", []) if "wikibase_item" in p.get("pageprops", {}) and "disambiguation" not in p["pageprops"]}
     # A page that leads to a section of another one is about something smaller
     moved = {x["from"]: x["to"] if "tofragment" not in x else None for x in [*answer.get("normalized", []), *answer.get("redirects", [])]}
@@ -292,8 +302,9 @@ def wikipedia(lang, titles, open_url=urllib.request.urlopen):
     return out
 
 
-def ids_of(pages, save=lambda found: None, find=wikipedia):
-    """The entries of pages such as "it:Pantheon (Roma)". `save` gets each answer, so that a run that stops keeps them."""
+def ids_of(pages, save=lambda found, asked: None, find=wikipedia):
+    """The entries of pages such as "it:Pantheon (Roma)". `save` gets each answer and what was asked for, so that a run that
+    stops keeps them."""
     out, by_lang = {}, {}
     for page in sorted(pages):
         lang, _, title = page.partition(":")
@@ -303,8 +314,10 @@ def ids_of(pages, save=lambda found: None, find=wikipedia):
         for i in range(0, len(some), 50):
             entries = find(lang, [title for _, title in some[i:i + 50]])
             found = {page: entries[title] for page, title in some[i:i + 50] if title in entries}
-            save(found)
+            save(found, [page for page, _ in some[i:i + 50]])
             out |= found
+            if find is wikipedia:
+                time.sleep(1)  # It refuses more
     return out
 
 
@@ -494,7 +507,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS checked(lang TEXT, wikidata TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
             -- What Wikidata said, so that a run that stopped needn't ask again. Without a title there is no article
             CREATE TABLE IF NOT EXISTS title(lang TEXT, wikidata TEXT, title TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
-            CREATE TABLE IF NOT EXISTS page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
+            CREATE TABLE IF NOT EXISTS page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;
+            -- When a page without an entry was last asked for
+            CREATE TABLE IF NOT EXISTS no_page(name TEXT PRIMARY KEY, day TEXT) WITHOUT ROWID;""")
 
     def __enter__(self):
         return self
@@ -507,14 +522,19 @@ class Store:
         fresh = {x for x, in self.db.execute("SELECT wikidata FROM checked WHERE lang=? AND day>?", (lang, oldest))}
         return {x for x in ids if x not in fresh}
 
-    def pages(self, pages, find=wikipedia):
+    def pages(self, pages, today=None, find=wikipedia):
         """The entries of pages, as far as they have one. Without a connection, those that are there."""
-        def save(found):
+        today = today or datetime.date.today()
+
+        def save(found, asked):
             self.db.executemany("INSERT OR REPLACE INTO page VALUES(?,?)", found.items())
+            self.db.executemany("INSERT OR REPLACE INTO no_page VALUES(?,?)", [(name, today.isoformat()) for name in asked if name not in found])
             self.db.commit()
 
+        since = (today - datetime.timedelta(days=OLD)).isoformat()
+        known = {name for name, in self.db.execute("SELECT name FROM page UNION SELECT name FROM no_page WHERE day>?", (since,))}
         try:
-            ids_of(pages - {name for name, in self.db.execute("SELECT name FROM page")}, save, find)
+            ids_of(pages - known, save, find)
         except Failed as e:
             print(f"  LOOK: some articles are missing. {e}", flush=True)
         return {name: id for name, id in self.db.execute("SELECT name, wikidata FROM page") if name in pages}
@@ -676,7 +696,7 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
     found, wrong = pictures(places)
     ids -= wrong
     with Store(path) as store:
-        known = store.pages(pages, find)
+        known = store.pages(pages, today, find)
         try:
             if fetches:
                 refresh(store, ids | set(known.values()), langs, today, account, lambda text: print("  " + text, flush=True), ask)

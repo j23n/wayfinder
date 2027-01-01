@@ -219,10 +219,29 @@ class Articles(unittest.TestCase):
 
         names = {f"it:Town {i:02}" for i in range(70)} | {"it:Town#History", "Italian:Town", "https://it.wikipedia.org/wiki/Town"}
         with articles.Store(self.at("store.sqlite")) as store:
-            self.assertEqual(len(store.pages(names, once)), 50)
+            self.assertEqual(len(store.pages(names, TODAY, once)), 50)
             asked.clear()
-            self.assertEqual(len(store.pages(names, once)), 70)
+            self.assertEqual(len(store.pages(names, TODAY, once)), 70)
         self.assertEqual(asked, [("it", 20)])
+
+    def test_asks_for_a_page_without_an_entry_once_a_month(self):
+        asked = []
+        with articles.Store(self.at("store.sqlite")) as store:
+            for days in (0, 20, 31):
+                store.pages({"it:Nowhere"}, TODAY + datetime.timedelta(days=days), lambda *_: asked.append(days) or {})
+        self.assertEqual(asked, [0, 31])
+
+    def test_waits_as_long_as_the_server_says(self):
+        answers = [urllib.error.HTTPError("", 429, "", {"Retry-After": "0"}, None), io.BytesIO(b'{"entities": {"Q7": {}}}')]
+
+        def answer(*_, **__):
+            if isinstance(x := answers.pop(0), Exception):
+                raise x
+            return x
+
+        start = time.time()
+        self.assertEqual(articles.wikidata({"ids": "Q7"}, answer), {"Q7": {}})
+        self.assertLess(time.time() - start, 1.9)  # Not the two seconds of its own
 
     def test_reads_the_keychain(self):
         self.addCleanup(setattr, articles.subprocess, "run", articles.subprocess.run)

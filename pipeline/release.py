@@ -199,7 +199,7 @@ class Run:
         try:
             ids, pages = (set().union(*x) for x in zip(*(articles.named_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted)))
             with articles.Store() as store:
-                articles.refresh(store, ids | set(store.pages(pages).values()), articles.languages(country), self.today, say=self.say)
+                articles.refresh(store, ids | set(store.pages(pages, self.today).values()), articles.languages(country), self.today, say=self.say)
         except Exception as e:
             self.say(f"{country}: some articles are missing or old. {e}", look=True)
 
