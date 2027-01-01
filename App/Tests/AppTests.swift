@@ -131,6 +131,28 @@ import WayfinderKit
         #expect(small[kCGImagePropertyGPSDictionary] == nil && small[kCGImagePropertyPixelWidth] as? Int == 1000 && small[kCGImagePropertyPixelHeight] as? Int == 500)
     }
 
+    @Test func aPictureFromTheCameraIsUpright() async throws {
+        let size = CGSize(width: 2400, height: 1200), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = try #require(UIGraphicsImageRenderer(size: size, format: format).image { UIColor.red.setFill(); $0.fill(CGRect(origin: .zero, size: size)) }.cgImage)
+        // The camera's pixels lie on their side when the iPhone is held upright
+        let data = try #require(await Pictures.reduced(UIImage(cgImage: drawn, scale: 1, orientation: .right)))
+        let small = try #require(UIImage(data: data))
+        #expect(small.size == CGSize(width: 500, height: 1000) && small.imageOrientation == .up)
+    }
+
+    @Test func findsReviewsInOtherLanguages() {
+        let italian = "Ottimo caffè e personale molto gentile, ci torneremo sicuramente."
+        #expect(Language.foreign(italian, preferred: ["en-US"]) == "it")
+        #expect(Language.foreign("Sehr schöner Ort, aber am Wochenende ist es zu voll.", preferred: ["en-US", "it-CH"]) == "de")
+        // The person reads it, also when it isn't their first language
+        #expect(Language.foreign(italian, preferred: ["de-CH", "it-CH"]) == nil)
+        #expect(Language.foreign("Great coffee and very friendly staff.", preferred: ["en-GB"]) == nil)
+        #expect(Language.foreign("咖啡很好喝，服务也很周到。", preferred: ["en-US"]) == "zh-Hans")
+        #expect(Language.foreign("咖啡很好喝，服务也很周到。", preferred: ["zh-Hans-CN"]) == nil)
+        #expect(Language.foreign("👍👍 10/10", preferred: ["en-US"]) == nil)
+    }
+
     @Test func postsToMangroveAndDeletes() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeMangrove.self]
