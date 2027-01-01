@@ -284,7 +284,7 @@ extension Timetable {
     /// can have the same number too, but only share a few stops.
     static func isSame(_ a: TransitLine, _ b: TransitLine) -> Bool {
         guard let one = a.line.key?.source, let other = b.line.key?.source, one != other, a.line.mode == b.line.mode, !a.line.sign.isEmpty,
-              a.line.sign.caseInsensitiveCompare(b.line.sign) == .orderedSame else { return false }
+              plain(a.line.sign) == plain(b.line.sign) else { return false }
         let ways = [a, b].map { $0.ways.flatMap(\.stops).map(\.coordinate) }.sorted { $0.count < $1.count }
         return 2 * ways[0].count { stop in ways[1].contains { $0.distance(to: stop) < 150 } } > ways[0].count
     }
@@ -327,12 +327,12 @@ extension Timetable {
         if line.mode == "subway", !number.isEmpty, let same = railways.first(where: { $0.line.mode == "subway" && Self.number(Self.plain($0.line.ref)) == number }) { return same }
         guard let stops = line.key.flatMap(self.line)?.ways.first?.stops else { return nil }
         // A funicular often has only two stops, and a sign that nobody else uses
-        let isLift = ["funicular", "cable"].contains(line.mode)
-        guard stops.count > (isLift ? 1 : 2) else { return nil }
+        let lifts: Set = ["funicular", "cable"], isLift = lifts.contains(line.mode), isShort = stops.count < 3
+        guard !isShort || isLift && stops.count == 2 else { return nil }
         let shared = railways.map { railway in
-            if isLift, railway.line.mode != line.mode { return 0 }
+            if isShort, !lifts.contains(railway.line.mode) { return 0 }
             let others = railway.ways.flatMap(\.stops)
-            return stops.count { stop in others.contains { $0.coordinate.distance(to: stop.coordinate) < (isLift ? 150 : 300) } }
+            return stops.count { stop in others.contains { $0.coordinate.distance(to: stop.coordinate) < (isShort ? 150 : 300) } }
         }
         guard let most = shared.max(), Double(most) >= 0.8 * Double(stops.count) else { return nil }
         // Trains that run along a metro have fewer stops than it
@@ -359,7 +359,7 @@ extension Timetable {
         func named(_ key: Journey.Line.Key) -> TransitLine? {
             guard var out = self.line(key) else { return nil }
             out.line = .init(ref: line.line.ref, name: line.line.name, mode: line.line.mode, color: line.line.color, key: key)
-            out.network = line.network
+            (out.network, out.track) = (line.network, line.track)
             let known = line.ways.flatMap(\.stops)
             for (i, way) in out.ways.enumerated() {
                 for (j, stop) in way.stops.enumerated() {
@@ -367,6 +367,8 @@ extension Timetable {
                     guard let same = known.min(by: { $0.coordinate.distance(to: stop.coordinate) < $1.coordinate.distance(to: stop.coordinate) }), same.coordinate.distance(to: stop.coordinate) < 200 else { continue }
                     (out.ways[i].stops[j].changes, out.ways[i].stops[j].place) = (same.changes, same.place)
                 }
+                // Without the operator's shape, the map's track says better where it goes than straight lines
+                if !line.track.isEmpty, way.path == way.stops.map(\.coordinate) { out.ways[i].path = [] }
             }
             return out
         }
@@ -383,7 +385,11 @@ extension Timetable {
         }
         // Another operator can have the same number for a line that only shares a station
         var tried: Set<Journey.Line.Key> = [], best: (line: TransitLine, stops: [TransitLine.Stop], shared: Int)?
-        for stop in mine.sorted(by: { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }).prefix(6) {
+        // A station is there once for each way, and the two platforms of one are close to each other
+        let stations = mine.sorted { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }.reduce(into: [TransitLine.Stop]()) { all, stop in
+            if all.count < 6, !all.contains(where: { $0.coordinate.distance(to: stop.coordinate) < 100 }) { all.append(stop) }
+        }
+        for stop in stations {
             for key in keys(near: stop.coordinate, within: isTrain ? 600 : 250) where tried.insert(key).inserted {
                 guard let found = named(key), let longest = found.ways.map(\.stops).max(by: { $0.count < $1.count }) else { continue }
                 let shared = longest.count { has(mine, $0) }

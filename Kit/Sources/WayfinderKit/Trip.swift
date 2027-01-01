@@ -173,11 +173,14 @@ public enum Directions {
     /// - Parameters:
     ///   - heading: the direction of travel, for a new route on the way, so that it doesn't start with a U-turn.
     ///   - meters: see `place`.
-    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil) -> String {
+    ///   - atStart, atEnd: which of the two places may be on another street within those meters. With both, a walk could begin on the
+    ///     other side of a river, next to its end.
+    public static func request(from a: Coordinate, to b: Coordinate, mode: TravelMode, options: RouteOptions = RouteOptions(), miles: Bool = false, heading: Double? = nil, trip: [Coordinate]? = nil, within meters: Int? = nil,
+                               atStart: Bool = true, atEnd: Bool = true) -> String {
         let cost = costing(mode, options)
-        var start = place(a, mode, trip, meters)
+        var start = place(a, mode, trip, atStart ? meters : nil)
         if let heading, mode != .walk { start["heading"] = Int(heading); start["heading_tolerance"] = 60 }
-        return json(["locations": [start, place(b, mode, trip, meters)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
+        return json(["locations": [start, place(b, mode, trip, atEnd ? meters : nil)], "costing": cost.name, "costing_options": [cost.name: cost.options], "turn_lanes": true,
                      "directions_options": ["units": miles ? "miles" : "kilometers", "language": "en-US"]])
     }
 

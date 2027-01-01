@@ -157,6 +157,18 @@ def only_notable(places, towns, notable, lines, streets, kx, ky):
     return [p for article, p in best.items() if article not in known]
 
 
+def without_doubles(places, kx, ky):
+    """The same place is often both a node and an outline. Keeps the one that says more."""
+    seen, unique = {}, []
+    for p in sorted(places, key=lambda p: (-len(p["tags"]), p["osm"])):
+        key = (plain(p["name"]), p["kind"]["id"])
+        if p["name"] and any(abs(q["lat"] - p["lat"]) * ky < 120 and abs(q["lon"] - p["lon"]) * kx < 120 for q in seen.get(key, [])):
+            continue
+        seen.setdefault(key, []).append(p)
+        unique.append(p)
+    return unique
+
+
 def at_terminals(airports, terminals, kx, ky):
     """Moves each airport to its largest terminal. Its own middle is on a runway, and the way there would end at the back of the field."""
     def off(a, t):
@@ -215,16 +227,10 @@ def build(osm_path, area, out_path):
 
     same_articles([p["tags"] for p in places + notable + lines + towns] + [t for ps in streets.values() for *_, t in ps])
 
-    at_terminals([p for p in places if p["tags"].get("aeroway") == "aerodrome"], terminals, kx, ky)
-
-    # The same place is often both a node and an outline. Keep the one that says more.
-    seen, unique = {}, []
-    for p in sorted(places, key=lambda p: (-len(p["tags"]), p["osm"])):
-        key = (plain(p["name"]), p["kind"]["id"])
-        if p["name"] and any(abs(q["lat"] - p["lat"]) * ky < 120 and abs(q["lon"] - p["lon"]) * kx < 120 for q in seen.get(key, [])):
-            continue
-        seen.setdefault(key, []).append(p)
-        unique.append(p)
+    unique = without_doubles(places, kx, ky)
+    # Only now, or an airport that is there twice would be in two places. And a terminal can have its airport's name
+    at_terminals([p for p in unique if p["tags"].get("aeroway") == "aerodrome"], terminals, kx, ky)
+    unique = without_doubles(unique, kx, ky)
 
     # A square that is also a sight is there once
     sights = {p["osm"] for p in unique}

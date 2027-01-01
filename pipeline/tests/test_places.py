@@ -134,6 +134,18 @@ class Places(unittest.TestCase):
             db.close()
         self.assertEqual([(name, int(lat * 1000), int(lon * 1000)) for name, lat, lon in found], [("Aeroporto", 41021, 12021)])
 
+    def test_an_airport_that_is_there_twice(self):
+        file = File()
+        file.square(12.02, 41.02, 0.02, aeroway="aerodrome", name="Aeroporto", iata="XYZ")
+        file.node(12.0301, 41.0301, aeroway="aerodrome", name="Aeroporto")
+        file.square(12.031, 41.021, 0.001, aeroway="terminal", name="Aeroporto")
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            file.write(os.path.join(folder, "a.osm"))
+            places.build(os.path.join(folder, "a.osm"), AREA, os.path.join(folder, "places.sqlite"))
+            with contextlib.closing(sqlite3.connect(os.path.join(folder, "places.sqlite"))) as db:
+                found = db.execute("SELECT name, lat, lon FROM place WHERE kind = 'airport'").fetchall()
+        self.assertEqual([(name, int(lat * 1000), int(lon * 1000)) for name, lat, lon in found], [("Aeroporto", 41021, 12031)])
+
     def test_a_ferry_stop_is_not_a_sight(self):
         f = File()
         # Venice's piers have entries in Wikidata

@@ -136,10 +136,11 @@ actor DirectionsEngine {
             return next
         }
         // Operators think that people change faster than they do along the streets. When none works out or only a late one does, look for
-        // those with more time to change, and then for the ones after them
+        // those with more time to change, and then for the ones after them. Once without it, because it also counts where a train that
+        // the timetable has in two parts goes on
         var missed = Date.distantFuture, tried: Set<Journey> = []
-        for changing in [0, 4, 10, 10, 10] {
-            if let first = found.compactMap(\.arrive).min(), changing != 4 || first < missed.addingTimeInterval(1800) { break }
+        for (i, changing) in [0, 4, 10, 0, 10, 10].enumerated() {
+            if let first = found.compactMap(\.arrive).min(), i > 2 || first < missed.addingTimeInterval(1800) { break }
             try Task.checkCancellation()
             let journeys = together?.nextJourneys(from: q.from, to: q.to, leaving: leaving, walks: walks(engines.0), walksThere: walks(engines.1))
                 ?? timetable.nextJourneys(from: q.from, to: q.to, leaving: leaving, changing: changing, walks: walks(engines.0))
@@ -284,12 +285,14 @@ actor DirectionsEngine {
     /// - Parameter trip: the ends of the whole trip, when this is a piece of it.
     private func street(_ q: Question, on roads: Roads, trip: [Coordinate]? = nil) throws -> Trip {
         let engine = try engine(for: roads), mode = q.staysOnLand ? .transit : q.mode
-        func ask(within meters: Int?) throws -> String {
-            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters))
+        func ask(within meters: Int?, atStart: Bool = true, atEnd: Bool = true) throws -> String {
+            try engine.route(rawRequest: Directions.request(from: q.from, to: q.to, mode: mode, options: q.options, miles: q.miles, heading: q.heading, trip: trip, within: meters, atStart: atStart, atEnd: atEnd))
         }
+        // On foot and by bike, only one end moves, or the way could begin across a river, next to its end
+        let wider: [(Int?, Bool, Bool)] = Self.around.flatMap { q.mode == .car ? [($0, true, true)] : [($0, true, false), ($0, false, true)] }
         var found: String?
-        for meters in [nil] + Self.around where found == nil {
-            do { found = try ask(within: meters) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
+        for (meters, atStart, atEnd) in [(nil, true, true)] + wider where found == nil {
+            do { found = try ask(within: meters, atStart: atStart, atEnd: atEnd) } catch { Self.log.info("No way: \(String(describing: error), privacy: .public)") }
         }
         guard let answer = found else { throw DirectionsProblem.noWay }
         let details = try? engine.traceAttributes(rawRequest: Directions.detailsRequest(shape: Directions.shape(of: answer), mode: mode, options: q.options))

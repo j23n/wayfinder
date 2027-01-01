@@ -65,6 +65,9 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         // Only an end may move to another street
         let wide = Directions.request(from: c, to: end, mode: .car, trip: [end], within: 200)
         #expect(wide.contains(#""radius":200"#) && wide.contains(#""minimum_reachability":0"#) && !Directions.request(from: c, to: end, mode: .car).contains("radius"))
+        // For a walk only one of them does
+        let counts = [(true, true), (true, false), (false, true)].map { Directions.request(from: c, to: end, mode: .walk, within: 200, atStart: $0.0, atEnd: $0.1).components(separatedBy: "radius").count - 1 }
+        #expect(counts == [2, 1, 1])
     }
 }
 

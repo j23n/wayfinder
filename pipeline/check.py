@@ -389,6 +389,7 @@ def compare_app(new, old, tool, today, expected=(), like=()):
         untimed = [sign for (_, sign), ok in zip(rails, b["rails"]) if not ok]
         if untimed:
             notes.append(f"{len(untimed)} of {len(rails)} metro and tram lines have no times next week: {', '.join(untimed[:12])}")
+    if b.get("signs"):
         odd = unknown(b["signs"], [sign for _, sign in rails])
         if len(odd) > max(10, len(b["signs"]) / 2):
             problems.append(f"public transport: the map knows no metro or tram called {', '.join(odd[:5])} and {len(odd) - 5} more of the timetable's {len(b['signs'])}. They may be buses")
