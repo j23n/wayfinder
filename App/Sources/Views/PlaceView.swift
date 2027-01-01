@@ -156,45 +156,91 @@ struct MapOffer: View {
     private var note: some View { Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted) }
 }
 
-/// What leaves next from a stop.
+/// The lines at a stop, and what leaves next.
 private struct Departures: View {
     @Environment(AppModel.self) private var model
     let place: Place
-    @State private var next: [Timetable.Departure] = []
+    @State private var lines: [TransitLine] = []
+    @State private var next: [Timetable.Next] = []
+    @State private var now = Date()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !lines.isEmpty {
+                SectionTitle("Lines")
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(lines) { line in
+                            Button { model.open(sign: line, from: place.coordinate) } label: { LineBadge(line: line.line).frame(minHeight: 44).contentShape(.rect) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(line.title)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+                .padding(.horizontal, -20)
+                .padding(.vertical, -6)
+            }
             if !next.isEmpty {
                 SectionTitle("Next departures")
-                ForEach(Array(next.enumerated()), id: \.offset) { i, d in
-                    let day = Units.day(d.time, in: model.zone)
-                    if !day.isEmpty, i == 0 || day != Units.day(next[i - 1].time, in: model.zone) {
-                        Text(day.capitalizedFirst).font(.footnote.weight(.semibold)).foregroundStyle(Theme.muted).padding(.top, i == 0 ? 0 : 10).padding(.bottom, 6)
-                    }
+                ForEach(next, id: \.self) { n in
                     Line()
-                    HStack(spacing: 10) {
-                        LineBadge(line: d.line)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(d.headsign).font(.subheadline).lineLimit(1)
-                            if d.line.isOnRequest { Text("Book ahead").font(.footnote).foregroundStyle(Theme.muted) }
-                        }
-                        Spacer()
-                        Text(Units.clock(d.time, in: model.zone)).font(.subheadline.weight(.medium)).monospacedDigit()
-                    }
-                    .frame(minHeight: 42)
+                    Button { model.open(n, from: place.coordinate) } label: { row(n) }.buttonStyle(.plain)
                 }
-                if let time = next.map(\.time).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
+                if let time = next.flatMap(\.times).max(), let last = model.endedTimetable(at: [place], before: time) { OldTimetable(last: last).padding(.top, 8) }
             }
         }
         .task(id: place.id) {
-            guard let timetable = model.library.pack(at: place.coordinate)?.timetable else { return }
-            let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0
+            let c = place.coordinate, reach = place.kindID == "station" ? 200.0 : 40.0, railways = model.railways, id = place.id, isStation = place.kindID == "station"
+            let timetable = model.library.pack(at: c)?.timetable
+            let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
+            lines = rails
+            await model.findLines(at: place)
+            if !isStation { lines += model.stopLines(at: place) }
+            guard let timetable else { return }
             // What has left goes away, also while the page stays open
             repeat {
-                next = await Task.detached { timetable.nextDepartures(near: c, within: reach, after: Date(), limit: 10) }.value
-                while !Task.isCancelled, let first = next.first, first.time > Date() { try? await Task.sleep(for: .seconds(20)) }
+                let time = Date()
+                next = await Task.detached { timetable.nextByLine(near: c, within: reach, after: time, limit: 16, railways: rails) }.value
+                now = time
+                try? await Task.sleep(for: .seconds(20))
             } while !Task.isCancelled && !next.isEmpty
         }
+    }
+
+    private func row(_ n: Timetable.Next) -> some View {
+        HStack(spacing: 10) {
+            LineBadge(line: n.line)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(n.headsign).font(.subheadline).lineLimit(1)
+                if n.line.isOnRequest { Text("Book ahead").font(.footnote).foregroundStyle(Theme.muted) }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 1) {
+                if let first = n.times.first { Text(wait(first)).font(.subheadline.weight(.semibold)) }
+                if n.times.count > 1 { Text("then " + n.times.dropFirst().map(later).joined(separator: ", ")).font(.footnote).foregroundStyle(Theme.muted) }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .layoutPriority(1)
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: 46)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func minutes(_ time: Date) -> Int { Int((time.timeIntervalSince(now) / 60).rounded(.down)) }
+
+    private func wait(_ time: Date) -> String {
+        let m = minutes(time)
+        return m < 1 ? "Now" : m < 60 ? "\(m) min" : Units.time(time, in: model.zone, now: now).capitalizedFirst
+    }
+
+    private func later(_ time: Date) -> String {
+        let m = minutes(time)
+        return m < 60 ? "\(m)" : Units.clock(time, in: model.zone)
     }
 }
 
