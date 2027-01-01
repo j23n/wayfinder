@@ -382,6 +382,8 @@ final class Downloads {
         tasks[key] = nil
         received[key] = nil
         let wasRefused = refused.remove(key) != nil, wait = Date().timeIntervalSince(asked.removeValue(forKey: key) ?? .distantPast)
+        // The last parts can arrive together. Then the map opens before iOS has said that all of them ended
+        guard installs[id] == nil else { return goOn() }
         let error = error as? URLError, isCancelled = error?.code == .cancelled
         // Mobile data that was allowed or forbidden cancels a part without a reason, and it mustn't go on as before
         if let data = error?.downloadTaskResumeData, !isCancelled || error?.backgroundTaskCancelledReason != nil { try? data.write(to: rest(key)) }
