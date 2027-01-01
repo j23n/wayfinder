@@ -172,6 +172,18 @@ final class TourTests: XCTestCase {
         picture("17-contents")
         tap("La facciata")
         picture("18-section")
+        XCTAssertTrue(app.staticTexts["La facciata"].isHittable)
+        // From far down in the article and back to the same place
+        let museum = app.links.matching(NSPredicate(format: "label CONTAINS 'Museo diocesano'")).firstMatch
+        for _ in 0 ..< 8 where !museum.isHittable { app.scrollViews.firstMatch.swipeUp(velocity: .slow) }
+        picture("19-far-down")
+        let before = museum.frame.minY
+        museum.tap()
+        XCTAssertTrue(app.staticTexts["Museo di San Petronio"].waitForExistence(timeout: 5))
+        app.buttons["Back to Basilica di San Petronio"].tap()
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 5))
+        picture("20-back-far-down")
+        XCTAssertEqual(museum.frame.minY, before, accuracy: 3)
     }
 
     @MainActor func testTownWithoutAMap() {

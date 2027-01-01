@@ -335,11 +335,12 @@ final class AppModel {
 
     var articles: ArticleSearch { ArticleSearch(library.packs) }
 
-    /// Where the person is in an article: its language, and the part at the top.
+    /// Where the person is in an article: its language, the part at the top, and how much of that is above the screen.
     struct Reading {
         var language: String?
         var translates = false
         var part: Int?
+        var past: CGFloat = 0
     }
 
     /// By the places' IDs, for when the person comes back from a link.

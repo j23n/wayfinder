@@ -65,10 +65,10 @@ struct ArticleView: View {
     @State private var isTranslating = false
     @State private var failed = false
     @State private var canTranslate = false
-    /// The part at the top of the screen.
-    @State private var top: Int?
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var spot = Spot()
 
-    private static let scheme = "wayfinder-article"
+    private nonisolated static let scheme = "wayfinder-article"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -78,14 +78,17 @@ struct ArticleView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if isTranslating || translated != nil || failed { state(article).padding(.top, 14).id(-1) }
-                        ForEach(Array((translated ?? article.parts).enumerated()), id: \.offset) { _, part in view(of: part) }
+                        ForEach(Array((translated ?? article.parts).enumerated()), id: \.offset) { index, part in
+                            view(of: part).onGeometryChange(for: Spot.Frame.self) { Spot.Frame(y: $0.frame(in: .scrollView).minY, inText: $0.frame(in: .named(Self.scheme)).minY, height: $0.size.height) } action: { moved(index, to: $0) }
+                        }
                         credit(article).id(Int.max)
                     }
                     .scrollTargetLayout()
                     .padding(.horizontal, 20)
                     .padding(.bottom, 40)
+                    .coordinateSpace(.named(Self.scheme))
                 }
-                .scrollPosition(id: $top, anchor: .top)
+                .scrollPosition($position, anchor: .top)
                 .id(article.language)
             }
         }
@@ -129,7 +132,12 @@ struct ArticleView: View {
         failed = false
         guard let article else { return }
         let before = model.reading[place.id]
-        top = before?.language == article.language ? before?.part : nil
+        position = ScrollPosition(idType: Int.self, edge: .top)
+        (spot.part, spot.past, spot.wanted) = (0, 0, nil)
+        if let before, before.language == article.language, let part = before.part {
+            spot.wanted = (part, before.past)
+            position.scrollTo(id: part, anchor: .top)
+        }
         canTranslate = await Language.canTranslate(article.language, to: Language.own)
         if before?.translates == true { translate() }
     }
@@ -143,16 +151,29 @@ struct ArticleView: View {
     /// Remembers where the person was, for when they come back from another place.
     private func keep() {
         guard let article else { return }
-        model.reading[place.id] = .init(language: article.language, translates: translated != nil || isTranslating, part: top)
+        model.reading[place.id] = .init(language: article.language, translates: translated != nil || isTranslating, part: spot.part, past: spot.past)
+    }
+
+    /// A part has a new place on the screen. The one at the top is where the person is.
+    private func moved(_ part: Int, to frame: Spot.Frame) {
+        if let wanted = spot.wanted {
+            // The part is there now, so the line in it can be found
+            guard wanted.part == part else { return }
+            spot.wanted = nil
+            (spot.part, spot.past) = wanted
+            if wanted.past > 0 { position.scrollTo(y: frame.inText + wanted.past) }
+        } else if frame.y <= 1, frame.y + frame.height > 1 {
+            (spot.part, spot.past) = (part, max(0, -frame.y))
+        }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             Button { model.back() } label: { Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)) }.buttonStyle(RoundButton()).accessibilityLabel("Back")
             VStack(alignment: .leading, spacing: 1) {
-                Text(article?.title ?? place.title).font(.headline).lineLimit(1).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
+                Text(article?.title ?? place.title).font(.headline).lineLimit(2).minimumScaleFactor(0.8).accessibilityAddTraits(.isHeader)
                 if let url = article?.url {
-                    Button { openURL(url) } label: { HStack(spacing: 3) { Text("View on Wikipedia"); Image(systemName: "arrow.up.right").imageScale(.small) } }
+                    Button { openURL(url) } label: { HStack(spacing: 3) { Text("View on Wikipedia").lineLimit(1).minimumScaleFactor(0.8); Image(systemName: "arrow.up.right").imageScale(.small) } }
                         .buttonStyle(.plain).font(.footnote).foregroundStyle(Theme.transit)
                 }
             }
@@ -160,7 +181,8 @@ struct ArticleView: View {
             if let article, !article.contents.isEmpty {
                 Menu {
                     ForEach(article.contents, id: \.index) { index, part in
-                        Button((part.kind == .subheading ? "    " : "") + (translated?[index].text ?? part.text)) { withAnimation { top = index } }
+                        // A menu can't indent the second line of a long name
+                        Button((part.kind == .subheading ? "–  " : "") + (translated?[index].text ?? part.text)) { withAnimation { position.scrollTo(id: index, anchor: .top) } }
                     }
                 } label: { Image(systemName: "list.bullet").font(.system(size: 14, weight: .semibold)) }
                     .menuOrder(.fixed)
@@ -232,6 +254,17 @@ struct ArticleView: View {
         .foregroundStyle(Theme.muted)
         .padding(.top, 24)
     }
+}
+
+/// Where the person is in an article: the part at the top of the screen, and how far its start is above it. The views don't
+/// watch it, as it changes all the time while the person scrolls.
+@MainActor private final class Spot {
+    struct Frame: Equatable, Sendable { var y, inText, height: CGFloat }
+
+    var part = 0
+    var past: CGFloat = 0
+    /// Where to go back to, until that part is there.
+    var wanted: (part: Int, past: CGFloat)?
 }
 
 /// The languages of articles, and the system's translation between them. It asks the person before it downloads a language.
