@@ -692,6 +692,22 @@ class Release(Case):
         there = check.published("west", self.at("there"), self.at("cache"), "file://" + self.at("web", "maps.json"))
         self.assertEqual(open(os.path.join(there, "timetable", "tt.bin")).read(), "2")
 
+    def test_builds_a_map_again_when_another_region_is_behind_its_border(self):
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0], ["east", 12, 0, 0.5, 0.2]], "east": []}  # A road and a ferry
+        self.run_it(anyway=["west", "east"])
+        self.assertEqual(self.run_it(), [])
+        self.behind["west"] = [["east", 0, 0, 0.5, 0.2]]
+        self.run_it(maps=True, anyway=["west", "east"])
+        self.behind["west"] = [["east", 0, 0, 0.5, 1.0]]
+        self.assertEqual(self.run_it(dry=True), ["west"])
+        # A map that waits to be published is built again too
+        self.assertEqual(self.run_it(dry=True), ["west articles"])
+        path = self.at("work", "maps", "west", "manifest.json")
+        info = json.load(open(path))
+        info["crossings"]["points"] = [["gone", 0, 0, 0.5, 1.0]]
+        json.dump(info, open(path, "w"))
+        self.assertEqual(self.run_it(dry=True), ["west"])
+
     def test_a_map_whose_region_is_gone_goes_off_the_list(self):
         for module, name, other in ((release.regions, "load", lambda: [WEST, EAST]), (release.Run, "network", lambda *a: None)):
             self.addCleanup(setattr, module, name, getattr(module, name))
@@ -754,7 +770,7 @@ class Release(Case):
         self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), (["west articles"], ["east", "west"]))
 
     def test_holds_back_the_second_of_two_neighbors_whose_roads_differ(self):
-        self.behind = {"west": [["east", 0, 0, 44.5, 11.0]], "east": []}
+        self.behind = {"west": [["east", 0, 0, 0.5, 1.0]], "east": []}
         self.run_it()
         self.assertEqual((len(self.web()), len(self.run.counts["held back"])), (1, 1))
         # Also in the next run, which builds neither again
