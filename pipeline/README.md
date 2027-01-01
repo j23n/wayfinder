@@ -101,11 +101,11 @@ The table `trail` has a row for each: its `id`, `r` and the relation's number, `
 | `ways`, `surface` | How many meters are on which kind of way and surface, such as `path`, `track` or `road` |
 | `hard` | The hardest path on it, from 1 to 6 by the Swiss Alpine Club's scale |
 | `ref`, `from`, `to`, `marks`, `runBy`, `website`, `about`, `checked` | What OpenStreetMap says about it. `marks` puts `osmc:symbol` into words |
-| `stages` | The routes that it consists of, with their IDs, names and lengths |
+| `stages` | The routes that it consists of, with their IDs, names and lengths, when they are 3 km or longer on average |
 | `isCut` | Part of it is outside the OpenStreetMap file |
 
 - The length, the ascent and the descent are measured, because few routes have them as tags, and many of those are wrong. The heights come from the same Terrain Tiles as the directions'. They are evened out over 250 m, and only a way up or down of more than 5 m counts.
-- The members of a route are often out of order, so `trails.py` joins them by their ends, over gaps of up to 30 m.
+- The members of a route are often out of order, so `trails.py` joins them by their ends, over gaps of up to 30 m. Where that leaves gaps, such as in a route with another street for each direction, it looks for one line from end to end, over gaps of up to 100 m. That line has to pass within 60 m of nine tenths of the route.
 - Some regions have a route without a name for each path between two signposts. Those have the rank 5: the app shows one when the person taps it or searches for its name, but not among the trails around them.
 - Detours, shortcuts and ways to a trail (`role`) are left out. So are routes that are only planned, and pieces shorter than 300 m.
 

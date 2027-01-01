@@ -40,6 +40,21 @@ class Lines(unittest.TestCase):
         near = [(x, y + 0.00018) for x, y in up(5, 10)]
         self.assertEqual(len(trails.join([up(0, 5), near])), 1)
 
+    def test_one_line_through_what_does_not_follow(self):
+        # Another street for each direction, 40 m apart
+        there, back = up(5, 15), [(12.05, 41.005), *up(6, 14, 12.0505)[1:], (12.05, 41.015)]
+        parts = trails.join([up(0, 5), there, back[::-1], up(15, 20)])
+        self.assertEqual(len(parts), 2)
+        self.assertEqual(trails.whole(parts), up(0, 20))
+        # A gap of 90 m, and one of 200 m
+        near, far = [(x, y + 0.0008) for x, y in up(5, 10)], up(7, 10)
+        self.assertEqual(trails.whole([up(0, 5), near]), up(0, 5) + near)
+        self.assertIsNone(trails.whole([up(0, 5), far]))
+        # A long branch is a part of the trail, and so are two rings
+        self.assertIsNone(trails.whole([up(0, 10), [(12.05 + STEP * i, 41.005) for i in range(9)]]))
+        ring = [(12.05, 41.0), (12.06, 41.0), (12.06, 41.01), (12.05, 41.0)]
+        self.assertIsNone(trails.whole([ring, [(x, y + 0.02) for x, y in ring]]))
+
     def test_only_the_short_way_around_a_roundabout(self):
         ring = [(0, 0), (1e-4, 0), (2e-4, 1e-4), (1e-4, 2e-4), (0, 2e-4), (-1e-4, 1e-4), (0, 0)]
         got = trails.rounds([[(0, -1e-3), (0, 0)], ring, [(1e-4, 0), (1e-3, 0)]])
@@ -102,9 +117,10 @@ class Build(unittest.TestCase):
         self.assertEqual(words, {"perche": ["r1"], "42": ["r1"]})
 
     def test_stages(self):
-        ways = {1: (up(0, 5), {}), 2: (up(5, 10), {})}
-        found, _ = self.build({1: route("w1", **{"from": "A", "to": "B"}), 2: route("w2", name="Second day"), 3: route("r1", "r2", name="Long way")}, ways)
-        self.assertEqual(found["r3"]["stages"], [{"id": "r1", "name": "A – B", "meters": 556}, {"id": "r2", "name": "Second day", "meters": 556}])
+        ways = {1: (up(0, 30), {}), 2: (up(30, 60), {}), 3: (up(60, 65), {}), 4: (up(65, 70), {})}
+        found, _ = self.build({4: route("w3"), 5: route("w4"), 6: route("r4", "r5", name="From sign to sign"), 1: route("w1", **{"from": "A", "to": "B"}), 2: route("w2", name="Second day"), 3: route("r1", "r2", name="Long way")}, ways)
+        self.assertEqual(found["r3"]["stages"], [{"id": "r1", "name": "A – B", "meters": 3336}, {"id": "r2", "name": "Second day", "meters": 3336}])
+        self.assertNotIn("stages", found["r6"])
         self.assertEqual((len(found["r3"]["line"]), found["r1"]["name"]), (1, "A – B"))
 
     def test_what_is_left_out(self):

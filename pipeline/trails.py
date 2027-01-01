@@ -7,6 +7,7 @@ Each row has the trail as JSON, as the app's Trail.swift reads and saves it. A f
 """
 import functools
 import gzip
+import heapq
 import json
 import math
 import os
@@ -74,6 +75,75 @@ def join(pieces, gap=30):
             if joined:
                 break
     return parts
+
+
+def whole(parts, gap=100):
+    """One line from end to end through parts that don't follow each other, such as those of a route with another street
+    for each direction. None when more than a tenth of them is farther than 60 m from that line."""
+    from shapely import STRtree
+    from shapely.geometry import LineString, Point
+    kx, ky = 111195 * math.cos(math.radians(parts[0][0][1])), 111195
+
+    def flat(p):
+        return p[0] * kx, p[1] * ky
+
+    roads, group = {}, {}
+
+    def link(a, b):
+        roads.setdefault(a, {})[b] = roads.setdefault(b, {})[a] = meters(a, b)
+
+    def spread(start, name):
+        todo = [start]
+        while todo:
+            p = todo.pop()
+            if group.get(p) != name:
+                group[p] = name
+                todo += roads[p]
+
+    for part in parts:
+        for a, b in zip(part, part[1:]):
+            if a != b:
+                link(a, b)
+    for p in roads:
+        if p not in group:
+            spread(p, p)
+    # Where an end almost touches another part
+    points = list(roads)
+    tree, close = STRtree([Point(flat(p)) for p in points]), set()
+    for p in {end for part in parts for end in (part[0], part[-1])}:
+        close |= {(meters(p, points[i]), p, points[i]) for i in tree.query(Point(flat(p)).buffer(gap))}
+    for off, p, q in sorted(close):
+        if off <= gap and group[p] != group[q]:
+            spread(q, group[p])
+            link(p, q)
+
+    # The two loose ends that are farthest apart
+    ends, best = [p for p in roads if len(roads[p]) == 1], (0, None, None)
+    for start in ends[:40]:
+        far, back, todo = {start: 0}, {}, [(0, start)]
+        while todo:
+            long, p = heapq.heappop(todo)
+            if long > far[p]:
+                continue
+            for q, off in roads[p].items():
+                if long + off < far.get(q, math.inf):
+                    far[q], back[q] = long + off, p
+                    heapq.heappush(todo, (long + off, q))
+        end = max((p for p in ends if p in far), key=far.get)
+        if far[end] > best[0]:
+            best = far[end], end, back
+    long, p, back = best
+    if not long:
+        return None
+    line = [p]
+    while p in back:
+        p = back[p]
+        line.append(p)
+    first = parts[0][0]
+    if meters(first, line[-1]) < meters(first, line[0]):
+        line.reverse()
+    near, lines = LineString([flat(p) for p in line]).buffer(60), [LineString([flat(p) for p in part]) for part in parts]
+    return line if sum(l.difference(near).length for l in lines) <= 0.1 * sum(l.length for l in lines) else None
 
 
 def rounds(ways):
@@ -270,7 +340,9 @@ class Trails:
                 is_cut |= cut
             else:
                 is_cut = True
-        return join(pieces + rounds(ways)), is_cut
+        parts = [p for p in join(pieces + rounds(ways)) if length(p) > 1]
+        one = whole(parts) if len(parts) > 1 else None
+        return [one] if one else parts, is_cut
 
     @functools.lru_cache(None)
     def on(self, id, depth=0):
@@ -287,7 +359,6 @@ class Trails:
         """A trail as the app reads it, or None without a line."""
         tags = self.relations[id][0]
         parts, is_cut = self.line(id)
-        parts = [p for p in parts if length(p) > 1]
         if sum(map(length, parts)) < 300:
             return None
         name, start, end = text(tags, "name", most=200), text(tags, "from", most=100), text(tags, "to", most=100)
@@ -325,7 +396,8 @@ class Trails:
                 if long >= 300:
                     ends = [text(t, k, most=100) for k in ("from", "to")]
                     stages.append({"id": f"r{ref}", "name": " – ".join(ends) if all(ends) else text(t, "name", "ref", most=200) or "", "meters": round(long)})
-        if len(stages) > 1:
+        # Some trails have a route for each piece between two signposts, and nobody calls those stages
+        if len(stages) > 1 and sum(s["meters"] for s in stages) >= 3000 * len(stages):
             out["stages"] = stages
         return {k: v for k, v in out.items() if v is not None}
 
