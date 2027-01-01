@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from zoneinfo import ZoneInfo
@@ -463,6 +464,42 @@ class Release(Case):
         self.assertEqual((sorted(self.web()), self.run.counts["held back"], self.run.look), (["east"], ["West"], True))
         # It isn't built again to be published
         self.assertEqual((self.run_it(anyway=["west"]), sorted(self.web())), ([], ["east", "west"]))
+
+    def test_builds_as_many_at_once_as_the_cores_and_the_memory_carry(self):
+        GB = 10 ** 9
+        self.assertEqual([release.at_once(cores, 32 * GB) for cores in (1, 2, 5, 10)], [1, 2, 5, 6])
+        self.assertEqual([release.at_once(10, n * GB) for n in (4, 16)], [1, 3])
+        given = []
+        def build(args, **more):
+            given.append(args[args.index("--cores") + 1])
+            return self.build(args, **more)
+        release.subprocess.run = build
+        self.run_it(cores=10, memory=32 * GB)
+        self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
+
+    def test_a_map_waits_for_room_on_the_disk(self):
+        """Each needs 4 GB, and 5 have to stay free."""
+        self.addCleanup(setattr, release, "free", release.free)
+        for left, most in ((12, 1), (14, 2)):
+            release.free = lambda folder, left=left: left * 10 ** 9
+            run, seen = release.Run(self.at(f"disk{left}"), today=TODAY), []
+            def work(r):
+                with run.space(r):
+                    seen.append(len(run.taken))
+                    time.sleep(0.2)
+            with contextlib.redirect_stdout(io.StringIO()), concurrent.futures.ThreadPoolExecutor(2) as pool:
+                list(pool.map(work, (WEST, EAST)))
+            self.assertEqual((max(seen), run.taken, len(run.lines)), (most, set(), 2 - most))
+
+    def test_builds_the_largest_first(self):
+        def cut(run, wanted):
+            for r in wanted:
+                with open(run.at("cut", r["id"] + ".osm.pbf"), "w") as f:
+                    f.write("x" * (2 if r["id"] == "east" else 1))
+        self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
+        release.Run.cut = cut
+        self.run_it()
+        self.assertEqual(self.built, ["east", "west"])
 
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))

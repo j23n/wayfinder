@@ -38,6 +38,7 @@ pipeline/release.py                          # every region
 pipeline/release.py molise corsica Austria   # some regions, or all of a country's
 pipeline/release.py --dry-run                # does everything but publish
 pipeline/release.py --timetables             # never builds a new map
+pipeline/release.py --cores 6                # leaves the other cores alone
 pipeline/release.py --to /tmp/web            # publishes into a folder, to try it out
 ```
 
@@ -46,7 +47,7 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 
-It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It builds one map at once for every 12 GB of memory, or as many as `--jobs` says. Besides what `build.py` needs, it takes `pip install numpy scipy`.
+It works in `.build/release`, and needs about 40 GB there. `report.txt` says what happened and `logs/` has each build's output. It uses every core, or as many as `--cores` says, and builds as many maps at once, as long as there are 5 GB of memory for each. A map waits for the others when less than 5 GB of the disk would stay free. Besides what `build.py` needs, it takes `pip install numpy scipy`.
 
 ### The regions
 
