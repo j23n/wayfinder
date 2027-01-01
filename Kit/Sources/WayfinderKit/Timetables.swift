@@ -33,11 +33,23 @@ public struct Timetables: Sendable {
         return [first] + between + [last]
     }
 
-    /// - Parameter networks: countries' trains, for when no single one goes from the first map to the last.
-    public init?(_ packs: [Pack], networks: [Network] = []) {
+    /// The countries between two places, in the order of a trip.
+    /// - Parameter regions: all that are known, with a map or without.
+    public static func countries(from a: Coordinate, to b: Coordinate, in regions: [PackInfo]) -> [String] {
+        (0 ... 60).reduce(into: []) { all, i in
+            let p = Coordinate(lat: a.lat + (b.lat - a.lat) * Double(i) / 60, lon: a.lon + (b.lon - a.lon) * Double(i) / 60)
+            if let country = regions.first(where: { $0.contains(p) })?.country, !all.contains(country) { all.append(country) }
+        }
+    }
+
+    /// - Parameters:
+    ///   - packs: the maps from `packs(from:to:in:)`.
+    ///   - networks: countries' trains, for when no single one goes from the first map to the last.
+    public init?(_ packs: [Pack], networks: [Network] = [], from a: Coordinate, to b: Coordinate) {
         guard let last = packs.last?.timetable, packs.count > 1 else { return nil }
-        // In the order of the maps, because a journey goes through them one after another
-        let countries = packs.map(\.info.country), trains = networks.compactMap { n in countries.firstIndex(of: n.info.country).map { (at: $0, timetable: n.timetable) } }
+        // A journey goes through them one after another
+        let countries = Self.countries(from: a, to: b, in: packs.map(\.info) + networks.flatMap { $0.info.regions ?? [] })
+        let trains = networks.compactMap { n in countries.firstIndex(of: n.info.country).map { (at: $0, timetable: n.timetable) } }
         self.init(packs.dropLast().compactMap(\.timetable) + trains.sorted { $0.at < $1.at }.compactMap(\.timetable) + [last])
     }
 

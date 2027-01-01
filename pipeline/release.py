@@ -6,6 +6,7 @@
     pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
     pipeline/release.py --timetables             never builds a new map
     pipeline/release.py --maps                   builds every map again, however new it is
+    pipeline/release.py --networks Austria       only a country's main roads and trains, also when its maps aren't published
     pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --keep                   leaves the working files there, to build the same maps again sooner
@@ -64,10 +65,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, keep=False):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False, keep=False, networks=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
-        self.stored_articles, self.keep = stored_articles, keep
+        self.stored_articles, self.keep, self.networks = stored_articles, keep, networks
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -342,17 +343,17 @@ class Run:
     # A country's network
 
     def network(self, here, feeds, only_timetables=False):
-        """Builds, checks and publishes a country's main roads and trains, once all its maps are there."""
+        """Builds, checks and publishes a country's main roads and trains, once all its maps are there. With `--networks`, also without them."""
         country = network.area(here[0]["country"], here)
         name, title = country["id"], f"{country['name']}'s network"
         new, ready = self.at("maps", name), self.at("maps", name + ".json")
         maps = {m["info"]["id"]: m["info"] for m in check.list_of(self.source) if m["info"]["format"] == build.FORMAT}
         maps.update({r["id"]: self.read(f"maps/{r['id']}/manifest.json", None) for r in here if self.dry and self.is_built(r)})
         missing = [r["name"] for r in here if "crossings" not in maps.get(r["id"], {})]
-        if missing:
-            return self.say(f"{title}: waits for the maps of {', '.join(missing[:5])}{f' and {len(missing) - 5} more' if len(missing) > 5 else ''}")
-        maps, trains = [maps[r["id"]] for r in here], feeds.get(name, [])
         listed = any(m["info"]["id"] == name for m in check.list_of(self.source, "networks"))
+        if missing and not (self.networks or listed):
+            return self.say(f"{title}: waits for the maps of {', '.join(missing[:5])}{f' and {len(missing) - 5} more' if len(missing) > 5 else ''}")
+        maps, trains = [maps.get(r["id"]) or build.about(r) for r in here], feeds.get(name, [])
         extracts = sorted({x for r in here for x in r["extracts"]})
         fresh = lambda x: os.path.exists(self.main(x)) and time.time() - os.path.getmtime(self.main(x)) < OLD * 86400
         goal = {"timetable": self.print_of(trains), "maps": hashlib.sha256(json.dumps([[m["id"], m["bbox"], m.get("crossings")] for m in maps]).encode()).hexdigest()}
@@ -404,9 +405,9 @@ class Run:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
         is_old = lambda r: r["id"] not in best or maps or best[r["id"]]["date"] < oldest or "trails" not in best[r["id"]]["sizes"] or "crossings" not in best[r["id"]] or best[r["id"]].get("border") != build.lines(r["border"])
-        whole = [] if only_timetables else [r for r in chosen if is_old(r)]
+        whole = [] if only_timetables or self.networks else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
-        rest = [r for r in chosen if r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
+        rest = [r for r in chosen if not self.networks and r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
         same = len(chosen) - len(whole) - len(rest)
         self.say(f"{len(whole)} maps to build, {len(rest)} timetables to build, {same} regions without a change")
         if whole or rest:
@@ -510,6 +511,7 @@ def main():
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--timetables", action="store_true", help="only new timetables")
     kind.add_argument("--maps", action="store_true", help="build every map again")
+    kind.add_argument("--networks", action="store_true", help="only countries' main roads and trains, also of those whose maps aren't published")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
     p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--keep", action="store_true", help="leaves the working files of maps that aren't published, to build them again sooner")
@@ -532,7 +534,7 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, keep=a.keep)
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, keep=a.keep, networks=a.networks)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False

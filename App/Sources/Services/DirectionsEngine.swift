@@ -47,14 +47,16 @@ actor DirectionsEngine {
     /// - Parameters:
     ///   - networks: countries' main roads and trains, for the regions in between.
     ///   - others: the maps that could be downloaded.
-    func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = []) throws -> Answer {
+    ///   - beyond: regions without a map, whose main roads are in a network that could be downloaded.
+    func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = [], beyond: [PackInfo] = []) throws -> Answer {
         let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
         if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) {
             // It needs no other map, but the fastest road may lead through one that is there
             return Answer(trips: try trips(q, through: q.mode == .transit ? Maps(packs: [pack]) : Maps(packs: packs, networks: networks)))
         }
-        let maps = Maps(packs: packs, networks: networks, others: others)
-        let missing = q.mode == .transit ? try maps.missing(at: places) : try missing(q, through: maps)
+        // Each of the places needs a map of its own, whatever there is in between
+        let ends = try Maps(packs: packs, others: others).missing(at: places), maps = Maps(packs: packs, networks: networks, others: others + beyond)
+        let missing = q.mode == .transit ? ends : try missing(q, through: maps)
         guard !missing.isEmpty else { return Answer(trips: try trips(q, through: maps)) }
         // Public transport needs the maps of all the places
         return Answer(trips: q.mode == .transit ? [] : (try? trips(q, through: Maps(packs: packs, networks: networks))) ?? [], missing: missing)
@@ -94,7 +96,7 @@ actor DirectionsEngine {
     private func rides(_ q: Question, through maps: Maps) throws -> [Trip] {
         let home = maps.pack(with: q.from, q.to), packs = home.map { [$0] } ?? Timetables.packs(from: q.from, to: q.to, in: maps.packs)
         guard let first = packs.first, let last = packs.last else { throw DirectionsProblem.outside }
-        let together = Timetables(packs, networks: maps.networks)
+        let together = Timetables(packs, networks: maps.networks, from: q.from, to: q.to)
         guard let timetable = first.timetable else { throw DirectionsProblem.noWay }
         let zone = TimeZone(identifier: first.info.timezone) ?? .current
         // They throw when the directions don't open

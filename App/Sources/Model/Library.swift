@@ -34,11 +34,7 @@ final class Library {
     /// What is on this device of a map or a network, as the list of maps has it, and its folder.
     func copy(_ id: String) -> (info: PackInfo, folder: URL)? {
         if let pack = pack(id) { return (pack.info, pack.folder) }
-        guard let network = networks.first(where: { $0.id == id }) else { return nil }
-        // The list leaves out a network's regions, which would look like an update
-        var info = network.info
-        info.regions = nil
-        return (info, network.folder)
+        return networks.first { $0.id == id }.map { ($0.info, $0.folder) }
     }
 
     /// Where a map or a network goes.
