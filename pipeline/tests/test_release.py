@@ -109,6 +109,14 @@ class Transit(Case):
         self.assertEqual((self.read("out", "west", "bus.zip", "transfers.txt")[1:], self.read("out", "east", "bus.zip", "transfers.txt")[1:]), (["s0.1,s0.9,2", ",,4"], ["s1.6,s1.7,2", ",,4"]))
         self.assertEqual((ids("west", "pathways.txt"), ids("east", "pathways.txt")), (["a"], ["b"]))
 
+    def test_expects_nothing_of_a_file_after_its_last_day(self):
+        day = lambda d: datetime.datetime.combine(TODAY + datetime.timedelta(days=d), datetime.time(8), datetime.timezone.utc).timestamp()
+        end = (TODAY + datetime.timedelta(days=5)).isoformat()
+        later = (datetime.date.today() + datetime.timedelta(days=90)).isoformat()
+        with open(self.at("a.json"), "w") as f:
+            json.dump({"feed": "a", "last": end, "repeated": later, "like": [[44, 9, day(5), 1], [44, 9, day(6), 1]]}, f)
+        self.assertEqual(transit.like(self.at("")), [[44, 9, day(5), 1, "a"]])
+
     def test_leaves_out_names_that_are_no_names(self):
         self.assertEqual([transit.called(x) for x in ("NULL", "None", "8158_#1", "Linea Nonesuch", "12", None)], ["", "", "8158", "Linea Nonesuch", "12", ""])
         self.split("bus", [("None", [0.1, 0.2], [8])])

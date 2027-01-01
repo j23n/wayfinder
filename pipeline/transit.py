@@ -757,7 +757,9 @@ def like(folder):
             with open(os.path.join(folder, f)) as x:
                 info = json.load(x)
             if (info["repeated"] or info["last"]) > datetime.date.today().isoformat():
-                out += [[*e, info["feed"]] for e in info["like"]]
+                # After its last day, it only repeats its last weeks, and a newer file may have other times
+                end = datetime.datetime.fromisoformat(info["last"]).replace(tzinfo=datetime.timezone.utc).timestamp() + 86400
+                out += [[*e, info["feed"]] for e in info["like"] if e[2] < end]
     return out
 
 

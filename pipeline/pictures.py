@@ -288,6 +288,16 @@ def fetch(db, files, today, load=load):
         db.commit()
 
 
+def known(db, kinds):
+    """What Wikidata said about these entries, and the file of each one's picture."""
+    return {id: (set(claims.split()), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
+
+
+def not_about(db, kinds):
+    """The entries that aren't about their place."""
+    return {id for id, (claims, _) in known(db, kinds).items() if claims and not is_about(kinds[id], claims)}
+
+
 def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=None, fetches=True, has=None, rest=True):
     """What a map gets: its pictures, {"Q99309": (data, author, license, license_url, page)}, and the entries that aren't about
     their place. Without a connection, or with `fetches` off, what is there. `has` are the entries with an article. Nobody is
@@ -296,14 +306,8 @@ def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=
     kinds, pictures, best = places_of(places), {}, []
     has = kinds.keys() if has is None else has & kinds.keys()
 
-    def known():
-        return {id: (set(claims.split()), file) for id, claims, file in db.execute("SELECT wikidata, claims, file FROM entry") if id in kinds}
-
-    def not_about():
-        return {id for id, (claims, _) in known().items() if claims and not is_about(kinds[id], claims)}
-
     def the_best():
-        wrong = not_about()
+        wrong = not_about(db, kinds)
         return popular({id: kind for id, kind in kinds.items() if id not in wrong}, views)
 
     with store(path) as db:
@@ -320,13 +324,13 @@ def get(places, path=STORE, today=None, ask=articles.wikidata, load=load, views=
                         asked.update(new)
                         look_up(db, new, today, ask)
                         best = the_best()
-                    files = known()
+                    files = known(db, kinds)
                     fetch(db, {id: files[id][1] for id in best if id in has and id in files and files[id][1]}, today, load)
                     if rest:
                         look_up(db, has - asked, today, ask)
         except (OSError, EOFError, ValueError, Failed) as e:
             print(f"  LOOK: some pictures are missing or old. {e}", flush=True)
-        wrong = not_about()
+        wrong = not_about(db, kinds)
         for id in best:
             row = db.execute("SELECT data, author, license, license_url, page FROM picture WHERE wikidata=?", (id,)).fetchone()
             if row and row[0]:
