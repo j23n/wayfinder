@@ -1664,7 +1664,7 @@ final class AppModel {
         notices.plan(g.getOffPrompts.map { (Guide.Prompt(.getOff($0.ride), in: g, to: name, zone: zone, now: clock), $0.time) })
     }
 
-    private func glance(_ g: Guide) -> Glance { g.glance(to: goal, units: settings.units, zone: g.trip.mode == .transit ? zone : .current, now: isPreview ? clock : Date()) }
+    private func glance(_ g: Guide) -> Glance { g.glance(to: goal, units: settings.units, zone: zone, now: isPreview ? clock : Date()) }
 
     private func showOutside(_ g: Guide) { if !isPreview { live.show(glance(g)) } }
 
