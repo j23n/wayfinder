@@ -269,6 +269,14 @@ extension Timetable {
         return 2 * ways[0].count { stop in ways[1].contains { $0.distance(to: stop) < 150 } } > ways[0].count
     }
 
+    /// How many meters around a ferry stop its own boats leave. Venice's stations have up to seven piers close to each other, each for
+    /// other directions, and OpenStreetMap and the timetable have a pier a few meters apart, or a large ferry's port a street apart.
+    public func reach(ofFerryStop c: Coordinate) -> Double {
+        func hasBoats(_ stop: wt_place) -> Bool { lines(wt_ways_at(timetable, [stop.stop], 1)).contains { $0.line.line.mode == "ferry" } }
+        let piers = stops(around: c, within: 150, limit: 30).map { ($0, $0.coordinate.distance(to: c)) }.sorted { $0.1 < $1.1 }
+        return (piers.first { hasBoats($0.0) }?.1 ?? 32) + 8
+    }
+
     /// Which of the map's railways a line is. Operators give some lines other names than people do: Rome's metro A is "MEA" in its
     /// timetable. So where no name is the same, it's the line that has nearly all of its stops.
     func railway(of line: Journey.Line, among railways: [TransitLine]) -> TransitLine? {

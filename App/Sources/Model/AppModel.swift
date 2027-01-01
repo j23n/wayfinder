@@ -498,16 +498,19 @@ final class AppModel {
 
     var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
 
-    /// The buses at a stop.
+    /// The buses at a stop, or the boats at a ferry stop.
     func buses(at place: Place) async -> [TransitLine] {
-        guard place.kindID == "bus_stop", let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
+        let modes = ["bus_stop": "bus", "ferry_stop": "ferry"]
+        guard let mode = modes[place.kindID], let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
         let c = place.coordinate, id = pack.id
-        return await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
+        return await Self.off {
+            timetable.lines(near: c, within: mode == "ferry" ? timetable.reach(ofFerryStop: c) : 40).filter { $0.line.mode == mode }.map { $0.from(map: id) }
+        }
     }
 
-    /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where
-    /// no map knows them, it may have been for a trail.
-    func tapped(lines ids: [String], buses: [String], at c: Coordinate, within meters: Double, zoom: Double) {
+    /// The person tapped lines on the map: those of the railways by their IDs, and buses and boats by the texts with their
+    /// numbers. Where no map knows them, it may have been for a trail.
+    func tapped(lines ids: [String], buses: [String], boats: [String], at c: Coordinate, within meters: Double, zoom: Double) {
         switch screen {
         case .home, .place, .layers, .list, .trail, .trails, .line, .lines: break
         default: return
