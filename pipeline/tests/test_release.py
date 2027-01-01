@@ -420,10 +420,10 @@ class Versions(Case):
         self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "X-10", "X-13", "X-8"])  # One stop alone is no proof
 
     def test_shows_a_train_once_that_has_another_line_in_each_file(self):
-        def left(number, at=(0.3, 0.32), late=0):
+        def left(number, at=(0.3, 0.32), late=0, line="ICE"):
             others = [(f"5{i}", [0.5 + i / 50, 0.51 + i / 50], [9]) for i in range(8)]
             transit.split(gtfs(self.at("de.zip"), [*others, ("IC 91", [0.3, 0.32], [8, 10, 12])], agency="German Trains", kind=2, number="0000{}"), "de", [WEST, EAST], self.at("out"), TODAY)
-            transit.split(gtfs(self.at("at.zip"), [("ICE", list(at), [8, 10])], agency="Austrian Trains", kind=2, number=number, late=late), "at", [WEST, EAST], self.at("out"), TODAY)
+            transit.split(gtfs(self.at("at.zip"), [(line, list(at), [8, 10])], agency="Austrian Trains", kind=2, number=number, late=late), "at", [WEST, EAST], self.at("out"), TODAY)
             found = {os.path.basename(f["path"])[:-4]: f for f in transit.choose(self.at("out", "west"), lambda text: None)}
             return sorted(t for f in found.values() for t, days in self.left(f).items() if days and t.startswith("IC"))
         german = ["IC 91-10", "IC 91-12", "IC 91-8"]
@@ -434,6 +434,10 @@ class Versions(Case):
         # Two trains that leave together, or the next one a minute later, and a train without a number
         for number, late in (("ICE 7{}", 0), ("ICE 7{}", 1), ("ICE {}", 3), ("", 0)):
             self.assertEqual(left(number, late=late), [*german, "ICE-10", "ICE-8"])
+        # The same on one line. Two railways can number one train differently, and then it leaves in the same minute
+        self.assertEqual(left("ICE 7{}", line="IC 91"), german)
+        self.assertEqual(left("ICE {}", late=1, line="IC 91"), german)
+        self.assertEqual(left("ICE 7{}", late=1, line="IC 91"), sorted([*german, "IC 91-10", "IC 91-8"]))
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")

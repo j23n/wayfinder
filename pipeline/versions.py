@@ -199,6 +199,10 @@ def same_trips(a, b, out, has, meters, numbers=False):
     ok = onward | (np.minimum(long[way[i]], long_b[way_b[j]]) > 2)
     if numbers:
         ok = np.array([bool(a["numbers"][v] & b["numbers"][w]) for v, w in zip(way[i], way_b[j])], bool)
+    else:
+        # Two railways can number one train differently. But a minute later, another number is another train
+        later = (hops[i, 5] != hops_b[j, 5]) & rail[way[i]] & rail_b[way_b[j]]
+        ok &= ~(later & np.array([bool(a["numbers"][v] and b["numbers"][w]) and not a["numbers"][v] & b["numbers"][w] for v, w in zip(way[i], way_b[j])], bool))
     i, j = i[ok], j[ok]
     key = way[i].astype(np.int64) * len(left_b) + way_b[j]
     met = lambda x: np.unique(np.unique(np.column_stack([key, x]), axis=0)[:, 0], return_counts=True)
