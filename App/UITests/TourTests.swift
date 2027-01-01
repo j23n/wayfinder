@@ -77,6 +77,30 @@ final class TourTests: XCTestCase {
         picture("00-first-map-here", after: 3)
     }
 
+    @MainActor func testAddAPlace() {
+        look(at: "Bologna")
+        search("Forno della Volpe")
+        let add = button(startingWith: "Add a missing place")
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        picture("80-nothing-found")
+        add.tap()
+        picture("81-put-the-pin", after: 3)
+        tap("Next")
+        picture("82-what-is-it")
+        let search = app.textFields["Search, such as bakery or barber"]
+        search.tap()
+        search.typeText("bak")
+        picture("83-what-is-it-search")
+        tap("Bakery")
+        XCTAssertTrue(app.buttons["How to write opening hours"].waitForExistence(timeout: 5))
+        picture("84-new-bakery")
+        tap("How to write opening hours")
+        picture("85-opening-hours")
+        button(startingWith: "Mo-Fr 08:00-12:00").tap()
+        app.swipeUp()
+        picture("86-new-bakery-end")
+    }
+
     @MainActor func testSearchSaveAndPlace() {
         look(at: "Bologna")
         picture("01-home", after: 3)

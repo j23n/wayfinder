@@ -76,6 +76,20 @@ import Testing
         #expect(box.count == 4 && box[0] < 11.3188 && box[1] < 44.492 && box[2] > 11.3188 && box[3] > 44.492 && box[3] - box[1] < 0.002)
     }
 
+    @Test func theExamplesForOpeningHoursWork() throws {
+        func week(_ i: Int) throws -> [String] {
+            let hours = try #require(OpeningHours(OpeningHours.examples[i].text, at: here), "\(OpeningHours.examples[i].text)")
+            return hours.week(of: date("2027-06-16 12:00"), in: try #require(TimeZone(identifier: "Europe/Rome"))).map(\.hours)
+        }
+        let days = try OpeningHours.examples.indices.map(week), closed = "Closed"
+        #expect(days[0] == Array(repeating: "9:00 to 18:00", count: 5) + [closed, closed])
+        #expect(days[1][0] == "8:00 to 12:00, 14:00 to 19:00" && days[1][5] == closed)
+        #expect(days[2][4...] == ["9:00 to 18:00", "10:00 to 13:00", closed])
+        #expect(days[3] == [closed, closed, "18:00 to 2:00", closed, "18:00 to 2:00", "18:00 to 2:00", closed])
+        #expect(days[4][5...] == ["9:00 to 19:00", closed])
+        #expect(Set(days[5]) == ["10:00 to 20:00"] && Set(days[6]) == ["Open all day"])
+    }
+
     @Test func aNewerMapHasIt() throws {
         var new = try NewPlace(type("amenity/bench"), at: here, values: [:])
         new.date = try Date("2027-01-01T15:00:00Z", strategy: .iso8601)

@@ -27,7 +27,7 @@ struct RootView: View {
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                 }
-                if case .pickOnMap = model.screen {
+                if model.screen.sizes == [.button] {
                     ChoosingPin()
                         .position(x: insets.left + (full.width - insets.left - insets.right) / 2, y: insets.top + (full.height - insets.top - insets.bottom) / 2)
                         .ignoresSafeArea()

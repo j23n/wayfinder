@@ -16,6 +16,7 @@ struct PlaceView: View {
                 }
                 header
                 buttons.padding(.bottom, 14)
+                if let new = model.community.addition(of: place) { addition(new) }
                 if !hasMap { MapOffer(at: place.coordinate).padding(.bottom, 14) }
                 // At a stop, what leaves next matters more than its history
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
@@ -67,6 +68,18 @@ struct PlaceView: View {
         }
     }
 
+    /// Where a place is that the person added.
+    private func addition(_ new: NewPlace) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Line().padding(.bottom, 12)
+            Text(new.isSent ? "You added this place" : "Waiting to send").fontWeight(.semibold)
+            Text(new.isSent ? "Others see it when their map gets its next update." : model.community.mapper == nil ? "It goes to OpenStreetMap once you sign in there again, in the settings." : "It goes to OpenStreetMap as soon as you’re online.").foregroundStyle(Theme.muted)
+            if !new.isSent { Button("Don’t add it") { model.withdraw(new) }.buttonStyle(.plain).fontWeight(.medium).foregroundStyle(Theme.red).frame(minHeight: 44) }
+        }
+        .font(.subheadline)
+        .padding(.bottom, new.isSent ? 12 : 0)
+    }
+
     private var facts: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let hours = place.openingHours {
@@ -91,6 +104,10 @@ struct PlaceView: View {
             ForEach(place.facts, id: \.label) { fact($0.label, $0.value) }
             if !place.phone.isEmpty, let url = URL(string: "tel:" + place.phone.filter { $0.isNumber || $0 == "+" }) { link("Phone", place.phone, url) }
             if let url = website { link("Website", url.host()?.replacingOccurrences(of: "www.", with: "") ?? "", url) }
+            if place.kindID == "point", model.canAdd(at: place.coordinate), model.community.addition(of: place) == nil {
+                Line()
+                Button { model.addPlace(at: place.coordinate) } label: { Label("Add a missing place here", systemImage: "mappin.and.ellipse").fontWeight(.medium).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)
+            }
             if Community.canFix, place.isOnOpenStreetMap, place.kind.group != "place" {
                 Line()
                 Button { model.edit(place) } label: { Label("Fix information", systemImage: "pencil").fontWeight(.medium).foregroundStyle(Theme.transit).frame(minHeight: 44).contentShape(.rect) }.buttonStyle(.plain)

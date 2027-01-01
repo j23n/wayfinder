@@ -400,27 +400,11 @@ struct FixView: View {
     @State private var isAsking = false
     @State private var isSending = false
 
-    private static let yesNo = [("", "Not known"), ("yes", "Yes"), ("no", "No")]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 PanelHeader(title: "Fix information") { model.back() }
-                field("Name", "name")
-                VStack(alignment: .leading, spacing: 6) {
-                    field("Opening hours", "opening_hours", hint: "Tu-Sa 09:00-19:00; Su 10:00-13:00")
-                    let text = value("opening_hours")
-                    if !text.isEmpty {
-                        if let hours = OpeningHours(text, at: place.coordinate) {
-                            ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, hours in HStack { Text(day); Spacer(); Text(hours) } }.font(.footnote).foregroundStyle(Theme.muted)
-                        } else { Text("Write it like this: Tu-Sa 09:00-19:00; Su 10:00-13:00").font(.footnote).foregroundStyle(Theme.red) }
-                    }
-                }
-                field("Phone", "phone").keyboardType(.phonePad)
-                field("Website", "website").keyboardType(.URL).textInputAutocapitalization(.never)
-                picker("Seats outside", "outdoor_seating", Self.yesNo)
-                picker("Wi-Fi", "internet_access", [("", "Not known"), ("wlan", "Yes"), ("no", "No")])
-                picker("Wheelchair access", "wheelchair", [("", "Not known"), ("yes", "Yes"), ("limited", "Limited"), ("no", "No")])
+                PlaceFields(asks: NewPlace.asks, at: place.coordinate, original: original, values: $values)
                 if let mapper = model.community.mapper {
                     HStack(spacing: 4) {
                         Text("Saving to OpenStreetMap as").foregroundStyle(Theme.muted)
@@ -441,7 +425,7 @@ struct FixView: View {
         } message: { Text("Someone who maps the area will check it.") }
     }
 
-    private var hoursAreFine: Bool { changes["opening_hours"].map { $0.isEmpty || OpeningHours($0, at: place.coordinate) != nil } ?? true }
+    private var hoursAreFine: Bool { PlaceFields.canRead(changes["opening_hours"] ?? "", at: place.coordinate) }
 
     private func original(_ key: String) -> String {
         switch key {
@@ -453,29 +437,7 @@ struct FixView: View {
         }
     }
 
-    private func value(_ key: String) -> String { (values[key] ?? original(key)).trimmingCharacters(in: .whitespaces) }
-
     private var changes: [String: String] { values.mapValues { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.value != original($0.key) } }
-
-    private func binding(_ key: String) -> Binding<String> { .init(get: { values[key] ?? original(key) }, set: { values[key] = $0 }) }
-
-    private func field(_ label: String, _ key: String, hint: String = "") -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.footnote).foregroundStyle(Theme.muted)
-            TextField(hint, text: binding(key)).autocorrectionDisabled().padding(.horizontal, 14).frame(minHeight: 46).overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Color(hex: "C9C6BE")) }.accessibilityLabel(label)
-        }
-    }
-
-    private func picker(_ label: String, _ key: String, _ all: [(String, String)]) -> some View {
-        // A value this list doesn't know, such as "terrace", stays what it is
-        let known = all.contains { $0.0 == original(key) } ? all : all + [(original(key), original(key).replacingOccurrences(of: "_", with: " "))]
-        return HStack {
-            Text(label)
-            Spacer()
-            Picker(label, selection: binding(key)) { ForEach(known, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden()
-        }
-        .frame(minHeight: 40)
-    }
 
     private func send(_ fix: Fix) {
         isSending = true
@@ -665,7 +627,9 @@ struct MapAccountView: View {
             if let mapper = model.community.mapper {
                 Section { LabeledContent("User name", value: mapper) }
                 Section("Waiting to send") {
-                    if model.community.fixes.isEmpty { Text("Nothing").foregroundStyle(Theme.muted) }
+                    let new = model.community.additions.filter { !$0.isSent }
+                    if model.community.fixes.isEmpty, new.isEmpty { Text("Nothing").foregroundStyle(Theme.muted) }
+                    ForEach(new) { LabeledContent($0.place.title, value: "New place") }
                     ForEach(model.community.fixes) { f in LabeledContent(f.place.title, value: f.isClosed ? "Closed" : f.tags.keys.sorted().joined(separator: ", ").replacingOccurrences(of: "_", with: " ")) }
                 }
                 RejectedSection()
@@ -675,7 +639,7 @@ struct MapAccountView: View {
                     Button("Continue in browser") { Task { problem = await model.community.signInToMap() ?? "" } }.foregroundStyle(Theme.transit)
                     if let url = URL(string: "https://www.openstreetmap.org/user/new") { Link("Create an account", destination: url).foregroundStyle(Theme.transit) }
                 } header: {
-                    Text("Sign in to fix opening hours, names and other place information.").font(.subheadline).textCase(nil).foregroundStyle(Theme.muted).padding(.bottom, 8)
+                    Text("Sign in to fix opening hours, names and other place information, and to add missing places.").font(.subheadline).textCase(nil).foregroundStyle(Theme.muted).padding(.bottom, 8)
                 } footer: { if !problem.isEmpty { Text(problem).foregroundStyle(Theme.red) } }
             }
         }
@@ -684,7 +648,7 @@ struct MapAccountView: View {
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Sign out?", isPresented: $isAsking, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await model.community.signOutOfMap() } }
-        } message: { if !model.community.fixes.isEmpty { Text("Fixes that haven’t been sent will be deleted.") } }
+        } message: { if !model.community.fixes.isEmpty || model.community.additions.contains(where: { !$0.isSent }) { Text("Fixes and new places that haven’t been sent will be deleted.") } }
     }
 }
 

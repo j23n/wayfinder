@@ -127,6 +127,45 @@ import WayfinderKit
         #expect(m.community.withdraw(new) && m.community.additions.isEmpty && !m.community.withdraw(new))
     }
 
+    @Test func addsAPlaceStepByStep() async throws {
+        let m = try model(), start = m.center, bakery = try #require(PlaceType.common.first { $0.id == "shop/bakery" }), bench = try #require(PlaceType.common.first { $0.id == "amenity/bench" })
+        m.query = "Forno Nuovo"
+        m.addPlace(at: start, name: m.query)
+        #expect(m.screen == .addPin && m.size == .button && m.draft?.values == ["name": "Forno Nuovo"])
+        let there = start.moved(40, bearing: 90)
+        m.mapMoved(to: there)
+        m.pinPlaced()
+        #expect(m.screen == .addType && m.draft?.at == there)
+        m.choose(bench)
+        #expect(m.screen == .addPlace && m.size == .large)
+        // Changing something comes back to the same form
+        m.changeType()
+        m.choose(bakery)
+        m.placePin()
+        m.mapMoved(to: start)
+        m.pinPlaced()
+        #expect(m.screen == .addPlace && m.draft?.at == start && m.draft?.type == bakery && m.draft?.values["name"] == "Forno Nuovo")
+        #expect(await m.sendDraft() == nil)
+        let new = try #require(m.community.additions.first)
+        #expect(m.screen == .place(new.place) && m.draft == nil && !new.place.street.isEmpty)
+        m.withdraw(new)
+        #expect(m.screen == .home && m.community.additions.isEmpty)
+        // A search for a kind isn't a name
+        m.addPlace(at: start, name: "bakery")
+        #expect(m.draft?.values.isEmpty == true)
+        m.back()
+        #expect(m.screen == .home)
+        // From a dropped pin, whose page the new place's takes over
+        m.dropPin(at: start)
+        m.addPlace(at: start)
+        m.pinPlaced()
+        m.choose(bench)
+        _ = await m.sendDraft()
+        #expect(m.screen.place?.kindID == "bench")
+        m.back()
+        #expect(m.screen == .home)
+    }
+
     @Test func addsAPlaceToOpenStreetMap() async throws {
         let support = URL.temporaryDirectory.appending(path: "test-" + UUID().uuidString), configuration = URLSessionConfiguration.ephemeral, secrets = MemorySecrets()
         configuration.protocolClasses = [FakeOpenStreetMap.self]
