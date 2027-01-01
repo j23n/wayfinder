@@ -14,7 +14,7 @@ Then, with a booted simulator and one or more folders that hold maps:
 
 Each scenario adds its lines to <out>/results.jsonl. --sample also keeps what the threads did, in <out>/<label>-<scenario>.txt.
 """
-import argparse, json, os, pathlib, shutil, subprocess, sys, time
+import argparse, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 
 BUNDLE = "com.j23n.wayfinder"
 ALL = ["launch", "idle", "tiles", "map", "search", "places", "directions", "guiding", "saved", "catalog"]
@@ -35,6 +35,7 @@ def main():
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--timeout", type=int, default=900)
     p.add_argument("--sample", action="store_true")
+    p.add_argument("--idle", type=float, default=50, help="waits until this much of the processor is idle, for up to 10 minutes")
     p.add_argument("scenarios", nargs="*", default=ALL)
     a = p.parse_args()
     out = pathlib.Path(a.out).resolve()
@@ -54,8 +55,8 @@ def main():
         env["SIMCTL_CHILD_PROFILE_LIST"] = str(pathlib.Path(a.list).resolve())
     for scenario in a.scenarios:
         for i in range(a.repeat):
-            # How busy the Mac is with other work, which makes everything slower
-            load = os.getloadavg()[0]
+            mac = Mac()
+            mac.wait(a.idle)
             r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", a.device, BUNDLE, "-profile", scenario], env=env, capture_output=True, text=True)
             if r.returncode:
                 sys.exit(r.stderr)
@@ -73,8 +74,39 @@ def main():
             last = (out / "results.jsonl").read_text().splitlines()[-1:] if (out / "results.jsonl").exists() else []
             if state == "done" and (not last or json.loads(last[0])["phase"] != "end"):
                 state = "CRASHED, see ~/Library/Logs/DiagnosticReports"
-            print(f"{a.label} {scenario} {i + 1}/{a.repeat}: {state}, {time.time() - start:.0f} s, load {load:.1f}", flush=True)
+            idle = mac.stop()
+            with open(out / "results.jsonl", "a") as f:
+                f.write(json.dumps({"phase": "mac", "scenario": scenario, "label": a.label, "state": state, "idle_median": idle[len(idle) // 2], "idle_least": idle[0]}) + "\n")
+            print(f"{a.label} {scenario} {i + 1}/{a.repeat}: {state}, {time.time() - start:.0f} s, the Mac was {idle[len(idle) // 2]:.0f}% idle, at least {idle[0]:.0f}%", flush=True)
     shutil.rmtree(support, ignore_errors=True)
+
+
+class Mac:
+    """How much of the Mac's processor nobody uses, every 2 seconds. Other work on it makes everything slower."""
+
+    def __init__(self):
+        self.idle = []
+        self.top = subprocess.Popen(["top", "-l", "0", "-s", "2", "-n", "0"], stdout=subprocess.PIPE, text=True)
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        first = True
+        for line in self.top.stdout:
+            if found := re.search(r"([0-9.]+)% idle", line):
+                # The first one is since the Mac started
+                if not first:
+                    self.idle.append(float(found[1]))
+                first = False
+
+    def wait(self, least):
+        start = time.time()
+        while time.time() - start < 600 and not (len(self.idle) >= 3 and min(self.idle[-3:]) >= least):
+            time.sleep(1)
+        self.idle = []
+
+    def stop(self):
+        self.top.terminate()
+        return sorted(self.idle) or [0]
 
 
 def alive(pid):
