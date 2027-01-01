@@ -85,6 +85,9 @@ extension Trip {
         return out
     }
 
+    /// How long it takes. Where its times are known, it's what someone works out from them.
+    public var shownSeconds: TimeInterval { leave.flatMap { a in arrive.map { Units.seconds(from: a, to: $0) } } ?? seconds }
+
     /// How many meters of the trip are on foot.
     public var onFoot: Double { steps.reduce(0) { $0 + ($1.ride == nil ? $1.meters : 0) } }
 

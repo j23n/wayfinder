@@ -18,7 +18,7 @@ struct WayRows: View {
         return Button { model.open(departure: way[0]) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(Units.duration(trip.seconds)).font(.headline)
+                    Text(Units.duration(trip.shownSeconds)).font(.headline)
                     Text(Units.times(trip.leave ?? Date(), trip.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.body).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted).frame(width: 44)
@@ -47,29 +47,25 @@ struct TripChips: View {
     let chips: [Trip.Chip]
 
     var body: some View {
-        // The lines matter more than the walks
-        ViewThatFits(in: .horizontal) {
-            row(chips)
-            row(chips.filter { if case .ride = $0 { true } else { false } })
-        }
-    }
-
-    private func row(_ chips: [Trip.Chip]) -> some View {
-        HStack(spacing: 5) {
+        Flow(gap: CGSize(width: 5, height: 5)) {
             ForEach(Array(chips.enumerated()), id: \.offset) { i, chip in
-                if i > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(hex: "8A9199")).accessibilityHidden(true) }
-                switch chip {
-                case .walk(let seconds):
-                    HStack(spacing: 2) {
-                        Image(systemName: "figure.walk").font(.system(size: 15, weight: .medium))
-                        Text(String(minutes(seconds))).font(.subheadline.weight(.semibold))
+                HStack(spacing: 5) {
+                    if i > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(hex: "8A9199")).accessibilityHidden(true) }
+                    switch chip {
+                    case .walk(let seconds):
+                        HStack(spacing: 2) {
+                            Image(systemName: "figure.walk").font(.system(size: 15, weight: .medium))
+                            Text(String(minutes(seconds))).font(.subheadline.weight(.semibold))
+                        }
+                        .frame(minHeight: 24)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Walk " + Units.duration(seconds))
+                    case .ride(let line): RideBadge(line: line)
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Walk " + Units.duration(seconds))
-                case .ride(let line): RideBadge(line: line)
                 }
             }
         }
+        .padding(.trailing, 14)
     }
 }
 
@@ -81,6 +77,8 @@ struct RideBadge: View {
     let line: Journey.Line
     /// For the banner, which someone reads on the move.
     var isLarge = false
+    /// Sets a dark line apart from the banner, which is dark too.
+    var isOnDark = false
 
     var body: some View {
         let hex = Theme.lineHex(line)
@@ -92,6 +90,7 @@ struct RideBadge: View {
         .padding(.horizontal, isLarge ? 10 : 6)
         .frame(minHeight: isLarge ? 44 : 24)
         .background(Color(hex: hex), in: .rect(cornerRadius: isLarge ? 11 : 6))
+        .overlay { if isOnDark { RoundedRectangle(cornerRadius: isLarge ? 11 : 6).strokeBorder(.white.opacity(0.55), lineWidth: isLarge ? 1.5 : 1) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.sign)
     }
@@ -126,7 +125,7 @@ struct TripView: View {
         HStack(spacing: 12) {
             Button { model.back() } label: { Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold)) }.buttonStyle(RoundButton()).accessibilityLabel("Back")
             VStack(alignment: .leading, spacing: 1) {
-                Text(Units.duration(trip.seconds)).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(Units.duration(trip.shownSeconds)).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Text(Units.times(trip.leave ?? Date(), trip.arrive ?? Date(), in: model.zone).capitalizedFirst).font(.subheadline).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer(minLength: 0)
@@ -409,7 +408,7 @@ struct TripStrip: View {
                         if let ride = piece.ride { bar(ride, piece.along) } else { Dots().stroke(Color(hex: "8A9199"), style: StrokeStyle(lineWidth: 4.4, lineCap: .round, dash: [0.1, 9])) }
                     }
                     .frame(width: max(0, piece.share * unit), height: 22)
-                    .opacity(piece.isPast ? 0.4 : 1)
+                    .opacity(piece.isPast ? 0.55 : 1)
                 }
             }
             .overlay(alignment: .leading) {

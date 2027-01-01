@@ -93,7 +93,7 @@ struct DirectionsView: View {
 
     private func time(_ mode: TravelMode) -> String {
         switch model.ways[mode] {
-        case .found(let trips): Units.duration(trips.first?.seconds ?? 0)
+        case .found(let trips): Units.duration(trips.first?.shownSeconds ?? 0)
         case .failed(.outside) where model.downloads.maps == nil: "No map"
         case .failed: "None"
         case .needs(_, let trips): trips.first.map { Units.duration($0.seconds) } ?? "No map"

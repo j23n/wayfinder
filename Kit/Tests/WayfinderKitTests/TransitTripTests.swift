@@ -53,6 +53,13 @@ import Testing
         #expect(trip().chips == [.walk(480), .ride(b.line), .ride(a.line), .walk(480)])
     }
 
+    @Test func takesAsLongAsItsTimesSay() {
+        var t = trip()
+        (t.leave, t.arrive) = (at(8.9), at(30.1))
+        #expect(t.shownSeconds == 22 * 60)
+        #expect(Trip(mode: .walk, path: t.path, seconds: 90, steps: []).shownSeconds == 90)
+    }
+
     @Test func groupsTripsByTheirLines() {
         var bus = trip(leave: 10)
         bus.rides = bus.rides.map { Stretch(from: $0.from, to: $0.to, value: .init(ref: "64", name: "", mode: "bus", color: "")) }

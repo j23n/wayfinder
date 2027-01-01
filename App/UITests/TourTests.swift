@@ -253,7 +253,7 @@ final class TourTests: XCTestCase {
         tap("Preview")
         picture("13-transit-0", after: 2)
         let skip = app.buttons["Skip to the next step"]
-        for i in 1 ..< 9 where skip.exists {
+        for i in 1 ..< 4 where skip.exists {
             skip.tap()
             picture("13-transit-\(i)", after: 1)
             guard i == 2, app.buttons["End"].exists else { continue }

@@ -83,7 +83,7 @@ struct GuidanceView: View {
 
     /// With a timetable, waiting for the next bus takes time too.
     private func left(_ guide: Guide) -> TimeInterval {
-        guide.trip.arrive.map { max(0, $0.timeIntervalSince(model.clock)) } ?? guide.progress.secondsLeft
+        guide.trip.arrive.map { Units.seconds(from: model.clock, to: $0) } ?? guide.progress.secondsLeft
     }
 
     private func arrival(_ guide: Guide) -> Date { guide.trip.arrive ?? Date().addingTimeInterval(guide.progress.secondsLeft) }
@@ -268,10 +268,10 @@ private struct TransitBanner: View {
                 case .walk(let to, let turn, let meters, _): head(symbol: turn?.sign.symbol ?? "figure.walk", units.distance(meters), turn?.text ?? "Walk to " + to)
                 case .change(let ride, let seconds): head(symbol: "figure.walk", "Walk \(Units.duration(seconds)) to the \(ride.line.sign)", "Change at " + (ride.stops.first?.name ?? ""))
                 case .wait(let ride):
-                    RideBadge(line: ride.line, isLarge: true)
+                    RideBadge(line: ride.line, isLarge: true, isOnDark: true)
                     texts(leaves(ride), ride.headsign.isEmpty ? "" : "towards " + ride.headsign)
                 case .ride(let ride, let stops, _):
-                    RideBadge(line: ride.line, isLarge: true)
+                    RideBadge(line: ride.line, isLarge: true, isOnDark: true)
                     texts("Ride \(stops) \(stops == 1 ? "stop" : "stops")", "Get off at " + (ride.stops.last?.name ?? ""))
                 // What to do counts more here than how far it is
                 case .getOff(let ride, _): head(symbol: "figure.walk.departure", "Get off at the next stop", (ride.stops.last?.name ?? "") + ", " + clock(ride.end), isLast: true)
@@ -284,8 +284,8 @@ private struct TransitBanner: View {
                 HStack(spacing: 8) {
                     switch more {
                     case .line(let ride, let text):
-                        RideBadge(line: ride.line)
-                        Text(text).lineLimit(1)
+                        RideBadge(line: ride.line, isOnDark: true)
+                        Text(text).lineLimit(1).minimumScaleFactor(0.75)
                         Spacer(minLength: 0)
                         Text(clock(ride.departures(from: model.clock).first ?? ride.start)).monospacedDigit()
                     case .text(let text, let time):
