@@ -257,15 +257,54 @@ def titles_of(ids, langs, ask=wikidata):
     return out
 
 
-def ids_of(pages, ask=wikidata):
-    """The entries of pages such as "it:Pantheon (Roma)"."""
+def wikipedia(lang, titles, open_url=urllib.request.urlopen):
+    """The entries in Wikidata of up to 50 pages, also of those that were renamed. Not of a page that lists what a name means."""
+    body = urllib.parse.urlencode({"action": "query", "prop": "pageprops", "ppprop": "wikibase_item|disambiguation", "redirects": 1, "format": "json", "formatversion": 2, "titles": "|".join(titles)}).encode()
+    for wait in (2, 10, 60, 120, 300, None):
+        try:
+            with open_url(urllib.request.Request(f"https://{lang}.wikipedia.org/w/api.php", body, {"User-Agent": AGENT}), timeout=60) as r:
+                answer = json.load(r).get("query")
+            if answer:
+                break
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504):
+                return {}  # There is no Wikipedia in this language
+            if wait is None:
+                raise Failed(e.code, f"Wikipedia answers {e.code}") from None
+        except ValueError:
+            return {}
+        except (OSError, http.client.HTTPException) as e:
+            if wait is None:
+                raise Failed(0, f"Wikipedia can't be reached: {type(e).__name__}") from None
+        if wait is None:
+            raise Failed(0, "Wikipedia is too busy")
+        time.sleep(wait)
+    entries = {p["title"]: p["pageprops"]["wikibase_item"] for p in answer.get("pages", []) if "wikibase_item" in p.get("pageprops", {}) and "disambiguation" not in p["pageprops"]}
+    # A page that leads to a section of another one is about something smaller
+    moved = {x["from"]: x["to"] if "tofragment" not in x else None for x in [*answer.get("normalized", []), *answer.get("redirects", [])]}
     out = {}
-    for page in sorted(pages):  # They are few
+    for title in titles:
+        at = title
+        for _ in range(3):  # Its spelling, then a redirect
+            at = moved.get(at, at)
+        if at in entries:
+            out[title] = entries[at]
+    return out
+
+
+def ids_of(pages, save=lambda found: None, find=wikipedia):
+    """The entries of pages such as "it:Pantheon (Roma)". `save` gets each answer, so that a run that stops keeps them."""
+    out, by_lang = {}, {}
+    for page in sorted(pages):
         lang, _, title = page.partition(":")
-        if re.fullmatch(r"[a-z][a-z-]+", lang) and title:
-            for key in ask({"sites": lang.replace("-", "_") + "wiki", "titles": title.replace("_", " ")}):
-                if key.startswith("Q"):
-                    out[page] = key
+        if re.fullmatch(r"[a-z]{2,}(?:-[a-z]+)*", lang) and title.strip() and not re.search(r"^//|[#|<>\[\]{}]", title):
+            by_lang.setdefault(lang, []).append((page, title.replace("_", " ").strip()))
+    for lang, some in by_lang.items():
+        for i in range(0, len(some), 50):
+            entries = find(lang, [title for _, title in some[i:i + 50]])
+            found = {page: entries[title] for page, title in some[i:i + 50] if title in entries}
+            save(found)
+            out |= found
     return out
 
 
@@ -468,6 +507,18 @@ class Store:
         fresh = {x for x, in self.db.execute("SELECT wikidata FROM checked WHERE lang=? AND day>?", (lang, oldest))}
         return {x for x in ids if x not in fresh}
 
+    def pages(self, pages, find=wikipedia):
+        """The entries of pages, as far as they have one. Without a connection, those that are there."""
+        def save(found):
+            self.db.executemany("INSERT OR REPLACE INTO page VALUES(?,?)", found.items())
+            self.db.commit()
+
+        try:
+            ids_of(pages - {name for name, in self.db.execute("SELECT name FROM page")}, save, find)
+        except Failed as e:
+            print(f"  LOOK: some articles are missing. {e}", flush=True)
+        return {name: id for name, id in self.db.execute("SELECT name, wikidata FROM page") if name in pages}
+
     def titles(self, ids, langs, today, say, ask):
         """The names of the entries' articles in each language."""
         since, out = (today - datetime.timedelta(days=7)).isoformat(), {}
@@ -535,13 +586,19 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
 
 # A map's file
 
-def ids_in(osm):
-    """Every entry in Wikidata that an OpenStreetMap file names. Some aren't about a place on the map."""
-    run = subprocess.Popen(["osmium", "tags-filter", "-R", osm, "nwr/wikidata", "-f", "opl", "--no-progress"], stdout=subprocess.PIPE, text=True)
-    found = {m[1] for line in run.stdout for m in [re.search(r"[T,]wikidata=(Q\d+)", line)] if m}
+def named_in(osm):
+    """Every entry in Wikidata that an OpenStreetMap file names, and the pages on Wikipedia of what names no entry. Some
+    aren't about a place on the map."""
+    run = subprocess.Popen(["osmium", "tags-filter", "-R", osm, "nwr/wikidata", "nwr/wikipedia", "-f", "opl", "--no-progress"], stdout=subprocess.PIPE, text=True)
+    ids, pages = set(), set()
+    for line in run.stdout:
+        if m := re.search(r"[T,]wikidata=(Q\d+)", line):
+            ids.add(m[1])
+        elif m := re.search(r"[T,]wikipedia=([^\s,]+)", line):
+            pages.add(re.sub(r"%([0-9a-f]+)%", lambda x: chr(int(x[1], 16)), m[1]))  # How this format writes a space
     if run.wait():
         raise RuntimeError("osmium can't read " + osm)
-    return found
+    return ids, pages
 
 
 def wanted(places):
@@ -610,7 +667,7 @@ def languages(country):
     return list(dict.fromkeys([*LANGUAGES.get(country, []), "en"]))
 
 
-def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True, pictures=None):
+def build(places, country, out, path=STORE, today=None, account=None, ask=wikidata, fetches=True, pictures=None, find=wikipedia):
     """Without an account, or with `fetches` off, a map gets what the store has."""
     ids, pages = wanted(places)
     langs = languages(country)
@@ -619,17 +676,13 @@ def build(places, country, out, path=STORE, today=None, account=None, ask=wikida
     found, wrong = pictures(places)
     ids -= wrong
     with Store(path) as store:
-        known = dict(store.db.execute("SELECT name, wikidata FROM page"))
+        known = store.pages(pages, find)
         try:
-            new = ids_of(pages - set(known), ask)
-            store.db.executemany("INSERT OR REPLACE INTO page VALUES(?,?)", new.items())
-            store.db.commit()
-            known.update(new)
             if fetches:
-                refresh(store, ids | {known[p] for p in pages if p in known}, langs, today, account, lambda text: print("  " + text, flush=True), ask)
+                refresh(store, ids | set(known.values()), langs, today, account, lambda text: print("  " + text, flush=True), ask)
         except Failed as e:
             print(f"  LOOK: some articles are missing or old. {e}", flush=True)
-        count = write(store, ids, {p: known[p] for p in pages if p in known}, langs, out, found)
+        count = write(store, ids, known, langs, out, found)
     if not count:
         os.remove(out)
     print(f"  articles: {count:,} about {len(ids) + len(pages):,} places, in {', '.join(langs)}, and {len(found):,} pictures", flush=True)
@@ -647,10 +700,10 @@ def main():
     except Failed as e:
         sys.exit(f"It can't sign in: {e}.")
     print("Signed in.", flush=True)
-    ids = set().union(*map(ids_in, a.osm))
+    ids, pages = (set().union(*x) for x in zip(*map(named_in, a.osm)))
     try:
         with Store() as store:
-            refresh(store, ids, languages(a.country), account=account)
+            refresh(store, ids | set(store.pages(pages).values()), languages(a.country), account=account)
             print(f"The store has {store.db.execute('SELECT count(*) FROM article').fetchone()[0]:,} articles.")
     except Failed as e:
         sys.exit(f"It stopped: {e}. What came so far stays.")
