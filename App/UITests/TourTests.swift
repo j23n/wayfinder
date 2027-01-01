@@ -195,6 +195,21 @@ final class TourTests: XCTestCase {
         }
     }
 
+    /// The end is on another map than the one on screen.
+    @MainActor func testPlacesOnAnotherMap() {
+        look(at: "Bologna")
+        search("Giardini Margherita")
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText("Gordes")
+        let gordes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes'")).firstMatch
+        XCTAssertTrue(gordes.waitForExistence(timeout: 10))
+        picture("14-start-on-another-map")
+        gordes.tap()
+        picture("14-across-maps", after: 4)
+    }
+
     @MainActor func testDepartures() {
         look(at: "Bologna")
         search("Bologna Centrale")
