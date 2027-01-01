@@ -6,6 +6,7 @@
     pipeline/release.py --dry-run                does everything but publish. The next run publishes without building again
     pipeline/release.py --timetables             never builds a new map
     pipeline/release.py --maps                   builds every map again, however new it is
+    pipeline/release.py --stored-articles        takes the articles that articles.py got before, and doesn't sign in for more
     pipeline/release.py --cores 6                leaves the other cores alone. Without it, it uses all of them
     pipeline/release.py --anyway molise          publishes a map, or takes an operator's file, in spite of its problems
 
@@ -61,9 +62,10 @@ def at_once(cores, memory):
 
 
 class Run:
-    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None):
+    def __init__(self, work, dry=False, anyway=(), to=None, cores=1, memory=MEMORY, today=None, stored_articles=False):
         self.work, self.dry, self.anyway, self.jobs = os.path.abspath(work), dry, set(anyway), at_once(cores, memory)
         self.cores, self.each = cores, cores
+        self.stored_articles = stored_articles
         self.room, self.taken = threading.Condition(), set()  # The maps that are being built
         self.today = today or datetime.date.today()
         self.place = publish.Folder(to) if to else None
@@ -189,7 +191,7 @@ class Run:
     def read_up(self, country, wanted):
         """Gets the articles about a country's places. Before the first map, so that they can link to each other."""
         wanted = [r for r in wanted if os.path.exists(self.at("cut", r["id"] + ".osm.pbf"))]
-        if not wanted:
+        if not wanted or self.stored_articles:
             return
         try:
             ids = set().union(*(articles.ids_in(self.at("cut", r["id"] + ".osm.pbf")) for r in wanted))
@@ -249,6 +251,8 @@ class Run:
                 shutil.rmtree(new, ignore_errors=True)
             self.write(f"maps/{name}.feeds.json", feeds)
             args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--feeds", self.at("maps", name + ".feeds.json"), "--cores", str(self.each)]
+            # The country's are there by now, or there was a reason
+            args.append("--stored-articles")
             if again:
                 args += ["--only", "timetable"]
             elif whole:
@@ -475,6 +479,7 @@ def main():
     kind.add_argument("--timetables", action="store_true", help="only new timetables")
     kind.add_argument("--maps", action="store_true", help="build every map again")
     p.add_argument("--anyway", nargs="+", default=[], metavar="NAME", help="regions, networks or operators' files to take in spite of their problems")
+    p.add_argument("--stored-articles", action="store_true", help="takes the articles that articles.py got before, and doesn't sign in for more")
     p.add_argument("--to", metavar="FOLDER", help="a folder to publish into instead of GitHub")
     p.add_argument("--cores", type=int, default=os.cpu_count(), help=f"how many cores to use. It builds as many maps at once, as long as there are {MEMORY // 10 ** 9} GB of memory for each")
     p.add_argument("--work", default=os.path.join(ROOT, ".build/release"))
@@ -494,7 +499,7 @@ def main():
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
-    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory())
+    run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles)
     held = publish.lock(run.at("lock"))  # Until the program ends
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     try:
