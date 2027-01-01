@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -154,6 +155,22 @@ class Articles(unittest.TestCase):
 
         self.assertEqual(articles.wikidata({"ids": "Q7|Q8|Q9"}, answer), {"Q7": {}, "Q9": {}})
         self.assertEqual(articles.wikidata({"ids": "Q8"}, answer), {})
+
+    def test_reads_the_keychain(self):
+        self.addCleanup(setattr, articles.subprocess, "run", articles.subprocess.run)
+        for name, password, found in (('"Jane"', '"a"b\\c"', ("jane", 'a"b\\c')), ('0x4A616E650A  "Jane\\012"', '0x70C3A40A  "p\\303\\244\\012"', ("jane", "pä"))):
+            articles.subprocess.run = lambda *a, **b: type("Done", (), {"stdout": f'attributes:\n    "acct"<blob>={name}\n    "svce"<blob>="x"\n', "stderr": f"password: {password}\n"})
+            self.assertEqual(articles.Account.secret(), found)
+
+    def test_says_why_it_cant_sign_in(self):
+        def closed(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 400, "", {}, io.BytesIO(b'{"message": "no such user, hush"}'))
+
+        account = articles.Account(closed)
+        account.secret = lambda: ("jane@example.org", "hush")
+        with self.assertRaises(articles.Failed) as e:
+            account.bearer()
+        self.assertIn("400 no such user, …. The name in the Keychain is an email address", str(e.exception))
 
     def test_reads_an_entry_that_was_joined_with_another(self):
         self.assertEqual(articles.titles_of({"Q5"}, ["it"], lambda _: {"Q6": {"redirects": {"from": "Q5", "to": "Q6"}, "sitelinks": {"itwiki": {"title": "Pantheon"}}}}), {"it": {"Q5": "Pantheon"}})

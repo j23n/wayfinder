@@ -75,14 +75,19 @@ class Account:
     @staticmethod
     def secret():
         """The account's name and password, or None when the Keychain has none."""
-        find = ["security", "find-generic-password", "-s", SERVICE]
         try:
-            about = subprocess.run(find, capture_output=True, text=True, check=True).stdout
-            password = subprocess.run([*find, "-w"], capture_output=True, text=True, check=True).stdout.rstrip("\n")
+            found = subprocess.run(["security", "find-generic-password", "-s", SERVICE, "-g"], capture_output=True, text=True, check=True)
         except (OSError, subprocess.CalledProcessError):
             return None
-        name = re.search(r'"acct"<blob>="([^"]*)"', about)
-        return (name[1].lower(), password) if name and password else None
+
+        def read(start, text):
+            """`security` gives a value as "text", or as 0x and hexadecimal digits when it has more than plain letters."""
+            m = re.search(rf'^\s*{start}(?:0x([0-9A-F]+)\b.*|"(.*)")$', text, re.M)
+            # A name or a password that was pasted can bring spaces or a new line
+            return (bytes.fromhex(m[1]).decode(errors="replace") if m[1] else m[2]).strip() if m else ""
+
+        name, password = read('"acct"<blob>=', found.stdout), read("password: ", found.stderr)
+        return (name.lower(), password) if name and password else None
 
     def bearer(self):
         with self.lock:
@@ -90,12 +95,16 @@ class Account:
                 found = self.secret()
                 if not found:
                     raise Failed(401, f"the Keychain has no account called {SERVICE}, or doesn't give it")
+                why = ""
                 body = json.dumps(dict(zip(("username", "password"), found))).encode()
                 try:
                     with self.open(urllib.request.Request(LOGIN, body, {"Content-Type": "application/json", "User-Agent": AGENT}), timeout=60) as r:
                         self.token = json.load(r)["access_token"]
                 except urllib.error.HTTPError as e:
-                    raise Failed(e.code, f"Wikimedia Enterprise doesn't take the account: {e.code}") from None
+                    with contextlib.suppress(ValueError, AttributeError, OSError):
+                        why = str(json.loads(e.read()).get("message") or "")[:200]
+                    hint = ". The name in the Keychain is an email address, and it takes the username" if "@" in found[0] else ""
+                    raise Failed(e.code, f"Wikimedia Enterprise doesn't take the account: {e.code} {why.replace(found[1], '…')}".rstrip() + hint) from None
                 self.until = time.time() + 20 * 3600  # It's good for a day
             return self.token
 
@@ -354,6 +363,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS article_title ON article(lang, title);
             -- When an article was last asked for, also when there is none
             CREATE TABLE IF NOT EXISTS checked(lang TEXT, wikidata TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
+            -- What Wikidata said, so that a run that stopped needn't ask again. Without a title there is no article
+            CREATE TABLE IF NOT EXISTS title(lang TEXT, wikidata TEXT, title TEXT, day TEXT, PRIMARY KEY(lang, wikidata)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS page(name TEXT PRIMARY KEY, wikidata TEXT) WITHOUT ROWID;""")
 
     def __enter__(self):
@@ -366,6 +377,24 @@ class Store:
         oldest = (today - datetime.timedelta(days=OLD)).isoformat()
         fresh = {x for x, in self.db.execute("SELECT wikidata FROM checked WHERE lang=? AND day>?", (lang, oldest))}
         return {x for x in ids if x not in fresh}
+
+    def titles(self, ids, langs, today, say, ask):
+        """The names of the entries' articles in each language."""
+        since, out = (today - datetime.timedelta(days=7)).isoformat(), {}
+        for lang in langs:
+            out[lang] = {id: title for id, title in self.db.execute("SELECT wikidata, title FROM title WHERE lang=? AND day>?", (lang, since)) if id in ids}
+        new = sorted(id for id in ids if any(id not in known for known in out.values()))
+        if new:
+            say(f"looking up in Wikidata which of {len(new):,} places have an article. This takes a few minutes")
+        for i in range(0, len(new), 1000):
+            piece = new[i:i + 1000]
+            for lang, found in titles_of(piece, langs, ask).items():
+                out[lang].update({id: found.get(id) for id in piece})
+                self.db.executemany("INSERT OR REPLACE INTO title VALUES(?,?,?,?)", [(lang, id, found.get(id), today.isoformat()) for id in piece])
+            self.db.commit()
+            if len(new) > 1000:
+                say(f"  {min(i + 1000, len(new)):,} of {len(new):,}")
+        return {lang: {id: title for id, title in known.items() if title} for lang, known in out.items()}
 
     def put(self, id, lang, article):
         content = gzip.compress(json.dumps({"abstract": article.get("abstract"), "sections": article.get("sections")}, ensure_ascii=False, separators=(",", ":")).encode(), 6, mtime=0)
@@ -384,9 +413,7 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
     todo = {lang: store.missing(ids, lang, today) for lang in langs}
     some = {lang: wanted for lang, wanted in todo.items() if wanted and len(wanted) <= MANY}
     if some:
-        every = set().union(*some.values())
-        say(f"looking up in Wikidata which of {len(every):,} entries have an article")
-        titles = titles_of(every, list(some), ask)
+        titles = store.titles(set().union(*some.values()), list(some), today, say, ask)
     for lang, wanted in some.items():
         by_title = {}
         for id in wanted & set(titles[lang]):
@@ -516,10 +543,16 @@ def main():
     p.add_argument("osm", nargs="+", help="OpenStreetMap files of one country")
     p.add_argument("--country", required=True, help="such as Italy, for the languages")
     a = p.parse_args()
+    account = Account()
+    try:
+        account.bearer()
+    except Failed as e:
+        sys.exit(f"It can't sign in: {e}.")
+    print("Signed in.", flush=True)
     ids = set().union(*map(ids_in, a.osm))
     try:
         with Store() as store:
-            refresh(store, ids, languages(a.country))
+            refresh(store, ids, languages(a.country), account=account)
             print(f"The store has {store.db.execute('SELECT count(*) FROM article').fetchone()[0]:,} articles.")
     except Failed as e:
         sys.exit(f"It stopped: {e}. What came so far stays.")
