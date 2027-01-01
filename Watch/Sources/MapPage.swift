@@ -29,7 +29,9 @@ struct MapPage: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Map. \(glance.main), \(glance.title)")
         }
-        .padding(.horizontal, 4)
+        .padding(.leading, 4)
+        // The dots of the pages are there
+        .padding(.trailing, 12)
         .containerBackground(for: .tabView) { WristMap(going: going, streets: model.streets, off: off, isDim: isDim).ignoresSafeArea() }
     }
 
