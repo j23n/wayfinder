@@ -269,6 +269,8 @@ The app frames the area of each map and grays out the world around it. For that,
 | Departures picked from every file of a region, also those left out | More than 15% of the trams, metros, buses and so on of one weekday have none like them within half an hour, or only as another kind. For trains it's 30% and 5 minutes. For a single file, more than 70% |
 | Departures at 50 stops | More than 5% are there twice |
 | OpenStreetMap's stops | 3 more in 100 have no timetable, or most of a town's lost theirs |
+| Metro and tram lines on the map | More than 2, and more than 10%, have no times in the next week any more. The report names all without times |
+| Signs of the timetable's metros and trams, at 400 stops | More than 10, and more than half, aren't a metro or a tram on the map. Then a file calls its buses trams |
 | Trips of a map that is new | More than a quarter have no way |
 | Public transport, on the next Tuesday and Sunday and in three weeks | 40% fewer departures of buses, trams, metros or trains at the main stops, or 10% of 60 trips have no connection any more or take much longer |
 

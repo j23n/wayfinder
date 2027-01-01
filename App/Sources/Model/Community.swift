@@ -28,7 +28,7 @@ final class Community {
     /// The name on the person's reviews on Mangrove, which can be empty. Nil without an account.
     private(set) var reviewer: String?
     private var file: File { didSet { write() } }
-    private var isSending = false
+    private var sending: Task<Void, Never>?
     /// Whether something came while the rest was on its way.
     private var sendsAgain = false
     /// The new place that is on its way to OpenStreetMap.
@@ -308,14 +308,21 @@ final class Community {
 
     // MARK: Sending
 
+    /// Sends all that waits. Returns once it was tried, also when something else was being sent before.
     func send() async {
-        guard !isSending else { sendsAgain = true; return }
-        isSending = true
-        repeat {
-            sendsAgain = false
-            await sendAll()
-        } while sendsAgain
-        isSending = false
+        if let sending {
+            sendsAgain = true
+            return await sending.value
+        }
+        let now = Task {
+            repeat {
+                sendsAgain = false
+                await sendAll()
+            } while sendsAgain
+            sending = nil
+        }
+        sending = now
+        await now.value
     }
 
     private func sendAll() async {
