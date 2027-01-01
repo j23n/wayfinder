@@ -397,13 +397,15 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
         for w in writers.values():
             w.writerow([*trip_head, "way"])
-        rides = {k: collections.defaultdict(lambda: [0] * 7) for k in used}
+        rides, runs = {k: collections.defaultdict(lambda: [0] * 7) for k in used}, collections.defaultdict(int)  # And a way's dates
         networks = {k: collections.defaultdict(lambda: (set(), collections.Counter())) for k in used}  # Their lines and services
         for r in t.rows("trips.txt")[1]:
             if r[a] not in calls:
                 continue
             r[c] = trips[r[a]][1]
             way = way_of.get(r[a])
+            if way is not None:
+                runs[way] |= on[r[c]]
             for k in used:
                 if calls.get(r[a], 0) >> k & 1:
                     writers[k].writerow([*r, "" if way is None else way])
@@ -456,15 +458,16 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 # How many trips there are on each day. A file can lack a single one
                 info["networks"][i]["days"] = [sum(n for s, n in networks[k][key][1].items() if on[s] >> d & 1) for d in range(max(on[s] for s in networks[k][key][1]).bit_length())]
             info["week"] = week[0]
-            table, their_lines, rows, place = [], [], array("f"), {key: i for i, key in enumerate(its)}
+            table, their_lines, dates, rows, place = [], [], [], array("f"), {key: i for i, key in enumerate(its)}
             for way, days in rides[k].items():
                 (who, mode, line, group, _, times), (_, stops) = every[way]
                 for x, y, at in zip(stops, stops[1:], array("h", times)):
                     if home.get(x) == k:
                         rows.extend((len(table), *spots[x], *spots[y], at))
                 table.append([way, place[who, mode], group, *days])
+                dates.append(runs[way])
                 their_lines.append(line)
-            versions.save(target + ".ways.npz", table, their_lines, rows)
+            versions.save(target + ".ways.npz", table, their_lines, dates, rows)
             np.save(target + ".npy.new", np.array(tests[k], dtype=np.float64).reshape(-1, 7), allow_pickle=False)
             os.replace(target + ".npy.new.npy", target + ".npy")
             os.replace(target + ".zip.new", target + ".zip")
@@ -726,7 +729,7 @@ def choose(folder, say=print):
             at = measured(test, lat)
             there.append((cKDTree(at), cKDTree(np.column_stack([at, test[:, 6] * APART]))))
         out.append((info, len(test)))
-    ways, has = versions.choose([{"feed": i["feed"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
+    ways, has = versions.choose([{"feed": i["feed"], "day": i["day"], "week": i["week"], "networks": i["networks"], "versions": os.path.join(folder, i["feed"] + ".ways.npz")} for i, _ in out], say)
     # A night train can be in five files, and one of them may say that nobody can get on. So each departure counts once
     seen = set()
     for info, _ in out:

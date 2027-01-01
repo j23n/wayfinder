@@ -20,6 +20,7 @@ import zipfile
 
 import numpy as np
 
+LONG = 512  # Days that a file may have. That's as many as nigiri has room for
 USUAL = 0.25  # Of the trips on the same weekday in the test week. With fewer, a file has a gap on that date
 NEAR = 120  # Meters between the same stop in two files
 STATION = 600  # The same for a station
@@ -41,11 +42,12 @@ def tidy(line):
     return re.split(r"[_ /-]", line.strip().upper())[0].lstrip("0")
 
 
-def save(path, ways, lines, hops):
-    """`ways` has each way's number, its network, its group and its trips on each day of the week, and `lines` its line. The
-    ways of one group differ only in their times. `hops` has a way's place in that list, a stop, the next one and the minute
+def save(path, ways, lines, dates, hops):
+    """`ways` has each way's number, its network, its group and its trips on each day of the week, `lines` its line, and
+    `dates` a bit for each day from today on. The ways of one group differ only in their times. `hops` has a way's place in that list, a stop, the next one and the minute
     of leaving."""
-    np.savez(path, ways=np.array(ways, np.int32).reshape(-1, 10), lines=np.array([tidy(x) for x in lines], str), hops=np.array(hops, np.float32).reshape(-1, 6))
+    np.savez(path, ways=np.array(ways, np.int32).reshape(-1, 10), lines=np.array([tidy(x) for x in lines], str),
+             dates=np.frombuffer(b"".join(x.to_bytes(LONG // 8, "little") for x in dates), np.uint8).reshape(-1, LONG // 8), hops=np.array(hops, np.float32).reshape(-1, 6))
 
 
 class Hops:
@@ -67,8 +69,8 @@ class Hops:
 
 def choose(files, say=print):
     """`files` are dictionaries with feed, networks, week and versions, the path of what `save` wrote. `week` is how many days
-    ahead its Monday is. Returns for each feed the ways to leave out, with the weekdays and the network that has them, and
-    for each such network the dates that it has as many trips as usual on. Both are bits."""
+    ahead its Monday is. Returns for each feed the ways to leave out, with the weekdays, the network that has them and single
+    dates, and for each such network the dates that it has as many trips as usual on. All are bits."""
     todo, lat, every, names = [], None, [], {"": -1, "BUS": -1}
     for f in files:
         data = np.load(f["versions"])
@@ -79,7 +81,7 @@ def choose(files, say=print):
         groups, one, group = np.unique(ways[:, 2], return_index=True, return_inverse=True)
         line = np.array([names.setdefault(x, len(names)) for x in data["lines"].tolist()])
         every.append({"feed": f["feed"], "ids": ways[:, 0], "group": group, "line": line, "network": ways[:, 1], "modes": [n["mode"] for n in f["networks"]],
-                      "days": ways[:, 3:] > 0, "hops": hops,
+                      "day": datetime.date.fromisoformat(f["day"]), "dates": [int.from_bytes(x.tobytes(), "little") for x in data["dates"]], "hops": hops,
                       "rank": [(-(f["networks"][i]["good"] // 7), "_nap-" in f["feed"], -len(ways)) for i in ways[:, 1]]})
         # One way stands for its whole group
         ways = np.column_stack([ways[one, 1], np.stack([np.bincount(group, ways[:, 3 + d], len(groups)) for d in range(7)], axis=1)])
@@ -141,7 +143,7 @@ def choose(files, say=print):
                 gone[d] = n["counts"][left_out, d].sum()
                 n["counts"][left_out, d] = 0
                 for w in ways:
-                    days = out.setdefault(n["feed"], {}).setdefault(int(w), [0, f"{feed} {mode}"])
+                    days = out.setdefault(n["feed"], {}).setdefault(int(w), [0, f"{feed} {mode}", 0])
                     days[0] |= 1 << d
             if gone.any():
                 say(f"{n['feed']}: {gone.sum() / total.sum():.0%} of the departures by {n['mode']} of {n['name']} are left out, because {feed} has these lines too")
@@ -159,25 +161,25 @@ def choose(files, say=print):
         of = out.get(f["feed"], {})
         out[f["feed"]] = {int(w): list(of[g]) for w, g in zip(f["ids"], f["group"].tolist()) if g in of}
     for a, b in itertools.combinations(every, 2):
-        same_trips(a, b, out, meters[:2] / SPOT, say)
+        same_trips(a, b, out, dates, meters[:2] / SPOT, say)
     return {feed: ways for feed, ways in out.items() if ways}, dates
 
 
-def same_trips(a, b, out, meters, say):
-    """Adds the trips of one line that both files still have to what `choose` leaves out. `meters` has those of a degree, as
-    a part of SPOT."""
+def same_trips(a, b, out, has, meters, say):
+    """Adds the trips of one line that both files still have to what `choose` leaves out, on the dates that both have them.
+    `meters` has those of a degree, as a part of SPOT."""
     from scipy.spatial import cKDTree
-    both = np.intersect1d(a["line"], b["line"])
-    sides = []
+    both, begin, sides = np.intersect1d(a["line"], b["line"]), min(a["day"], b["day"]), []
     for f in (a, b):
-        gone = np.array([out[f["feed"]].get(w, [0])[0] for w in f["ids"].tolist()])
-        left = f["days"] & (gone[:, None] >> np.arange(7) & 1 == 0)
+        gone = [out[f["feed"]].get(w) for w in f["ids"].tolist()]
+        masks = {tuple(x): dates_of(x, f["day"], has) for x in gone if x}
+        left = [(days & ~masks[tuple(x)] if x else days) << (f["day"] - begin).days for days, x in zip(f["dates"], gone)]
         way = f["hops"][:, 0].astype(int)
-        use = np.isin(f["line"], both) & (f["line"] >= 0) & left.any(axis=1)
+        use = np.isin(f["line"], both) & (f["line"] >= 0) & np.array([x > 0 for x in left])
         hops = f["hops"][use[way] & (f["hops"][:, 5] >= 0)].astype(float)
         way = hops[:, 0].astype(int)
-        sides.append((left, way, hops, np.bincount(way, minlength=len(use))))
-    (left, way, hops, long), (left_b, way_b, hops_b, long_b) = sides
+        sides.append((left, way, hops, np.bincount(way, minlength=len(use)), np.array([mode == "train" for mode in f["modes"]])[f["network"]]))
+    (left, way, hops, long, rail), (left_b, way_b, hops_b, long_b, rail_b) = sides
     if not len(way) or not len(way_b):
         return
     # Near is less than 1 in each direction. Another line is never near, and a minute more or less is
@@ -193,33 +195,39 @@ def same_trips(a, b, out, meters, say):
     (twins, n), (_, m) = met(i), met(j)
     x, y = twins // len(left_b), twins % len(left_b)
     share = np.minimum(n, m) / np.minimum(long[x], long_b[y])
-    rail, rail_b = (np.array([mode == "train" for mode in f["modes"]])[f["network"]] for f in (a, b))
-    share[(np.minimum(n, m) < HOPS) & (rail[x] | rail_b[y])] = 0
+    # Trains follow each other closely
+    share[(np.minimum(n, m) < HOPS) & (share < 1) & (rail[x] | rail_b[y])] = 0
     count = [0, 0]
     for t in np.argsort(-share, kind="stable"):
         if share[t] < TRIP:
             break
         v, w = int(x[t]), int(y[t])
         days = left[v] & left_b[w]
-        if not days.any():
+        if not days:
             continue
         better = a["rank"][v] <= b["rank"][w]
         keeps_a = int(long[v] * LONGER >= long_b[w] if better else long[v] > LONGER * long_b[w])
-        loser, kept, kept_rail, rest, one = (b, a, rail[v], left_b, w) if keeps_a else (a, b, rail_b[w], left, v)
-        count[keeps_a] += int(days.sum())
+        loser, rest, one = (b, left_b, w) if keeps_a else (a, left, v)
         rest[one] &= ~days
-        out[loser["feed"]].setdefault(int(loser["ids"][one]), [0, f"{kept['feed']} {'train' if kept_rail else 'any'}"])[0] |= int((days << np.arange(7)).sum())
+        days >>= (loser["day"] - begin).days
+        count[keeps_a] += bin(days & 127).count("1")
+        out[loser["feed"]].setdefault(int(loser["ids"][one]), [0, "", 0])[2] |= days
     for f, other, n in ((a, b, count[0]), (b, a, count[1])):
         if n:
-            say(f"{f['feed']}: {n} trips a week are left out, because {other['feed']} has the same ones")
+            say(f"{f['feed']}: {n} trips in the next week are left out, because {other['feed']} has the same ones")
+
+
+def dates_of(gone, first, has):
+    """The dates from `first` on that `choose` leaves a way out on."""
+    days, network, dates = gone
+    has = has.get(network, 0)
+    return dates | sum(1 << i for i in range(has.bit_length()) if has >> i & 1 and days >> (first.weekday() + i) % 7 & 1)
 
 
 def without(path, target, ways, first, on, has):
     """Writes the file again without these ways on these days. `on` has the days of each service from `first` on, and
     `has` those of each network that has them instead. Returns the days of each trip that is left."""
-    masks, left = {}, {}
-    for days, network in {tuple(x) for x in ways.values()}:
-        masks[days, network] = sum(1 << i for i in range(has[network].bit_length()) if has[network] >> i & 1 and days >> (first.weekday() + i) % 7 & 1)
+    masks, left = {x: dates_of(x, first, has) for x in {tuple(x) for x in ways.values()}}, {}
     new, used = {}, {}
     with zipfile.ZipFile(path) as z, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as out:
         for name in z.namelist():

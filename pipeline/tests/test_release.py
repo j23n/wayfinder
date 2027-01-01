@@ -301,6 +301,9 @@ class Versions(Case):
         # Its trips go on for longer, so they are the ones to keep
         found = self.compare(self.LINES, [*others, ("1", [0.1, 0.12, 0.14, 0.16, 0.18, 0.19], [8, 10])], agency="Red Bus")
         self.assertEqual((shown(found), sorted(self.left(found["it_city"]))), (["1-10", "1-12", "1-8"], ["1-12"] + [f"{i}-{h}" for i in (2, 3) for h in (10, 12, 8)]))
+        # A timetable that ends before the week that whole networks are compared in
+        found = self.compare([("1", [0.1, 0.12, 0.14], [5, 8]), *self.LINES[1:]], [*others, ("1", [0.1, 0.12, 0.14], [5])], agency="Red Bus", metros_end="20270105")
+        self.assertEqual(min(self.left(found["it_nap-city"], lambda day: day)["1-5"]), datetime.date(2027, 1, 6))
         # The next town's line 1 goes elsewhere, and so does the bus in the other direction
         for at in ([0.7, 0.72], [0.1, 0.05]):
             found = self.compare(self.LINES, [*others, ("1", at, [8, 10])], agency="Red Bus")
@@ -311,8 +314,8 @@ class Versions(Case):
         found = self.compare(self.LINES, [(name, at, [9, 11, 13]) for name, at, _ in self.LINES], agency="Red Train", kind=2)
         self.assertEqual(found["it_nap-city"]["without"], {})
         lines = [("1", [0.1, 0.12, 0.14, 0.16, 0.18], [8, 10, 12]), ("2", [0.2, 0.22], [8, 10, 12])]
-        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at, _ in lines], agency="Red Train", kind=2)
-        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "2-10", "2-13", "2-8"])  # One stop alone is no proof
+        found = self.compare(lines, [(name, at, [8, 10, 13]) for name, at in (("1", lines[0][1]), ("X", lines[1][1]))], agency="Red Train", kind=2)
+        self.assertEqual(sorted(self.left(found["it_nap-city"])), ["1-13", "X-10", "X-13", "X-8"])  # One stop alone is no proof
 
     def test_shows_an_operators_buses_without_line_names_once(self):
         found = self.compare(self.LINES, [("Autobus", [0.1, 0.12, 0.14], [9, 11, 13])], agency="BLUE BUS")
