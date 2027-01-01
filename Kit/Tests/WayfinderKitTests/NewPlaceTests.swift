@@ -81,13 +81,18 @@ import Testing
             let hours = try #require(OpeningHours(OpeningHours.examples[i].text, at: here), "\(OpeningHours.examples[i].text)")
             return hours.week(of: date("2027-06-16 12:00"), in: try #require(TimeZone(identifier: "Europe/Rome"))).map(\.hours)
         }
-        let days = try OpeningHours.examples.indices.map(week), closed = "Closed"
+        // The last has only words, and no times
+        let days = try OpeningHours.examples.indices.dropLast().map(week), closed = "Closed"
         #expect(days[0] == Array(repeating: "9:00 to 18:00", count: 5) + [closed, closed])
         #expect(days[1][0] == "8:00 to 12:00, 14:00 to 19:00" && days[1][5] == closed)
         #expect(days[2][4...] == ["9:00 to 18:00", "10:00 to 13:00", closed])
         #expect(days[3] == [closed, closed, "18:00 to 2:00", closed, "18:00 to 2:00", "18:00 to 2:00", closed])
         #expect(days[4][5...] == ["9:00 to 19:00", closed])
         #expect(Set(days[5]) == ["10:00 to 20:00"] && Set(days[6]) == ["Open all day"])
+        let words = try #require(OpeningHours.examples.last).text
+        #expect(OpeningHours.isNote(words) && OpeningHours(words, at: here) == nil)
+        #expect(!OpeningHours.isNote("by appointment") && !OpeningHours.isNote("\"a\"; \"b\"") && !OpeningHours.isNote("\"\""))
+        #expect(OpeningHours.plain("Mo–Fr 09:00-12:00 “on request”") == "Mo-Fr 09:00-12:00 \"on request\"")
     }
 
     @Test func aNewerMapHasIt() throws {

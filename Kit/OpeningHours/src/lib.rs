@@ -23,7 +23,7 @@ pub struct Hours {
 impl Hours {
     pub fn new(text: &str, lat: f64, lon: f64) -> Option<Self> {
         let all: OpeningHours = tidy(text).parse().ok()?;
-        let (before, after) = split(&all.get_expression());
+        let (before, after) = split(&without_notes(&all.get_expression(), text)?);
         let coordinates = Coordinates::try_from((lat, lon)).ok();
         let mut context = Context::default();
         if let Some(country) = coordinates.and_then(Country::try_from_coords) {
@@ -82,6 +82,22 @@ fn around(t: &Time) -> i32 {
                 }
         }
     }
+}
+
+/// The library takes a rule with only a comment, such as `Sa "by appointment"`, as open all day. But nobody knows when it's open.
+/// So that day doesn't count as open. When there are no other hours, there is nothing to know, and this is None.
+fn without_notes(all: &OpeningHoursExpression, text: &str) -> Option<OpeningHoursExpression> {
+    let mut out = all.clone();
+    // The same rule to the library, but this one does say when
+    if !text.contains("24/7") && !text.contains("00:00-24:00") {
+        for rule in &mut out.rules {
+            if rule.kind == RuleKind::Open && !rule.comment.is_empty() && rule.time_selector == TimeSelector::default() {
+                rule.kind = RuleKind::Unknown;
+            }
+        }
+    }
+    let has = |kind| out.rules.iter().any(|r| r.kind == kind);
+    if has(RuleKind::Unknown) && !has(RuleKind::Open) { None } else { Some(out) }
 }
 
 /// The hours before midnight, and those after it if there are any, as hours of the next day that are named after the day before.
@@ -205,6 +221,23 @@ mod tests {
         assert!(sun.len() == 1 && (460..480).contains(&sun[0].0) && (1000..1030).contains(&sun[0].1), "{sun:?}");
         let night = day("sunset-sunrise", "2027-01-13");
         assert!(night.len() == 1 && night[0].0 > 1000 && night[0].1 > 1440 + 450, "{night:?}");
+    }
+
+    #[test]
+    fn a_comment_says_no_times() {
+        for text in ["\"variabile\"", "Su \"reservation required\"", "Fr-We open \"midi et soir\"", "\"by appointment\"; PH off"] {
+            assert!(Hours::new(text, 44.0, 11.0).is_none(), "{text}");
+        }
+        // The other days stay as they are. January 15 is a Friday
+        let weekend = "Mo-Fr 09:00-18:00; Sa \"by appointment\"";
+        assert_eq!(day(weekend, "2027-01-15"), [(540, 1080)]);
+        assert_eq!(day(weekend, "2027-01-16"), []);
+        assert_eq!(day("Fr 18:00-02:00; Sa \"by appointment\"", "2027-01-15"), [(1080, 1560)]);
+        assert_eq!(day("Mo-Fr 08:45-18:00 || \"orario estivo\"", "2027-01-15"), [(525, 1080)]);
+        assert_eq!(day("Mo-Fr 08:45-18:00 || \"orario estivo\"", "2027-01-16"), []);
+        // These have times, and only say more about them
+        assert_eq!(day("Mo-Fr 14:30-15:30 \"on appointment\"", "2027-01-15"), [(870, 930)]);
+        assert_eq!(day("24/7 \"ring the bell\"", "2027-01-15"), [(0, 1440)]);
     }
 
     #[test]

@@ -100,7 +100,7 @@ struct PlaceView: View {
                         HStack(alignment: .firstTextBaseline) { Text(day); Spacer(); Text(text).multilineTextAlignment(.trailing) }.font(.subheadline).padding(.bottom, 8)
                     }
                 }
-            } else if !place.hours.isEmpty { fact("Hours", place.hours) }
+            } else if !place.hours.isEmpty { fact("Hours", place.hours.replacingOccurrences(of: "\"", with: "")) }
             ForEach(place.facts, id: \.label) { fact($0.label, $0.value) }
             if !place.phone.isEmpty, let url = URL(string: "tel:" + place.phone.filter { $0.isNumber || $0 == "+" }) { link("Phone", place.phone, url) }
             if let url = website { link("Website", url.host()?.replacingOccurrences(of: "www.", with: "") ?? "", url) }

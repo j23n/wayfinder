@@ -183,8 +183,8 @@ struct PlaceFields: View {
     @Binding var values: [String: String]
     @State private var explainsHours = false
 
-    /// Whether these are opening hours that the app can read, or none.
-    static func canRead(_ hours: String, at c: Coordinate) -> Bool { hours.allSatisfy(\.isWhitespace) || OpeningHours(hours, at: c) != nil }
+    /// Whether these are opening hours that the app can read, only words between quotes, or nothing.
+    static func canRead(_ hours: String, at c: Coordinate) -> Bool { hours.allSatisfy(\.isWhitespace) || OpeningHours.isNote(hours) || OpeningHours(hours, at: c) != nil }
 
     var body: some View {
         if asks.contains("name") { field("Name", "name") }
@@ -198,7 +198,7 @@ struct PlaceFields: View {
         }
     }
 
-    private func binding(_ key: String) -> Binding<String> { .init(get: { values[key] ?? original(key) }, set: { values[key] = $0 }) }
+    private func binding(_ key: String) -> Binding<String> { .init(get: { values[key] ?? original(key) }, set: { values[key] = key == "opening_hours" ? OpeningHours.plain($0) : $0 }) }
 
     private func field(_ label: String, _ key: String, hint: String = "") -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -246,7 +246,7 @@ struct PlaceFields: View {
             input("Opening hours", "opening_hours", hint: "Tu-Sa 09:00-19:00; Su 10:00-13:00")
             if let hours = OpeningHours(text, at: at) {
                 ForEach(hours.week(of: Date(), in: model.zone), id: \.day) { day, hours in HStack { Text(day); Spacer(); Text(hours) } }.font(.footnote).foregroundStyle(Theme.muted)
-            } else if !Self.canRead(text, at: at) {
+            } else if text != original("opening_hours"), !Self.canRead(text, at: at) {
                 Text(explainsHours ? "This can’t be read yet. Write it like one of the examples." : "This can’t be read yet. “How to write them” has examples.").font(.footnote).foregroundStyle(Theme.red)
             }
         }
