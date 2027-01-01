@@ -212,8 +212,8 @@ private struct NoMapBar: View {
             }
         }
         .frame(maxWidth: 480)
-        .background(.white, in: .rect(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+        // On the card alone, or its text would have a shadow too
+        .background { RoundedRectangle(cornerRadius: 16).fill(.white).shadow(color: .black.opacity(0.18), radius: 4, y: 1) }
     }
 
     /// Without a button, it waits.
