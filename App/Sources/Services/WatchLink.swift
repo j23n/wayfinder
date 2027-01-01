@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import os
+import UIKit
 import WatchConnectivity
 import WayfinderKit
 
@@ -63,8 +64,11 @@ final class WatchLink: NSObject, WCSessionDelegate {
         // The system lets any thread call it
         nonisolated(unsafe) let replyHandler = replyHandler
         Task { @MainActor in
+            // A long way takes a while, and the app may not be on screen
+            let time = BackgroundTime()
             let data = await reply(to: messageData)
             replyHandler(data)
+            time.end()
         }
     }
 
@@ -73,4 +77,18 @@ final class WatchLink: NSObject, WCSessionDelegate {
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     /// The person went on to another watch.
     nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+}
+
+/// Keeps the app running in the background for as long as the system allows. The system stops an app that doesn't end it.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() { id = UIApplication.shared.beginBackgroundTask(withName: "watch") { [weak self] in self?.end() } }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
 }
