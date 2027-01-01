@@ -227,4 +227,40 @@ import WayfinderKit
             #expect(try await both.trips(there, in: [bologna, gordes]) == alone.1)
         }
     }
+
+    /// Asks how long it takes from many places on a border to one, as a long drive does. An iPhone gives an app only a few GB of
+    /// addresses, and Valhalla's own settings take more than that.
+    @Test func takesLittleRoom() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let way = try #require(try await DirectionsEngine().trips(question(.car), in: [whole()]).first), b = try whole().info.bbox
+        let border = way.path.point(at: way.path.length * 0.4)
+        // Motorways, so that it asks about all of them
+        let all = (0 ..< 30).map { Coordinate(lat: border.lat + Double($0 - 15) * 0.0015, lon: border.lon) } + [border]
+        func crossings(_ map: String) -> [Crossing] { all.map { Crossing(map: map, road: 2, way: .both, coordinate: $0) } }
+        let none = Data(repeating: 255, count: all.count * all.count)
+        let west = try Pack(folder: TestMaps.part("west", [b[0], b[1], border.lon, b[3]], crossings("east"), minutes: none, in: folder))
+        let east = try Pack(folder: TestMaps.part("east", [border.lon, b[1], b[2], b[3]], crossings("west"), minutes: none, in: folder))
+        let engine = DirectionsEngine(), before = try addresses()
+        let trip = try #require(try await engine.answer(question(.car), in: [west, east]).trips.first)
+        #expect(abs(trip.meters - way.meters) < way.meters * 0.2 + 60)
+        let taken = try addresses() - before
+        #expect(taken < 1 << 30, "\(taken >> 20) MB")
+    }
+
+    /// Valhalla ends the app when a file has no room.
+    @Test func knowsWhenAFileHasNoRoom() throws {
+        let file = try whole().directionsFile
+        #expect(DirectionsEngine.hasRoom(for: file))
+        #expect(!DirectionsEngine.hasRoom(for: file, search: 1 << 50))
+    }
+
+    /// How many bytes of addresses the app has taken.
+    private func addresses() throws -> Int {
+        var info = mach_task_basic_info(), count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { info in
+            info.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count) }
+        }
+        try #require(result == KERN_SUCCESS)
+        return Int(info.virtual_size)
+    }
 }
