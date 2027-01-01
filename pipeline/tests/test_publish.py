@@ -137,7 +137,7 @@ class GitHub(unittest.TestCase):
             publish.GitHub().of("Italy").clean({"a.gz", "d.gz"})
             self.assertEqual(self.site.names(), ["a.gz", "d.gz"])
 
-    def test_keeps_the_files_of_this_list_and_the_last_one(self):
+    def test_deletes_the_old_files_when_the_new_ones_are_up(self):
         self.site.releases["maps-italy"] = 2
         self.site.add(publish.LIST, b'{"maps": []}')
         at, there = os.path.join(os.path.dirname(self.file), "map"), []
@@ -146,7 +146,9 @@ class GitHub(unittest.TestCase):
             with open(os.path.join(at, "manifest.json"), "w") as f:
                 json.dump({"id": "x", "name": "X", "format": 4, "country": "Italy", "date": date, "sizes": {}}, f)
             there.append(publish.publish([at], publish.GitHub(), lambda _: None)["maps"][0]["files"][0]["sha256"] + ".gz")
-        self.assertEqual(self.site.names(), sorted([publish.LIST, *there[1:]]))
+            self.assertEqual(self.site.names(), sorted([publish.LIST, there[-1]]))
+        publish.retire({"x"}, publish.GitHub())
+        self.assertEqual(self.site.names(), [publish.LIST])
 
     def test_the_list_names_the_release_that_has_the_file(self):
         self.site.releases["maps-italy"] = 2

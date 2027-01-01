@@ -227,7 +227,7 @@ The app frames the area of each map and grays out the world around it. For that,
 
 - `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without the `regions` that have a map. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
-- A map stays in the list in its older formats, for apps that can't read the new one. GitHub has only the files of the current list and the one before: when a map is published, the files that neither names are deleted. An app that is still downloading one gets the new list, and keeps what it has.
+- A map stays in the list in its older formats, for apps that can't read the new one. When a new map is up, the files that it replaces are deleted right away. An app that is still downloading one says so and gets the new list. The person starts the download again, and it keeps the parts that still fit.
 - The app takes each file in parts of 16 MB, and after a break only asks for the missing ones.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. It has to give out parts of files (`Range`). Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB, and has no limit on their sum.
