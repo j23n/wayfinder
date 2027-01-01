@@ -189,3 +189,7 @@ schemes:
       targets:
         - WayfinderTests
         - WayfinderUITests
+  WayfinderWatch:
+    build:
+      targets:
+        WayfinderWatch: all
