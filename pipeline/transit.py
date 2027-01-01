@@ -231,6 +231,11 @@ def called(name):
     return re.sub(r"^(NULL|None)$|_#\d+$", "", name or "")
 
 
+def with_kind(line, route_type, feed):
+    """Germany's file calls the ICE 25 only 25, and says with its type that it's an ICE."""
+    return f"{'ICE' if route_type == '101' else 'IC'} {line}" if feed.startswith("de_") and route_type in ("101", "102") and line.isdigit() else line
+
+
 def split(path, name, regions, out, today, only=None, bend=BEND):
     """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
     out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
@@ -433,7 +438,9 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                     w.writerows((x, f"{today + i * DAY:%Y%m%d}", 1) for x in services[k] for i in range(on[x].bit_length()) if on[x] >> i & 1)
             with open(os.path.join(work[k], "routes.txt"), "w", encoding="utf-8", newline="") as y:
                 head, rows = t.rows("routes.txt")
-                csv.writer(y, lineterminator="\n").writerows([head, *([called(x) if h.endswith("_name") else x for h, x in zip(head, r)] for r in rows)])
+                kind = head.index("route_type")
+                write = lambda h, x, r: with_kind(called(x), r[kind], name) if h == "route_short_name" else called(x) if h.endswith("_name") else x
+                csv.writer(y, lineterminator="\n").writerows([head, *([write(h, x, r) for h, x in zip(head, r)] for r in rows)])
             for other in others:
                 if other in t.names:
                     with t.zip.open(t.names[other]) as x, open(os.path.join(work[k], other), "wb") as y:
