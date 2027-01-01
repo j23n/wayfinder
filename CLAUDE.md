@@ -10,7 +10,7 @@ Offline maps and directions for iPhone and iPad. The README says what it does an
 
 - **Build and test on the owner's Mac VM,** not with GitHub's Mac CI, which is very slow. Don't add the `ci:mac` label.
 - **Not used here:** FeedbackKit, and Claude's workflows on GitHub.
-- **`.build` has more than builds.** Before you delete a clone or its `.build`, keep what can't be made again: `articles.sqlite`, whose download only the owner can start, `release/feeds`, `release/state.json`, `release/maps` and `weekly/good`. `make clean` leaves them there.
+- **`.build` has more than builds.** Before you delete a clone or its `.build`, keep what can't be made again: `articles.sqlite`, whose download only the owner can start, `pictures.sqlite`, `qrank.csv.gz`, `release/feeds`, `release/state.json`, `release/maps` and `weekly/good`. `make clean` leaves them there.
 - **A map run deletes its working files when it ends.** When you try something out and need them again, use `--keep`, and run it without `--keep` or delete them once you're done.
 - There is no Mac target, because Valhalla has no build for the Mac. The iPad app runs on a Mac with Apple silicon.
 - Light mode only, for now.
