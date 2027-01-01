@@ -326,7 +326,10 @@ final class TourTests: XCTestCase {
         app.swipeDown()
         tap("Preview")
         picture("54-following", after: 8)
-        app.swipeUp()
+        // Pulls up the panel. A swipe in the middle of the screen would move the map
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' left, arrive '")).firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Height along the trail'")).firstMatch.waitForExistence(timeout: 5))
         picture("55-following-more", after: 2)
         tap("End")
         tap("Close")
