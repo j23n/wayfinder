@@ -201,7 +201,7 @@ private struct FirstMap: View {
             Text("Streets, search and directions come with the map of an area. After that, they work without a connection.").foregroundStyle(Theme.muted)
             ForEach(onTheWay) { map in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(map.info.name).font(.headline)
+                    Text(map.info.title).font(.headline)
                     DownloadRow(map: map, label: "Download")
                 }
             }

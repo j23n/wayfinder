@@ -106,6 +106,50 @@ import WayfinderKit
         #expect(m.trip == trips.first && m.trip != nil)
     }
 
+    /// The map in the middle is missing. The country's main roads are smaller, and do as well for a drive.
+    @Test func takesACountrysMainRoads() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let way = try #require(try await DirectionsEngine().trips(question(.car), in: [whole()]).first), b = try whole().info.bbox
+        let out = way.path.point(at: way.path.length * 0.35), back = way.path.point(at: way.path.length * 0.65), maps = folder.appending(path: "Maps"), web = folder.appending(path: "Web")
+        try #require(out.lon < back.lon)
+        func main(_ map: String, _ c: Coordinate) -> Crossing { Crossing(map: map, road: 2, way: .both, coordinate: c) }
+        _ = try TestMaps.part("west", [b[0], b[1], out.lon, b[3]], [main("middle", out)], in: maps)
+        _ = try TestMaps.part("east", [back.lon, b[1], b[2], b[3]], [main("middle", back)], in: maps)
+        let there = folder.appending(path: "There")
+        let middle = try TestMaps.part("middle", [out.lon, b[1], back.lon, b[3]], [main("west", out), main("east", back)], minutes: Data([0, 3, 3, 0]), in: there)
+        let part = try Pack(folder: middle).info, roads = try TestMaps.network("main-roads", of: [part], in: there), list = folder.appending(path: "maps.json")
+        let network = try TestMaps.entry(Network(folder: roads).info, in: roads, web: web), map = try TestMaps.entry(part, in: middle, web: web)
+        try JSONEncoder().encode(Catalog(maps: [map], networks: [network])).write(to: list)
+
+        let m = AppModel(support: folder, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), location: LocationService(isLive: false), maps: list)
+        #expect(m.library.packs.count == 2 && m.library.networks.isEmpty)
+        func wait(_ done: () -> Bool) async throws {
+            let end = Date().addingTimeInterval(30)
+            while !done() { try #require(Date() < end, "took too long"); try await Task.sleep(for: .milliseconds(50)) }
+        }
+        await m.downloads.load()
+        m.settings.mode = .car
+        m.directions(from: .point(from, name: "Here"))
+        m.set(.to, to: .place(.point(to, name: "There")))
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != nil && m.ways[$0] != .looking } }
+        // A walk needs all the streets in between
+        #expect(m.ways[.car] == .needs([network], without: []))
+        #expect(m.ways[.walk] == .needs([map], without: []))
+        m.downloads.start(network)
+        try await wait { m.trip != nil }
+        let trip = try #require(m.trip)
+        #expect(abs(trip.meters - way.meters) < way.meters * 0.05 + 60 && trip.stops.isEmpty)
+        // It isn't a map: nothing on screen changes, and the map in the middle can still be downloaded
+        #expect(m.library.networks.map(\.id) == ["main-roads"] && m.library.packs.count == 2 && m.downloads.others == [map] && m.downloads.otherNetworks.isEmpty)
+        #expect(m.downloads.countries.flatMap(\.here).count == 2 && m.ways[.walk] == .needs([map], without: []))
+
+        // It's there the next time too, until it's deleted
+        let next = AppModel(support: folder, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), location: LocationService(isLive: false), maps: list)
+        #expect(next.library.networks.count == 1)
+        try next.downloads.delete("main-roads")
+        #expect(next.library.networks.isEmpty && next.library.packs.count == 2)
+    }
+
     /// Each map has its own copy of the engine, and both are open at once.
     @Test func twoMapsAnswerInTurn() async throws {
         let bologna = try whole(), gordes = try Pack(folder: TestMaps.folder.appending(path: "gordes")), both = DirectionsEngine()

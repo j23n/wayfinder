@@ -1083,9 +1083,10 @@ final class AppModel {
 
     private func answer(_ question: DirectionsEngine.Question) async -> Way {
         do {
-            let others = downloads.others, answer = try await engine.answer(question, in: library.packs, others: others.map(\.info))
+            let others = downloads.others, answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info))
             let missing = answer.missing.compactMap { id in others.first { $0.id == id } }
-            return missing.isEmpty ? .found(answer.trips) : .needs(missing, without: answer.trips)
+            if missing.isEmpty { return .found(answer.trips) }
+            return .needs(downloads.needed(missing, from: [question.from, question.to] + question.stops.map(\.coordinate), mode: question.mode), without: answer.trips)
         } catch let problem as DirectionsProblem { return .failed(problem) } catch { return .failed(.broken("\(error)")) }
     }
 
