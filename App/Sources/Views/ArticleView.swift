@@ -30,7 +30,7 @@ struct About: View {
                 }
                 if canTranslate, !isTranslated {
                     Button { translator.translate([article.lead], from: article.language) } label: { Label("Translate to \(Language.name(own))", systemImage: "translate") }
-                        .buttonStyle(BoxButton()).padding(.top, 10).disabled(translator.isBusy)
+                        .buttonStyle(BoxButton()).padding(.top, 10).disabled(translator.isBusy && !translator.isWaiting)
                     TranslationNote(translator: translator).padding(.top, 8)
                 }
                 HStack {
@@ -202,7 +202,7 @@ struct ArticleView: View {
                     if language == article.language, !isTranslated { Label(Language.ownName(language), systemImage: "checkmark") } else { Text(Language.ownName(language)) }
                 }
             }
-            if canTranslate, !isTranslated, !translator.isBusy { Button("Translate to \(Language.name(Language.own))", systemImage: "translate") { translate() } }
+            if canTranslate, !isTranslated, !translator.isBusy || translator.isWaiting { Button("Translate to \(Language.name(Language.own))", systemImage: "translate") { translate() } }
         } label: {
             HStack(spacing: 4) {
                 Text(Language.ownName(isTranslated ? Language.own : article.language))
@@ -309,8 +309,8 @@ struct ArticleView: View {
 @MainActor @Observable private final class Translator {
     enum State: Equatable {
         case idle, starting
-        /// The system asks the person, and shows its own progress.
-        case downloading
+        /// The system asks the person to download the languages, and shows its own progress.
+        case waiting
         case translating(done: Int, of: Int)
         case failed(String)
     }
@@ -325,10 +325,13 @@ struct ArticleView: View {
 
     var isBusy: Bool {
         switch state {
-        case .starting, .downloading, .translating: true
+        case .starting, .waiting, .translating: true
         case .idle, .failed: false
         }
     }
+
+    /// The system may never answer, so the person can ask it again.
+    var isWaiting: Bool { state == .waiting }
 
     func clear() {
         task?.cancel()
@@ -343,7 +346,7 @@ struct ArticleView: View {
             case .installed: await run()
             case .supported:
                 guard !Task.isCancelled else { return }
-                state = .downloading
+                state = .waiting
                 var new = TranslationSession.Configuration(source: Locale.Language(identifier: language), target: Locale.Language(identifier: Language.own))
                 // The same languages again need a new version, or nothing happens
                 if var old = download, old.source == new.source, old.target == new.target { old.invalidate(); new = old }
@@ -355,7 +358,7 @@ struct ArticleView: View {
 
     /// After the system asked about the download. The person may have said no, or it goes on in the background.
     func downloaded(_ error: (any Error)?) {
-        guard state == .downloading, let language = wanted?.language else { return }
+        guard state == .waiting, let language = wanted?.language else { return }
         if let error { Self.log.error("Download of a language: \(error)") }
         task = Task {
             if await Language.status(language, to: Language.own) == .installed { await run() } else if !Task.isCancelled {
@@ -396,7 +399,7 @@ private struct TranslationNote: View {
         switch translator.state {
         case .idle: EmptyView()
         case .starting: busy("Translating…")
-        case .downloading: busy("Downloading the languages…")
+        case .waiting: busy("Waiting for the languages…")
         case .translating(let done, let all): busy(all > 1 ? "Translating… \(done) of \(all)" : "Translating…")
         case .failed(let why): Text(why).font(.footnote).foregroundStyle(Theme.red).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -411,7 +414,10 @@ private extension View {
     /// Lets the system ask for the languages that a translation lacks.
     func translates(with translator: Translator) -> some View {
         translationTask(translator.download) { session in
-            do { try await session.prepareTranslation(); translator.downloaded(nil) } catch { translator.downloaded(error) }
+            var failure: (any Error)?
+            do { try await session.prepareTranslation() } catch { failure = error }
+            // Cancelled when the person asked again. The new request has its own answer
+            if !Task.isCancelled { translator.downloaded(failure) }
         }
     }
 }
