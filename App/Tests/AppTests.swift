@@ -393,6 +393,9 @@ import WayfinderKit
         #expect(m.screen == .trip && m.trip == trips[last])
         m.startGuiding()
         #expect(m.isPreview && m.clock == trips[last].leave)
+        // Nobody is late yet
+        let arrival = try #require(m.guide?.arrival(at: m.clock)), planned = try #require(trips[last].arrive)
+        #expect(abs(arrival.timeIntervalSince(planned)) < 60)
         var waits = 0
         for _ in 0 ..< 60 where m.guide?.progress.hasArrived == false {
             if case .wait(let ride)? = m.guide?.moment(at: m.clock) {

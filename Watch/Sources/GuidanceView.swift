@@ -4,16 +4,39 @@ import SwiftUI
 struct GuidanceView: View {
     let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
+    @State private var page = Page.first
+
+    enum Page {
+        case next, map, steps
+
+        /// For pictures, the tour can start with the map.
+        static var first: Page {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["WAYFINDER_PAGE"] == "map" { return .map }
+            #endif
+            return .next
+        }
+    }
+
+    /// The screen has the accent behind it then, and pink can't be read on that.
+    private var isGettingOff: Bool { page == .next && getsOff }
+    private var getsOff: Bool { if !going.guide.progress.isOff, case .getOff = going.guide.moment() { true } else { false } }
 
     var body: some View {
         if let turn = model.turn { TurnView(step: turn) } else {
             NavigationStack {
-                TabView {
-                    if going.guide.progress.isOff { OffView() } else { NextView(guide: going.guide) }
-                    StepsView(guide: going.guide)
+                TabView(selection: $page) {
+                    Group {
+                        if going.guide.progress.isOff { OffView(going: going) } else if going.guide.progress.stop != nil { StopView(going: going) }
+                        else if going.guide.trip.mode == .transit { TransitView(going: going) } else { NextView(guide: going.guide, zone: going.zone) }
+                    }
+                    .tag(Page.next)
+                    MapPage(going: going).tag(Page.map)
+                    StepsView(going: going).tag(Page.steps)
                 }
                 .tabViewStyle(.verticalPage)
-                .navigationTitle { Text(going.spot.name).foregroundStyle(Theme.pink) }
+                // On the map, the streets need the room
+                .navigationTitle { Text(page == .map ? "" : going.spot.name).foregroundStyle(isGettingOff ? .white : Theme.pink) }
             }
         }
     }
@@ -22,6 +45,8 @@ struct GuidanceView: View {
 /// The next turn, how far it is, and when the person arrives.
 private struct NextView: View {
     let guide: Guide
+    /// For the time of arrival.
+    let zone: TimeZone
     @Environment(WatchModel.self) private var model
     /// The wrist is down, and the screen shows less to save power.
     @Environment(\.isLuminanceReduced) private var isDim
@@ -39,7 +64,7 @@ private struct NextView: View {
             HStack {
                 Text(Units.duration(p.secondsLeft))
                 Spacer()
-                Text(Units.clock(Date().addingTimeInterval(p.secondsLeft), in: .current)).foregroundStyle(Theme.muted)
+                Text(Units.clock(Date().addingTimeInterval(p.secondsLeft), in: zone)).foregroundStyle(Theme.muted)
             }
             .font(.callout.weight(.semibold))
             .monospacedDigit()
@@ -51,7 +76,7 @@ private struct NextView: View {
     }
 }
 
-private struct Bar: View {
+struct Bar: View {
     let part: Double
     let color: Color
 
@@ -88,18 +113,19 @@ private struct TurnView: View {
 
 /// Off the route: which way it is, and whether a new one comes.
 private struct OffView: View {
+    let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let back = model.back, let here = model.position.coordinate {
                 HStack(spacing: 10) {
-                    Image(systemName: "arrow.up").font(.system(size: 34, weight: .bold)).rotationEffect(.degrees(turn(from: direction, to: here.bearing(to: back)))).frame(width: 40, height: 40)
+                    Image(systemName: "arrow.up").font(.system(size: 34, weight: .bold)).rotationEffect(.degrees(turn(from: model.position.direction, to: here.bearing(to: back)))).frame(width: 40, height: 40)
                     Text(model.units.distance(here.distance(to: back))).font(.system(size: 32, weight: .bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                 }
             }
             Text("Off the route").font(.headline)
-            Text(model.isAskingAgain ? "Looking for a new route…" : "Turn back. A new route needs your iPhone.").font(.footnote).foregroundStyle(Theme.muted)
+            Text(text).font(.footnote).foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -107,35 +133,62 @@ private struct OffView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Where the person looks: what the compass says, or the way they move.
-    private var direction: Double { model.position.heading ?? model.position.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? 0 }
+    private var text: String {
+        if going.guide.trip.isTrail { return "Go back to the trail." }
+        if going.guide.trip.mode == .transit { return "Go back to it, or end the trip and choose another." }
+        if going.led != nil, model.isPhoneNear { return "Your iPhone looks for a new route." }
+        return model.isAskingAgain ? "Looking for a new route…" : "Turn back. A new route needs your iPhone."
+    }
 }
 
-private struct StepsView: View {
-    let guide: Guide
+/// At a stop that the person chose on the iPhone.
+private struct StopView: View {
+    let going: WatchModel.Going
     @Environment(WatchModel.self) private var model
 
     var body: some View {
-        let steps = guide.trip.steps.dropFirst(guide.progress.step + 1)
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: "mappin").font(.system(size: 30, weight: .bold)).accessibilityHidden(true)
+            Text(going.guide.next?.text ?? "").font(.headline).lineLimit(3).minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            // From here, the iPhone looks for the next bus or train
+            if going.guide.trip.mode == .transit { Text("Go on from your iPhone").font(.footnote).foregroundStyle(Theme.muted) } else { Button("Go on") { model.skip() }.buttonStyle(MainButton()) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct StepsView: View {
+    let going: WatchModel.Going
+    @Environment(WatchModel.self) private var model
+
+    private var guide: Guide { going.guide }
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Button("End") { model.end() }.buttonStyle(MainButton(fill: Theme.red))
                     Button("Skip") { model.skip() }.buttonStyle(MainButton(fill: Theme.button)).accessibilityLabel("Skip to the next step")
                 }
-                ForEach(steps) { step in
-                    HStack(spacing: 10) {
-                        Image(systemName: step.sign.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 24)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(step.street.isEmpty ? step.text : step.street).font(.body.weight(.semibold)).lineLimit(2)
-                            Text("In " + model.units.distance(step.at - guide.progress.at)).font(.footnote).foregroundStyle(Theme.muted)
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(step.text + ", in " + model.units.spoken(step.at - guide.progress.at))
-                }
+                if guide.trip.mode == .transit { TransitSteps(going: going) } else { turns }
             }
             .padding(.horizontal, 8)
+        }
+    }
+
+    private var turns: some View {
+        ForEach(guide.trip.steps.dropFirst(guide.progress.step + 1)) { step in
+            HStack(spacing: 10) {
+                Image(systemName: step.sign.symbol).font(.system(size: 16, weight: .semibold)).frame(width: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(step.street.isEmpty ? step.text : step.street).font(.body.weight(.semibold)).lineLimit(2)
+                    Text("In " + model.units.distance(step.at - guide.progress.at)).font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(step.text + ", in " + model.units.spoken(step.at - guide.progress.at))
         }
     }
 }

@@ -31,14 +31,14 @@ import Testing
     /// Each turn taps the wrist once, and the last tap is the arrival.
     @Test func tapsAtEachTurn() throws {
         let trip = try trip("walk", .walk)
-        var guide = Guide(trip), cues: [Guide.Cue] = [], prompts: [Wrist.Prompt] = []
+        var guide = Guide(trip), cues: [Guide.Cue] = [], prompts: [Guide.Prompt] = []
         for at in stride(from: 0, through: trip.meters, by: 1.4) {
             _ = guide.update(trip.path.point(at: at), speed: 1.4)
             guard let cue = guide.cue else { continue }
             cues.append(cue)
-            prompts.append(Wrist.Prompt(cue, in: guide, to: "Giardini Margherita"))
+            prompts.append(Guide.Prompt(cue, in: guide, to: "Giardini Margherita"))
         }
-        let turns = trip.steps.dropFirst().filter { $0.sign != .arrive }.map { Guide.Cue.turn($0.sign) }
+        let turns = trip.steps.dropFirst().filter { $0.sign != .arrive }.map { Guide.Cue.turn($0) }
         #expect(cues == turns + [.arrived])
         #expect(prompts.last?.title == "You have arrived" && prompts.last?.text == "Giardini Margherita")
         #expect(prompts.allSatisfy { !$0.text.isEmpty } && prompts.first?.title.hasSuffix(" now") == true)
@@ -52,5 +52,28 @@ import Testing
         for _ in 0 ..< 4 { _ = guide.update(away) }
         let back = try #require(guide.wayBack(from: away))
         #expect(guide.needsNewRoute && away.distance(to: back) <= 151)
+    }
+
+    /// A trip from the iPhone comes with everything that the watch needs to go on with it.
+    @Test func followsTheTripOfTheIPhone() async throws {
+        let trip = try trip("walk", .walk), here = try #require(trip.path.points.last)
+        let spot = Wrist.Spot(id: "n1", name: "Giardini Margherita", symbol: "tree.fill", group: "nature", coordinate: here, note: "")
+        let leading = Wrist.Leading(route: 2, name: spot.name, notifies: true), led = Wrist.Led(leading, spot: spot, trip: trip, zone: "Europe/Rome", passed: 1)
+        var box = Wrist.Outbox()
+        #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(led), from: &box) } == .led(led))
+        #expect(try await Wrist.ask(.led) { try reply(to: $0, with: .led(nil), from: &box) } == .led(nil))
+        #expect(led.id == leading.id && led.route == 2)
+        #expect(try Wrist.read(Wrist.Leading.self, from: try Wrist.data(leading)) == leading)
+    }
+
+    @Test func saysAtAGlanceWhatComesNext() throws {
+        let trip = try trip("walk", .walk)
+        var guide = Guide(trip)
+        let next = try #require(guide.next), glance = guide.glance(to: "Giardini Margherita")
+        #expect(glance.symbol == next.sign.symbol && glance.title == (next.street.isEmpty ? next.text : next.street) && glance.arrive.hasPrefix("Arrive "))
+        for _ in 0 ..< 3 { _ = guide.update(trip.path.point(at: 0).moved(500, bearing: 0)) }
+        #expect(guide.glance(to: "").main == "Off the route")
+        for at in stride(from: 0, through: trip.meters, by: 10) { _ = guide.update(trip.path.point(at: at)) }
+        #expect(guide.glance(to: "Giardini Margherita") == Glance(symbol: "flag.fill", main: "Arrived", title: "Giardini Margherita"))
     }
 }

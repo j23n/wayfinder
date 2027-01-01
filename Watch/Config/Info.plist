@@ -11,6 +11,11 @@
 	<false/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- A tap on the iPhone's trip in the Smart Stack opens this app (TripActivity.swift). -->
+	<key>WKSupportsLiveActivityLaunchAttributeTypes</key>
+	<array>
+		<string>TripActivity</string>
+	</array>
 	<!-- Directions go on while the wrist is down. -->
 	<key>UIBackgroundModes</key>
 	<array>

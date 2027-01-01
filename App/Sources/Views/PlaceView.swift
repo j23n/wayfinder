@@ -16,7 +16,7 @@ struct PlaceView: View {
                 }
                 header
                 buttons.padding(.bottom, 14)
-                if !hasMap { MapOffer(place: place).padding(.bottom, 14) }
+                if !hasMap { MapOffer(at: place.coordinate).padding(.bottom, 14) }
                 // At a stop, what leaves next matters more than its history
                 if ["station", "bus_stop"].contains(place.kindID) { Departures(place: place).padding(.bottom, 14) }
                 About(place: place).padding(.bottom, 6)
@@ -127,34 +127,30 @@ struct PlaceView: View {
     }
 }
 
-/// Offers the map that a place without one needs. It only asks for the list of maps when the person wants it.
+/// Offers the map of a place, a trail or an area without one.
 struct MapOffer: View {
     @Environment(AppModel.self) private var model
-    let place: Place
-    var text = "You have no offline map of this place, so there are no directions. You can save it for later."
+    let at: Coordinate
+    var button = BoxButton()
 
     var body: some View {
         let downloads = model.downloads
         VStack(alignment: .leading, spacing: 10) {
-            Text(text).foregroundStyle(Theme.muted)
-            if let map = downloads.map(at: place.coordinate) {
-                Text(map.info.title).font(.headline)
-                DownloadRow(map: map, label: "Download map").buttonStyle(BoxButton())
-                note
+            if let map = downloads.map(at: at) {
+                Text(map.info.title).font(.headline).foregroundStyle(Theme.ink)
+                DownloadRow(map: map, label: "Download map").buttonStyle(button)
             } else if downloads.maps != nil {
-                Text("There’s no map to download for this place yet.").foregroundStyle(Theme.muted)
-            } else if downloads.isLoading {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 46)
+                Text("No map of this area yet").foregroundStyle(Theme.muted)
+            } else if downloads.couldNotLoad, !downloads.isLoading {
+                Text("The list of maps couldn’t be loaded.").foregroundStyle(Theme.red)
+                Button("Try again") { Task { await downloads.load() } }.buttonStyle(button)
             } else {
-                if downloads.couldNotLoad { Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.red) }
-                Button(downloads.couldNotLoad ? "Try again" : "Look for a map") { Task { await downloads.load() } }.buttonStyle(BoxButton())
-                note
+                ProgressView().frame(maxWidth: .infinity, minHeight: 46)
             }
         }
         .font(.subheadline)
+        .task { await downloads.loadIfNeeded() }
     }
-
-    private var note: some View { Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted) }
 }
 
 /// The lines at a stop, and what leaves next.

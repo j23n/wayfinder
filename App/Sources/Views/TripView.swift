@@ -176,10 +176,10 @@ struct TripLine: View {
     @ScaledMetric(relativeTo: .subheadline) private var timeWidth = 44.0
 
     var body: some View {
-        let parts = trip.parts, now = guide?.part(at: model.clock)
+        let parts = guide?.expected(at: model.clock) ?? trip.parts, now = guide?.part(at: model.clock)
         VStack(alignment: .leading, spacing: 0) {
             if let first = parts.first, first.ride == nil {
-                row(time: first.start, up: nil, down: .walk, mark: model.ends.first == .here ? .here : .stop(Theme.ink), isPast: now != nil) { place("", model.ends.first.flatMap(model.place).map(model.title) ?? "Your location") }
+                row(time: trip.leave ?? first.start, up: nil, down: .walk, mark: model.ends.first == .here ? .here : .stop(Theme.ink), isPast: now != nil) { place("", model.ends.first.flatMap(model.place).map(model.title) ?? "Your location") }
             }
             ForEach(parts) { part in
                 let up = track(parts, part.id - 1), down = track(parts, part.id + 1), isPast = part.id < now?.id ?? 0, along = now?.id == part.id ? along(part) : nil
@@ -192,7 +192,7 @@ struct TripLine: View {
                     row(time: part.start, isBold: true, up: up, down: down, mark: .number(n), isPast: isPast) { place("", name) }
                 }
             }
-            row(time: trip.arrive, isBold: true, up: track(parts, parts.count - 1), down: nil, mark: .pin) { place("", model.destination.map(model.title) ?? trip.steps.last.map { String($0.text.dropFirst("Arrive at ".count)) } ?? "") }
+            row(time: parts.last?.end ?? trip.arrive, isBold: true, up: track(parts, parts.count - 1), down: nil, mark: .pin) { place("", model.destination.map(model.title) ?? trip.steps.last.map { String($0.text.dropFirst("Arrive at ".count)) } ?? "") }
         }
     }
 

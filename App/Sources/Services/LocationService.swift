@@ -20,7 +20,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored var onFix: ((CLLocation) -> Void)?
 
     /// Whether it uses the device's position. Tests say where they are with `received`.
-    private let isLive: Bool
+    let isLive: Bool
 
     init(isLive: Bool = true) {
         self.isLive = isLive

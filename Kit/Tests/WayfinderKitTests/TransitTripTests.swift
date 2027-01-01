@@ -155,6 +155,95 @@ import Testing
         guard case .walk = g.moment(at: at(59)) else { Issue.record("no last walk"); return }
     }
 
+    /// A missed train moves the times of everything after it, up to where the next one waits long enough.
+    @Test func expectsLaterTimesAfterAMissedTrain() {
+        var g = Guide(trip())
+        _ = g.update(east(145), time: at(24))
+        #expect(g.coming(at: at(24)).dropFirst().map(\.start) == [30, 40, 45, 52].map(at))
+        _ = g.update(east(590), time: at(33))
+        let late = g.coming(at: at(33))
+        // Four minutes later to Termini, and then the next line A, three minutes later
+        #expect(late.map(\.start) == [34, 44, 48, 55].map(at) && late.last?.end == at(63))
+        #expect(g.expected(at: at(33)).map(\.start) == [22, 34, 44, 48, 55].map(at) && g.arrival(at: at(33)) == at(63))
+        #expect(late.first?.ride?.stops.map(\.time) == [34, 36, 40, 44].map(at) && late.first?.ride?.later == [at(38)])
+        #expect(Guide.Prompt(.getOff(b), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Termini, 9:44. Then change to the A.")
+        #expect(Guide.Prompt(.getOff(a), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Ottaviano, 9:55")
+    }
+
+    /// The ride behind the person keeps the times that it had.
+    @Test(arguments: [false, true]) func remembersALateRide(_ isBelowGround: Bool) {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(33))
+        if isBelowGround { _ = g.tick(at(36)); _ = g.tick(at(44.5)) } else { for (meters, minutes) in [(1800.0, 36.0), (4750, 43.9), (4830, 44.5)] { _ = g.update(east(meters), time: at(minutes)) } }
+        let ride = g.expected(at: at(44.5))[1]
+        #expect(g.progress.step == 2 && abs(ride.end.timeIntervalSince(at(44))) < 10 && abs(ride.start.timeIntervalSince(at(34))) < 10)
+    }
+
+    /// The time of the arrival stays while someone walks about as fast as planned.
+    @Test func keepsTheArrival() {
+        var g = Guide(trip())
+        for minutes in [24.0, 24.5, 25] { _ = g.update(east(145), time: at(minutes)) }
+        #expect(g.coming(at: at(24.5)).first?.end == at(30) && g.arrival(at: at(24.5)) == at(60))
+        for (meters, minutes) in [(590.0, 29.0), (2000, 33), (4300, 39), (6500, 50), (8100, 53.5)] { _ = g.update(east(meters), time: at(minutes)) }
+        #expect(g.arrival(at: at(53.5)) == at(60) && g.arrival(at: at(58)) != at(60))
+    }
+
+    /// What the watch taps for, and what it says then.
+    @Test func tapsToGetOnAndOff() throws {
+        var g = Guide(trip()), cues: [String] = [], prompts: [Guide.Prompt] = []
+        let rome = try #require(TimeZone(identifier: "Europe/Rome"))
+        for (meters, minutes) in [(145.0, 24.0), (190, 24.5), (210, 25), (590, 28), (700, 31), (2000, 33), (3700, 37), (4820, 41), (4895, 43), (5500, 46), (6100, 48), (8100, 54), (8600, 60)] {
+            _ = g.update(east(meters), time: at(minutes))
+            guard let cue = g.cue else { continue }
+            prompts.append(Guide.Prompt(cue, in: g, to: "Museum", zone: rome, now: at(minutes)))
+            switch cue {
+            case .turn(let step): cues.append(step.text)
+            case .getOn(let ride): cues.append("on " + ride.line.sign)
+            case .getOff(let ride): cues.append("off " + ride.line.sign)
+            case .offRoute: cues.append("off the route")
+            case .arrived: cues.append("arrived")
+            }
+        }
+        #expect(cues == ["Turn right onto Via Nova", "on B", "off B", "on A", "off A", "arrived"])
+        #expect(prompts.map(\.title) == ["Turn right now", "Take the B", "Get off at the next stop", "Take the A", "Get off at the next stop", "You have arrived"])
+        // Whoever is there too late gets the time of the next one
+        #expect(Guide.Prompt(.getOn(b), in: g, to: "Museum", zone: rome, now: at(33)).text == "towards Rebibbia, at 9:34")
+        #expect(prompts[1].text == "towards Rebibbia, at 9:30" && prompts[2].text == "Termini, 9:40. Then change to the A." && prompts[4].text == "Ottaviano, 9:52")
+    }
+
+    /// The watch plans the prompt to get off ahead, in case the system stops it in a tunnel.
+    @Test func plansThePromptToGetOff() {
+        var g = Guide(trip())
+        #expect(g.getOffPrompts.isEmpty)
+        _ = g.update(east(145), time: at(24))
+        #expect(g.getOffPrompts.isEmpty)
+        _ = g.update(east(590), time: at(28))
+        #expect(g.getOffPrompts.map(\.ride) == [b, a] && g.getOffPrompts.map(\.time) == [36, 47].map(at))
+        // Too late for this train, so it's the next one, four minutes later. The line A that follows is only three minutes later
+        _ = g.update(east(590), time: at(33))
+        #expect(g.getOffPrompts.map(\.time) == [40, 50].map(at))
+        _ = g.tick(at(40.1))
+        #expect(g.cue == .getOff(b) && g.getOffPrompts.map(\.ride) == [a])
+        _ = g.tick(at(40.2))
+        #expect(g.cue == nil)
+    }
+
+    @Test func sendsTheNextDeparturesToTheWatch() async throws {
+        let all = [44.0, 24, 34, 64, 54, 74, 14].map { trip(leave: $0 - 2) }
+        let sent = Wrist.Departures(all, zone: "Europe/Rome", ended: "2027-01-01")
+        #expect(sent.trips.compactMap(\.leave) == [12, 22, 32, 42, 52, 62].map(at))
+        var box = Wrist.Outbox(size: 2000)
+        let spot = Wrist.Spot(id: "n1", name: "Museum", symbol: "", group: "", coordinate: east(8600), note: "")
+        let answer = try await Wrist.ask(.way(to: spot, from: home, mode: .transit, heading: nil)) { data in
+            if case .more(let id, let i) = try Wrist.read(Wrist.Question.self, from: data) { return try #require(box.piece(i, of: id)) }
+            return try box.add(.departures(sent))
+        }
+        guard case .departures(let got) = answer else { Issue.record("no departures"); return }
+        // A path is rounded to a few centimeters on the way
+        #expect(got.trips.map(\.steps) == sent.trips.map(\.steps) && got.trips.map(\.leave) == sent.trips.map(\.leave))
+        #expect(got.zone == "Europe/Rome" && got.ended == "2027-01-01")
+    }
+
     /// Whoever comes too late takes the next train, and the stops follow that one.
     @Test func takesTheNextTrain() {
         var g = Guide(trip())
@@ -165,6 +254,34 @@ import Testing
         #expect(g.moment(at: at(35)) == .ride(b, stops: 3, next: b.stops[1]))
         _ = g.tick(at(40.5))
         guard case .getOff = g.moment(at: at(40.5)) else { Issue.record("not at the last stop"); return }
+    }
+
+    /// A delay on one train isn't one on the next, and no position comes between them.
+    @Test func takesTheRightTrainAfterALateOne() {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(33))
+        for (minutes, step) in [(43.9, 1), (44.5, 2), (47.5, 3), (48.5, 3)] {
+            _ = g.tick(at(minutes))
+            #expect(g.progress.step == step, "\(minutes)")
+        }
+        #expect(g.moment(at: at(48.5)) == .ride(a, stops: 2, next: a.stops[1]))
+        // The next stop is at 50, and not at 51
+        _ = g.tick(at(50.1))
+        #expect(g.cue == .getOff(a))
+    }
+
+    /// On the wrong train, positions come, and the timetable doesn't put the person back on the right one.
+    @Test func staysOffTheWay() {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(28))
+        _ = g.update(east(1000), time: at(31))
+        var said: [String] = []
+        for i in 0 ..< 10 { g.update(east(1500).moved(900, bearing: 0), time: at(32 + Double(i) / 5)).map { said.append($0) } }
+        #expect(said == ["You are off the route"])
+        #expect(g.progress.isOff && g.tick(at(34)) == nil && g.progress.isOff)
+        // Without any position, only the timetable is left
+        _ = g.tick(at(35))
+        #expect(!g.progress.isOff && g.progress.step == 1)
     }
 
     @Test func skipsToTheNextMoment() {
@@ -201,5 +318,25 @@ import Testing
             #expect(ride.meters == ride.meters.sorted())
         }
         #expect(found > 0)
+    }
+
+    /// The few words for the lock screen and the watch's Smart Stack.
+    @Test func saysAtAGlanceWhatComesNext() {
+        let trip = trip()
+        var guide = Guide(trip)
+        func glance(_ meters: Double, _ minutes: Double) -> Glance {
+            _ = guide.update(east(meters), time: at(minutes))
+            return guide.glance(to: "Museum", zone: TimeZone(identifier: "Europe/Rome")!, now: at(minutes))
+        }
+        let walk = glance(0, 22)
+        #expect(walk.main == "200 m" && walk.title == "Turn right onto Via Nova" && walk.line?.sign == "B" && walk.note == "Leaves 9:30" && walk.arrive == "Arrive 10:00")
+        let wait = glance(600, 28)
+        #expect(wait.main == "2 min" && wait.title == "towards Rebibbia" && wait.note == "Leaves 9:30")
+        let ride = glance(1000, 31)
+        #expect(ride.main == "3 stops" && ride.title == "Get off at Termini" && ride.note == "There 9:40")
+        #expect(glance(4000, 38).main == "Next stop")
+        let change = glance(4850, 41)
+        #expect(change.title == "Change to the A" && change.line?.sign == "A" && change.note == "Leaves 9:45")
+        #expect(trip.sketched.count == 3 && trip.sketched.allSatisfy { $0.upperBound - $0.lowerBound <= 601 })
     }
 }

@@ -60,15 +60,10 @@ enum Theme {
     static let busesHex = "48637A"
 
     /// A line's own color, unless it's too light to see.
-    static func lineHex(_ line: Journey.Line) -> String {
-        guard let v = UInt32(line.color, radix: 16), line.color.count == 6 else { return "2B55A3" }
-        return light(v) > 225 ? "2B55A3" : line.color
-    }
+    static func lineHex(_ line: Journey.Line) -> String { LineColor.hex(line) }
 
     /// What can be read on a line's color.
-    static func inkOn(_ hex: String) -> Color { light(UInt32(hex, radix: 16) ?? 0) > 150 ? ink : .white }
-
-    private static func light(_ v: UInt32) -> Double { 0.3 * Double(v >> 16 & 255) + 0.59 * Double(v >> 8 & 255) + 0.11 * Double(v & 255) }
+    static func inkOn(_ hex: String) -> Color { LineColor.isLight(hex) ? ink : .white }
 
     /// A kind's group on the map and in lists. The same as in Resources/Style/style.json.
     static func group(_ name: String) -> Color { Color(hex: GroupColor.hex(name)) }

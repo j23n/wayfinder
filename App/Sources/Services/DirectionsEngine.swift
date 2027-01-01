@@ -9,6 +9,8 @@ import WayfinderKit
 actor DirectionsEngine {
     /// By the map's ID, or "quick-" and its ID. A new copy of a map has another folder, and gets a new engine.
     private var engines: [String: (folder: URL, engine: Valhalla)] = [:]
+    /// The names of the engines, the one that wasn't used for longest in front.
+    private var used: [String] = []
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "directions")
 
     struct Stop: Hashable, Sendable {
@@ -304,16 +306,58 @@ actor DirectionsEngine {
     ///   often minutes off, and walks and rides are as fast without it.
     private func engine(for roads: Roads, isQuick: Bool = false) throws -> Valhalla {
         let name = (isQuick ? "quick-" : "") + roads.id
-        if let known = engines[name], known.folder == roads.folder { return known.engine }
+        used.removeAll { $0 == name }
+        if let known = engines[name], known.folder == roads.folder {
+            used.append(name)
+            return known.engine
+        }
+        engines[name] = nil
+        while used.count >= Self.mostOpen { close() }
+        // Without room for the file, Valhalla doesn't throw but ends the app
+        while !Self.hasRoom(for: roads.file) {
+            guard !used.isEmpty else {
+                Self.log.error("No room for the directions of \(roads.id, privacy: .public)")
+                throw DirectionsProblem.broken("No room for \(roads.id)")
+            }
+            close()
+        }
         do {
             var config = try ValhallaConfig(tileExtractTar: roads.file)
             if isQuick { config.thor?.sourceToTargetAlgorithm = "timedistancematrix" }
+            Self.takeLittle(&config)
             let engine = try Valhalla(config, configName: "directions-\(name).json")
             engines[name] = (roads.folder, engine)
+            used.append(name)
             return engine
         } catch {
             Self.log.error("Directions for \(roads.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")
             throw DirectionsProblem.broken(String(describing: error))
         }
+    }
+
+    /// How many engines stay open. Each keeps some 30 MB, and a long drive asks about many maps. Opening one again is quick.
+    private static let mostOpen = 12
+
+    /// Closes the engine that wasn't used for longest.
+    private func close() { engines[used.removeFirst()] = nil }
+
+    /// Valhalla reserves room for a server's searches: 2 million steps for each place that it's asked about, which for 40 places
+    /// are 8 GB, and it keeps half of that. An iPhone doesn't give an app so much, even when nothing is ever in it. This starts
+    /// small and grows when a search needs it, and the answers and their speed are the same.
+    private static func takeLittle(_ config: inout ValhallaConfig) {
+        let steps = 10_000
+        config.thor?.maxReservedLabelsCountAstar = steps
+        config.thor?.maxReservedLabelsCountBidirAstar = steps
+        config.thor?.maxReservedLabelsCountDijkstras = steps
+        config.thor?.maxReservedLabelsCountBidirDijkstras = steps
+        config.thor?.clearReservedMemory = true
+    }
+
+    /// Whether the app gets enough addresses for a file and for a search in it.
+    static func hasRoom(for file: URL, search: Int = 512 << 20) -> Bool {
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0) + search
+        guard let room = mmap(nil, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), room != MAP_FAILED else { return false }
+        munmap(room, size)
+        return true
     }
 }

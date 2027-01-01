@@ -176,7 +176,7 @@ private struct MissingMaps: View {
     }
 }
 
-/// Without the list of maps, nobody knows which ones a way needs. The app only asks for it when the person wants it.
+/// Without the list of maps, nobody knows which ones a way needs.
 private struct LookForMaps: View {
     @Environment(AppModel.self) private var model
 
@@ -184,15 +184,13 @@ private struct LookForMaps: View {
         let downloads = model.downloads, places = model.unmapped.map(model.title)
         VStack(alignment: .leading, spacing: 10) {
             Text(places.isEmpty ? "Your maps don’t have a way there. Another map may help." : "You have no offline map of \(names(places)) yet.").foregroundStyle(Theme.muted)
-            if downloads.isLoading {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 46)
-            } else {
-                if downloads.couldNotLoad { Text("The list of maps couldn’t be loaded. Check your connection.").foregroundStyle(Theme.red) }
-                Button(downloads.couldNotLoad ? "Try again" : "Look for maps") { Task { await model.lookForMaps() } }.buttonStyle(BoxButton())
-                Text(DownloadRow.note).font(.footnote).foregroundStyle(Theme.muted)
-            }
+            if downloads.couldNotLoad, !downloads.isLoading {
+                Text("The list of maps couldn’t be loaded.").foregroundStyle(Theme.red)
+                Button("Try again") { Task { await downloads.load() } }.buttonStyle(BoxButton())
+            } else { ProgressView().frame(maxWidth: .infinity, minHeight: 46) }
         }
         .font(.subheadline)
+        .task { await downloads.loadIfNeeded() }
     }
 }
 

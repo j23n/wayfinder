@@ -25,6 +25,9 @@ final class Position: NSObject, CLLocationManagerDelegate {
 
     var coordinate: Coordinate? { fix.map { Coordinate(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude) } }
 
+    /// Where the person looks: what the compass says, or the way they move.
+    var direction: Double { heading ?? fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? 0 }
+
     func start() {
         guard isLive else { return }
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
@@ -45,8 +48,8 @@ final class Position: NSObject, CLLocationManagerDelegate {
         guard isLive else { return }
         manager.activityType = switch mode {
         case .car: .automotiveNavigation
-        case .walk, .transit: .fitness
-        case .bike: .otherNavigation
+        case .walk: .fitness
+        case .bike, .transit: .otherNavigation
         case nil: .other
         }
         manager.allowsBackgroundLocationUpdates = mode != nil

@@ -10,7 +10,7 @@ import WayfinderKit
 final class WatchLink: NSObject, WCSessionDelegate {
     private let model: AppModel
     private var outbox = Wrist.Outbox()
-    private var sent: Wrist.Known?
+    private var sent: (known: Wrist.Known, leading: Wrist.Leading?, ended: UUID?)?
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "watch")
 
     init(_ model: AppModel) { self.model = model }
@@ -23,9 +23,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
         keepSending()
     }
 
-    /// Sends the last places again each time they change.
+    /// Sends the last places again each time they change, and the trip that the iPhone follows.
     private func keepSending() {
-        withObservationTracking { _ = model.known } onChange: { [weak self] in
+        withObservationTracking { _ = (model.known, model.leading) } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.send()
                 self?.keepSending()
@@ -34,11 +34,14 @@ final class WatchLink: NSObject, WCSessionDelegate {
     }
 
     private func send() {
-        let known = model.known, session = WCSession.default
-        guard known != sent, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        let known = model.known, leading = model.leading, ended = model.ended, session = WCSession.default
+        guard sent.map({ $0 != (known, leading, ended) }) ?? true, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
         do {
-            try session.updateApplicationContext(["known": try Wrist.data(known)])
-            sent = known
+            var context = ["known": try Wrist.data(known)]
+            if let leading { context["leading"] = try Wrist.data(leading) }
+            if let ended { context["ended"] = try Wrist.data([ended]) }
+            try session.updateApplicationContext(context)
+            sent = (known, leading, ended)
         } catch { Self.log.error("The watch doesn't get the last places: \(error.localizedDescription, privacy: .public)") }
     }
 

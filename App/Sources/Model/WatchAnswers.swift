@@ -19,9 +19,22 @@ extension AppModel {
         switch question {
         case .search(let text, let near): .spots(await spots(for: text, near: near))
         case .way(let spot, let from, let mode, let heading): await way(to: spot, from: from, mode: mode, heading: heading)
+        case .streets(let path, let mode): .streets(await streets(along: path, mode: mode))
+        case .led: .led(led)
+        case .end(let id): ended(id)
         // WatchLink has the pieces
         case .more: .problem(.broken)
         }
+    }
+
+    private func streets(along path: Path, mode: TravelMode) async -> Sketch {
+        let packs = library.packs
+        return await Self.off { packs.sketch(along: path, mode: mode) }
+    }
+
+    private func ended(_ id: UUID) -> Wrist.Answer {
+        end(led: id)
+        return .led(nil)
     }
 
     private func spots(for text: String, near: Coordinate?) async -> [Wrist.Spot] {
@@ -40,15 +53,22 @@ extension AppModel {
     private func way(to spot: Wrist.Spot, from: Coordinate, mode: TravelMode, heading: Double?) async -> Wrist.Answer {
         let question = DirectionsEngine.Question(from: from, to: spot.coordinate, name: spot.name, mode: mode, options: settings.options, miles: settings.miles, heading: heading)
         do {
-            guard let trip = try await engine.answer(question, in: library.packs, networks: library.networks).trips.first else { return .problem(.noMap) }
-            return .way(trip.forWrist)
+            let trips = try await engine.answer(question, in: library.packs, networks: library.networks).trips
+            guard let trip = trips.first else { return .problem(.noMap) }
+            return mode == .transit ? .departures(departures(trips, from: from, to: spot)) : .way(trip.forWrist)
         } catch let problem as DirectionsProblem {
             return switch problem {
             case .outside: .problem(.noMap)
-            case .noWay, .walkingIsFaster: .problem(.noWay)
+            case .noWay: .problem(.noWay)
+            case .walkingIsFaster: .problem(.walkingIsFaster)
             case .tooFar: .problem(.tooFar)
             case .broken: .problem(.broken)
             }
         } catch { return .problem(.broken) }
+    }
+
+    private func departures(_ trips: [Trip], from: Coordinate, to spot: Wrist.Spot) -> Wrist.Departures {
+        let places = [Place.point(from, name: ""), .point(spot.coordinate, name: "")], last = trips.compactMap(\.leave).max()
+        return Wrist.Departures(trips, zone: library.pack(at: from)?.info.timezone ?? zone.identifier, ended: last.flatMap { endedTimetable(at: places, before: $0) })
     }
 }

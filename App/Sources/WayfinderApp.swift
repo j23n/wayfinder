@@ -1,3 +1,4 @@
+import CoreLocation
 import SwiftUI
 import WayfinderKit
 
@@ -33,6 +34,7 @@ struct WayfinderApp: App {
                 .onChange(of: phase, initial: true) {
                     model.sync.setActive(phase == .active)
                     model.downloads.setActive(phase == .active)
+                    model.setActive(phase == .active)
                 }
         }
     }
@@ -58,7 +60,9 @@ extension AppModel {
                 try? FileManager.default.createSymbolicLink(at: place.appending(path: id), withDestinationURL: source.appending(path: id))
             }
         }
-        return AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        let model = AppModel(support: folder, defaults: defaults, location: LocationService(isLive: false), maps: maps) { _ in .folder(folder.appending(path: "Cloud"), deviceName: "iPhone") }
+        if let place = environment["WAYFINDER_LOCATION"]?.split(separator: ",").compactMap({ Double($0) }), place.count == 2 { model.location.received(CLLocation(latitude: place[0], longitude: place[1])) }
+        return model
     }
 }
 #endif
