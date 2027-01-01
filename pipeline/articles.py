@@ -45,7 +45,7 @@ SERVICE = "wikimedia-enterprise"  # In the Keychain
 API = "https://api.enterprise.wikimedia.com/v2/"
 LOGIN = "https://auth.enterprise.wikimedia.com/v1/login"
 WIKIDATA = "https://www.wikidata.org/w/api.php"
-AGENT = "OfflineMapBuilder/1.0 (Python urllib)"
+AGENT = "OfflineMapBuilder/1.0 (https://github.com/j23n/wayfinder) Python-urllib"  # Wikimedia asks robots for a contact
 # The languages of each country's Wikipedias. Every map has English too, for everybody else
 LANGUAGES = {"Austria": ["de"], "France": ["fr"], "Germany": ["de"], "Italy": ["it"], "Switzerland": ["de", "fr", "it"]}
 # Sections that only list other pages, or books. Those with web links or book numbers `is_sources` finds in any language
