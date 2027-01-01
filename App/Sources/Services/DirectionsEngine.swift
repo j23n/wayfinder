@@ -7,7 +7,7 @@ import WayfinderKit
 /// Finds ways from one place to another on this device: Valhalla for walking, bikes and cars, and nigiri
 /// for public transport.
 actor DirectionsEngine {
-    /// By the map's ID. A new copy of a map has another folder, and gets a new engine.
+    /// By the map's ID, or "quick-" and its ID. A new copy of a map has another folder, and gets a new engine.
     private var engines: [String: (folder: URL, engine: Valhalla)] = [:]
     private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "directions")
 
@@ -49,7 +49,10 @@ actor DirectionsEngine {
     ///   - others: the maps that could be downloaded.
     func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = []) throws -> Answer {
         let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
-        if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) { return Answer(trips: try trips(q, through: Maps(packs: [pack]))) }
+        if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) {
+            // It needs no other map, but the fastest road may lead through one that is there
+            return Answer(trips: try trips(q, through: q.mode == .transit ? Maps(packs: [pack]) : Maps(packs: packs, networks: networks)))
+        }
         let maps = Maps(packs: packs, networks: networks, others: others)
         let missing = q.mode == .transit ? try maps.missing(at: places) : try missing(q, through: maps)
         guard !missing.isEmpty else { return Answer(trips: try trips(q, through: maps)) }
@@ -62,6 +65,9 @@ actor DirectionsEngine {
         var packs: [Pack]
         var networks: [Network] = []
         var others: [PackInfo] = []
+
+        /// Whether a way could go through another map.
+        var hasMore: Bool { packs.count + networks.count > 1 }
 
         func pack(_ id: String) -> Pack? { packs.first { $0.id == id } }
 
@@ -191,10 +197,12 @@ actor DirectionsEngine {
         return out
     }
 
-    private func itineraries(_ q: Question, through maps: Maps) throws -> [Itinerary] {
-        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others) { map, from, to in
+    /// - Parameter under: the seconds that a way has to beat.
+    private func itineraries(_ q: Question, through maps: Maps, under: TimeInterval = .infinity) throws -> [Itinerary] {
+        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
-            let times = try Directions.times(from: self.engine(for: pack).matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options)))
+            let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
+            let times = try Directions.times(from: engine.matrix(rawRequest: Directions.timesRequest(from: from, to: to, mode: q.mode, options: q.options)))
             guard times.count == from.count, times.allSatisfy({ $0.count == to.count }) else { throw DirectionsProblem.noWay }
             return times
         }.find()
@@ -202,8 +210,22 @@ actor DirectionsEngine {
 
     /// One way without stops, in one map or in pieces through several.
     private func street(_ q: Question, through maps: Maps) throws -> Trip {
-        if let pack = maps.pack(with: q.from, q.to) { return try street(q, in: pack) }
-        guard let way = try itineraries(q, through: maps).first else { throw DirectionsProblem.outside }
+        guard let pack = maps.pack(with: q.from, q.to) else {
+            guard let way = try itineraries(q, through: maps).first else { throw DirectionsProblem.outside }
+            return try street(q, along: way, through: maps)
+        }
+        let trip: Trip
+        do { trip = try street(q, in: pack) } catch DirectionsProblem.noWay where maps.hasMore {
+            guard let way = try itineraries(q, through: maps).first, way.pieces.count > 1 else { throw DirectionsProblem.noWay }
+            return try street(q, along: way, through: maps)
+        }
+        // A map ends at a border, and the fast road may be just behind it
+        guard maps.hasMore, let way = try? itineraries(q, through: maps, under: trip.seconds).first, way.pieces.count > 1, way.seconds < trip.seconds * 0.95 - 60,
+              let other = try? street(q, along: way, through: maps), other.seconds < trip.seconds else { return trip }
+        return other
+    }
+
+    private func street(_ q: Question, along way: Itinerary, through maps: Maps) throws -> Trip {
         let pieces = try way.pieces.enumerated().map { i, piece in
             guard let roads = maps.pack(piece.map).map(Roads.init) ?? maps.networks.first(where: { $0.id == piece.network }).map(Roads.init) else { throw DirectionsProblem.outside }
             var part = q
@@ -243,11 +265,16 @@ actor DirectionsEngine {
 
     private func engine(for pack: Pack) throws -> Valhalla { try engine(for: Roads(pack)) }
 
-    private func engine(for roads: Roads) throws -> Valhalla {
-        if let known = engines[roads.id], known.folder == roads.folder { return known.engine }
+    /// - Parameter isQuick: for how long a car takes from one place to many, about seven times as fast. From many places to one it's
+    ///   often minutes off, and walks and rides are as fast without it.
+    private func engine(for roads: Roads, isQuick: Bool = false) throws -> Valhalla {
+        let name = (isQuick ? "quick-" : "") + roads.id
+        if let known = engines[name], known.folder == roads.folder { return known.engine }
         do {
-            let engine = try Valhalla(ValhallaConfig(tileExtractTar: roads.file), configName: "directions-\(roads.id).json")
-            engines[roads.id] = (roads.folder, engine)
+            var config = try ValhallaConfig(tileExtractTar: roads.file)
+            if isQuick { config.thor?.sourceToTargetAlgorithm = "timedistancematrix" }
+            let engine = try Valhalla(config, configName: "directions-\(name).json")
+            engines[name] = (roads.folder, engine)
             return engine
         } catch {
             Self.log.error("Directions for \(roads.id, privacy: .public) don't open: \(String(describing: error), privacy: .public)")
