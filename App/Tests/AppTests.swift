@@ -469,6 +469,27 @@ import WayfinderKit
         #expect(m.area?.id == "gordes")
     }
 
+    @Test func readsAnArticleAndComesBackFromALink() throws {
+        let m = try model()
+        let tower = try #require(m.articles.place("Q16511590"))
+        m.open(tower)
+        m.read(tower)
+        #expect(m.screen == .article(tower) && m.size == .large)
+        m.reading[tower.id]?.part = 4
+        m.openLinked("Q5875446")
+        let other = try #require(m.screen.place)
+        #expect(m.screen == .place(other) && other.name == "Garisenda" && m.cameFrom == tower)
+        m.read(other)
+        m.back()
+        m.back()
+        #expect(m.screen == .article(tower) && m.reading[tower.id]?.part == 4)
+        m.back()
+        #expect(m.screen == .place(tower) && m.cameFrom == nil)
+        // No map on the device has it
+        m.openLinked("Q0")
+        #expect(m.screen == .place(tower))
+    }
+
     @Test func everyLayerIsInTheStyleAndHasAPicture() throws {
         let url = try #require(Bundle.main.url(forResource: "style", withExtension: "json", subdirectory: "Style"))
         let style = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]), layers = try #require(style["layers"] as? [[String: Any]])

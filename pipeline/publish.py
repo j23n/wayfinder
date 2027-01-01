@@ -36,7 +36,7 @@ FOLDERS = [os.path.join(ROOT, "TestMaps"), os.path.join(ROOT, "Maps")]
 REPO, TAG, LIST = "j23n/wayfinder", "maps", "maps.json"
 LIMIT = 2 * 1024**3  # GitHub's, for one file
 KEEP = datetime.timedelta(days=30)  # What the list no longer names, for downloads that are on their way
-NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them."
+NOTES = "Offline maps that Wayfinder downloads. The app finds them itself.\n\nMap data © OpenStreetMap contributors, under the ODbL. The timetables come from their operators, many of them by way of Transitous, which lists where each is from and its license: https://transitous.org/sources/. Those of Rome are from Roma Mobilità under CC BY-SA, and so is the timetable made from them. The articles are from Wikipedia, by their authors, shortened, under CC BY-SA 4.0. Each names its page."
 
 
 def gh(*args):

@@ -60,6 +60,11 @@ public final class PlaceIndex: Sendable {
         }) ?? []
     }
 
+    /// The place that an entry in Wikidata is about. Older maps don't know.
+    public func place(article id: String) -> Place? {
+        (try? db.rows("SELECT \(Self.columns) FROM article a JOIN place p ON p.id=a.place WHERE a.wikidata=?", [.text(id)], Self.place))?.first
+    }
+
     /// What is at a point: the street it's on, or the closest town.
     public func near(_ c: Coordinate) -> Place? {
         let d = 0.004

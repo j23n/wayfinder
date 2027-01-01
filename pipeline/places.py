@@ -7,6 +7,7 @@ OpenStreetMap file and looks at what is around each place.
 import json
 import math
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -21,10 +22,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KINDS = json.load(open(os.path.join(HERE, "../Kit/Sources/WayfinderKit/Resources/kinds.json")))
 RULES = {rule: k for k in reversed(KINDS) for rule in k["match"]}
 RULE_KEYS = sorted({r.split("=")[0] for r in RULES})
+# What only counts for something with a name and an article on Wikipedia or an entry in Wikidata. `historic=*` is any value,
+# for what no other rule names
+NOTABLE = {rule: k for k in reversed(KINDS) for rule in k.get("notable", [])}
+NOTABLE_KEYS = list(dict.fromkeys(rule.split("=")[0] for k in KINDS for rule in k.get("notable", [])))
 # What native/places.cpp looks at. Most areas are plain houses, so one with only `building` isn't read unless that's a kind
-AREA_KEYS = sorted({"natural", "waterway", "leisure", "landuse", "boundary", "addr:housenumber", *RULE_KEYS} - {"building"})
-RELATION_KEYS = ["natural", "leisure", "amenity", "shop", "tourism", "historic", "boundary", "landuse", "building", "waterway", "sport",
-                 "craft", "office", "healthcare", "railway", "aeroway", "water", "public_transport", "man_made"]
+AREA_KEYS = sorted({"natural", "waterway", "leisure", "landuse", "boundary", "addr:housenumber", "place", "wikidata", "wikipedia", *RULE_KEYS} - {"building"})
+RELATION_KEYS = sorted({"natural", "leisure", "amenity", "shop", "tourism", "historic", "boundary", "landuse", "building", "waterway", "sport",
+                 "craft", "office", "healthcare", "railway", "aeroway", "water", "public_transport", "man_made", *NOTABLE_KEYS})
 ORDER = {k["id"]: i for i, k in enumerate(KINDS)}
 
 # What the app shows on a place's page or filters by. Nothing else is kept.
@@ -35,13 +40,47 @@ KEPT = [
     "service:bicycle:repair", "service:bicycle:pump", "service:bicycle:rental", "wikipedia", "wikidata",
     "description", "email", "level", "reservation", "smoking", "changing_table", "drinking_water",
 ]
-SETTLEMENTS = {"city": 0, "town": 1, "village": 2, "suburb": 3, "quarter": 4, "neighbourhood": 5, "hamlet": 5, "locality": 7, "square": 4}
+SETTLEMENTS = {"city": 0, "town": 1, "village": 2, "borough": 3, "suburb": 3, "quarter": 4, "neighbourhood": 5, "hamlet": 5, "locality": 7, "square": 4}
 
 NEAR_WATER, IN_PARK, QUIET, HAS_VIEW = 1, 2, 4, 8  # As in native/places.cpp
 
 
 def plain(s):
     return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if not unicodedata.combining(c))
+
+
+def article_of(tags):
+    """What names a place's article: its entry in Wikidata, or else its page on Wikipedia."""
+    return tags.get("wikidata", "").split(";")[0].strip() or tags.get("wikipedia", "")
+
+
+def is_bridge(tags):
+    return tags.get("bridge", "no") != "no"
+
+
+def same_articles(places):
+    """Gives a place with only a page on Wikipedia the entry in Wikidata that another place with that page has."""
+    entries = {t["wikipedia"].lower(): t["wikidata"] for t in places if t.get("wikipedia") and t.get("wikidata")}
+    for t in places:
+        if t.get("wikipedia", "").lower() in entries:
+            t.setdefault("wikidata", entries[t["wikipedia"].lower()])
+
+
+def article_tags(tags):
+    return {k: tags[k] for k in ("wikipedia", "wikidata") if k in tags}
+
+
+def notable_kind(tags):
+    """The kind of something that is only a place because of its article."""
+    # The article of an office or a shop is about the company, not about the house. A palace with an office is still a palace
+    if not tags.get("name") or not article_of(tags) or (tags.get("office") or tags.get("shop")) and not (tags.get("historic") or tags.get("tourism")):
+        return None
+    found = [(k, tags[k]) for k in NOTABLE_KEYS if tags.get(k, "no") != "no"]
+    for rules in ({f"{k}={v.strip()}" for k, values in found for v in values.split(";")}, {f"{k}=*" for k, _ in found}):
+        kinds = [NOTABLE[r] for r in rules if r in NOTABLE]
+        if kinds:
+            return min(kinds, key=lambda k: ORDER[k["id"]])
+    return None
 
 
 def kind_of(tags):
@@ -72,11 +111,50 @@ def read(osm_path, scale, border):
     settings = [" ".join(f"{v:.17g}" for v in scale)]
     if border:
         settings.append("border " + to_wkb(border, hex=True))
-    settings += [f"rule {r}" for r in RULES] + [f"area {k}" for k in AREA_KEYS] + [f"relation {k}" for k in RELATION_KEYS]
+    settings += [f"rule {r}" for r in RULES] + [f"notable {r}" for r in NOTABLE] + [f"town {t}" for t in SETTLEMENTS] + [f"area {k}" for k in AREA_KEYS] + [f"relation {k}" for k in RELATION_KEYS]
     with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
         f.write("\n".join(settings) + "\n")
         f.flush()
         return subprocess.run([native.tool("places"), osm_path, f.name], check=True, stdout=subprocess.PIPE).stdout.decode().split("\x1e")[:-1]
+
+
+def one_of_each_town(towns, kx, ky):
+    """A district or a square can be a point, an outline or both. The point is where its name belongs, and either can have the article."""
+    found, seen = [], {}
+    for t in sorted(towns, key=lambda t: (t["osm"][0] != "n", not article_of(t["tags"]), t["osm"])):
+        tags, near = t["tags"], 500 if t["tags"]["place"] == "square" else 5000
+        same = next((o for o in seen.get(plain(tags["name"]), []) if (o["tags"]["place"] == "square") == (tags["place"] == "square")
+                     and math.hypot((o["lat"] - t["lat"]) * ky, (o["lon"] - t["lon"]) * kx) < near and (t["osm"][0] != "n" or o["tags"]["place"] == "square")), None)
+        if same:
+            if not article_of(same["tags"]):
+                same["tags"].update(article_tags(tags))
+            continue
+        seen.setdefault(plain(tags["name"]), []).append(t)
+        found.append(t)
+    return found
+
+
+def only_notable(places, towns, notable, lines, streets, kx, ky):
+    """One place for each article that no other place in the area has."""
+    # A bus stop called after a sight isn't the sight
+    known = {article_of(p["tags"]) for p in places if p["kind"]["id"] != "bus_stop"} | {article_of(t["tags"]) for t in towns}
+    best = {}
+    for p in sorted(notable, key=lambda p: (-p["size"], p["osm"])):
+        best.setdefault(article_of(p["tags"]), p)
+    # A long line is many ways. Its place is the one closest to the area's largest town
+    center = min(towns, key=lambda t: (SETTLEMENTS[t["tags"]["place"]], -float(re.sub(r"\D", "", t["tags"].get("population", "")) or 0), t["osm"]), default=None)
+    by_article = {}
+    for w in lines:
+        by_article.setdefault(article_of(w["tags"]), []).append(w)
+    for article, ways in by_article.items():
+        # A road's bridges often have the road's article
+        if article in best or article in streets:
+            continue
+        w = min(ways, key=lambda w: (math.hypot((w["lat"] - center["lat"]) * ky, (w["lon"] - center["lon"]) * kx) if center else 0, w["osm"]))
+        k = notable_kind(w["tags"])
+        if k:
+            best[article] = {**w, "kind": k}
+    return [p for article, p in best.items() if article not in known]
 
 
 def build(osm_path, area, out_path):
@@ -84,7 +162,8 @@ def build(osm_path, area, out_path):
     lat0 = (s + n) / 2
     kx, ky = 111320 * math.cos(math.radians(lat0)), 110574
 
-    places, streets, numbers, towns = [], {}, [], []
+    places, streets, numbers, towns, notable = [], {}, [], [], []
+    lines = []
     for row in read(osm_path, (w, s, e, n, kx, ky), area.get("border")):
         what, *x = row.split("\x1f")
         if what == "P":
@@ -92,21 +171,35 @@ def build(osm_path, area, out_path):
             tags = dict(zip(t[::2], t[1::2]))
             k = kind_of(tags)
             name = tags.get("name", "") or tags.get("brand", "")
+            place = {"osm": osm, "kind": k, "name": name, "tags": tags, "lat": float(lat), "lon": float(lon), "size": float(size), "flags": int(flags), "city": city}
+            if not k:
+                k = place["kind"] = notable_kind(tags)
+                if k:
+                    notable.append(place)
+                continue
+            if k["id"] == "water" and place["size"] < 5000 and not article_of(tags):
+                continue
             if not name and (k["id"] not in NAMELESS_OK or k["id"] == "swimming"):  # Garden pools
                 continue
             if k["id"] in ("car_parking", "swimming") and tags.get("access") in ("private", "no", "customers", "residents"):
                 continue
-            places.append({"osm": osm, "kind": k, "name": name, "tags": tags, "lat": float(lat), "lon": float(lon), "size": float(size), "flags": int(flags), "city": city})
+            places.append(place)
         elif what == "N":
             street, number, given, lon, lat, _, city = x
             numbers.append((street, number, round(float(lat), 5), round(float(lon), 5), given or city))
         elif what == "S":
-            name, length, hw, lon, lat, _, city = x
-            streets.setdefault(name, []).append((float(length), float(lon), float(lat), hw, city))
+            name, length, hw, lon, lat, _, city, *t = x
+            streets.setdefault(name, []).append((float(length), float(lon), float(lat), hw, city, dict(zip(t[::2], t[1::2]))))
+        elif what == "L":
+            osm, length, lon, lat, _, city, *t = x
+            tags = dict(zip(t[::2], t[1::2]))
+            lines.append({"osm": osm, "name": tags["name"], "tags": tags, "lat": float(lat), "lon": float(lon), "length": float(length), "size": 0, "flags": 0, "city": city})
         else:
             osm, lon, lat, _, city, *t = x
             towns.append({"osm": osm, "tags": dict(zip(t[::2], t[1::2])), "lat": float(lat), "lon": float(lon), "city": city})
     print(f"  read: {len(places)} places, {len(numbers)} addresses, {len(streets)} street names", flush=True)
+
+    same_articles([p["tags"] for p in places + notable + lines + towns] + [t for ps in streets.values() for *_, t in ps])
 
     # The same place is often both a node and an outline. Keep the one that says more.
     seen, unique = {}, []
@@ -117,6 +210,11 @@ def build(osm_path, area, out_path):
         seen.setdefault(key, []).append(p)
         unique.append(p)
 
+    # A square that is also a sight is there once
+    sights = {p["osm"] for p in unique}
+    towns = one_of_each_town([t for t in towns if t["tags"]["place"] != "square" or t["osm"] not in sights], kx, ky)
+    unique += only_notable(unique, towns, notable, lines, {article_of(t) for ps in streets.values() for *_, t in ps if not is_bridge(t)}, kx, ky)
+
     if os.path.exists(out_path):
         os.remove(out_path)
     db = sqlite3.connect(out_path)
@@ -126,6 +224,8 @@ def build(osm_path, area, out_path):
                            hours TEXT, phone TEXT, website TEXT, tags TEXT, flags INTEGER, weight REAL);
         CREATE VIRTUAL TABLE place_fts USING fts5(name, other, street, content='', tokenize="unicode61 remove_diacritics 2", prefix='2 3');
         CREATE TABLE number(street INTEGER, number TEXT, lat REAL, lon REAL);
+        -- The place that Wikidata's entry is about, for the links in articles
+        CREATE TABLE article(wikidata TEXT PRIMARY KEY, place INTEGER) WITHOUT ROWID;
     """)
     pid = 0
 
@@ -154,17 +254,22 @@ def build(osm_path, area, out_path):
         rank = SETTLEMENTS[t["tags"]["place"]]
         other = " ".join(v for kk, v in t["tags"].items() if kk.startswith("name:") or kk == "alt_name")
         city = "" if rank < 3 else t["city"]
-        insert(t["osm"], t["tags"]["name"], other[:300], "place:" + t["tags"]["place"], t["lat"], t["lon"], "", city, weight=16 - 2 * rank)
+        insert(t["osm"], t["tags"]["name"], other[:300], "place:" + t["tags"]["place"], t["lat"], t["lon"], "", city, tags=article_tags(t["tags"]), weight=16 - 2 * rank)
 
     # One row for each street in each town, at the middle of its longest piece.
     street_ids = {}
     for name, pieces in streets.items():
         by_city = {}
-        for length, lon, lat, hw, city in pieces:
-            by_city.setdefault(city, []).append((length, lon, lat, hw))
+        for length, lon, lat, hw, city, tags in pieces:
+            by_city.setdefault(city, []).append((length, lon, lat, hw, tags))
         for city, ps in by_city.items():
-            _, lon, lat, hw = max(ps)
-            street_ids[(plain(name), city)] = (insert("", name, "", "street", lat, lon, "", city, weight=1), lat, lon)
+            _, lon, lat, *_ = max(ps, key=lambda p: p[:4])
+            known = max((p for p in ps if article_of(p[4]) and not is_bridge(p[4])), key=lambda p: p[:4], default=None)
+            street_ids[(plain(name), city)] = (insert("", name, "", "street", lat, lon, "", city, tags=article_tags(known[4]) if known else None, weight=1), lat, lon)
+    best = {}
+    for id, kind, weight, tags in db.execute("SELECT id, kind, weight, tags FROM place WHERE tags LIKE '%\"wikidata\"%'"):
+        best.setdefault(article_of(json.loads(tags)), []).append((kind in ("bus_stop", "street"), -weight, id))
+    db.executemany("INSERT INTO article VALUES(?,?)", ((a, min(ps)[2]) for a, ps in best.items()))
     kept = 0
     by_name = {}
     for (nm, city), v in street_ids.items():

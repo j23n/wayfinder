@@ -9,7 +9,7 @@ import WayfinderKit
 final class AppModel {
     enum Screen: Hashable {
         case home, layers, directions, navigation
-        case place(Place), review(Place), edit(Place)
+        case place(Place), article(Place), review(Place), edit(Place)
         /// Looking for a place for the directions, in a list or on the map.
         case choose(Spot), pickOnMap(Spot)
         /// A list of saved places, by its ID, and its name and color. Without an ID it's a new one.
@@ -28,7 +28,7 @@ final class AppModel {
 
         var place: Place? {
             switch self {
-            case .place(let p), .review(let p), .edit(let p): p
+            case .place(let p), .article(let p), .review(let p), .edit(let p): p
             default: nil
             }
         }
@@ -268,7 +268,7 @@ final class AppModel {
             out = store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
-        case .place(let p), .review(let p), .edit(let p):
+        case .place(let p), .article(let p), .review(let p), .edit(let p):
             out = [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
         case .trails: break
         case .trail(let t): out = marks(of: t)
@@ -436,6 +436,38 @@ final class AppModel {
         size = .middle
     }
 
+    // MARK: Articles
+
+    var articles: ArticleSearch { ArticleSearch(library.packs) }
+
+    /// Where the person is in an article: its language, the part at the top, and how much of that is above the screen.
+    struct Reading {
+        var language: String?
+        var translates = false
+        var part: Int?
+        var past: CGFloat = 0
+    }
+
+    /// By the places' IDs, for when the person comes back from a link.
+    @ObservationIgnored var reading: [String: Reading] = [:]
+
+    func read(_ place: Place, translates: Bool = false) {
+        reading[place.id] = Reading(translates: translates)
+        stack.append(.article(place))
+        size = .large
+    }
+
+    /// Opens the place that an entry in Wikidata is about.
+    func openLinked(_ id: String) {
+        if let place = articles.place(id) { open(place) }
+    }
+
+    /// The place whose article led here.
+    var cameFrom: Place? {
+        guard stack.count > 1, case .article(let place) = stack[stack.count - 2] else { return nil }
+        return place
+    }
+
     func review(_ place: Place) {
         stack.append(.review(place))
         size = .middle
@@ -469,6 +501,10 @@ final class AppModel {
         case .place(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
             size = .middle
+            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+        case .article(let p):
+            if let pack = library.pack(at: p.coordinate) { change(to: pack) }
+            size = .large
             move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
         case .choose: size = .large
         case .trail, .trails:

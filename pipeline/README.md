@@ -10,6 +10,7 @@ brew install cmake libosmium geos              # on Linux: apt install cmake lib
 pipeline/build.py gordes                       # downloads the OpenStreetMap extract first
 pipeline/build.py gordes --osm file.osm.pbf    # uses one you have
 pipeline/build.py gordes --only timetable      # builds one part again
+pipeline/build.py gordes --only articles       # needs a sign-in, see "The articles"
 ```
 
 It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](https://osmcode.org/osmium-tool/) and [GDAL](https://gdal.org) (`gdal-bin`) on the `PATH`. `TILEMAKER` may name another tilemaker. An area takes a few minutes. A map that the tests use goes into `TestMaps/<area>`, which is in git. Any other goes into `Maps/<area>`, which isn't.
@@ -24,6 +25,7 @@ It needs [tilemaker](https://github.com/systemed/tilemaker) 3, [osmium-tool](htt
 | `trails.sqlite` | Hiking, cycling and mountain bike routes, with a full-text index | `trails.py` |
 | `routing.tar` | Valhalla's tiles for walking, cycling and driving, with heights | Valhalla |
 | `timetable/` | nigiri's timetable `tt.bin`, and the lines' ways in `shapes/` | gtfsclean and nigiri, with `timetable.py` |
+| `articles.sqlite` | The Wikipedia articles about its places | `articles.py` |
 
 The `border` has the region's shape: for each polygon its outer line and then its holes, each in the format of [Google's polylines](https://developers.google.com/maps/documentation/utilities/polylinealgorithm) with six decimals. The app frames it, and only takes a map for places inside it.
 
@@ -32,6 +34,35 @@ The `border` has the region's shape: for each polygon its outer line and then it
 A timetable in `timetables` with `isMinor` has few of the area's trips. The app goes a week back once the first of the others has ended. One with `repeated` ended on its `last` day, or soon after the build, and the map repeats its last weeks until the `repeated` day. The app says that such times are from earlier weeks.
 
 Format 4 brought both, and a timetable that is downloaded as one file.
+
+## What gets a page
+
+`kinds.json` sorts OpenStreetMap's places into kinds, with rules in two lists.
+
+- `match` is for places that anybody may look for, such as cafés. All of them are in the map.
+- `notable` is for what is only worth a page when it's known: buildings, bridges, dams, city walls, rivers, islands, valleys, protected areas. They are in the map when they have a name and an article on Wikipedia or an entry in Wikidata. `historic=*` takes every value that no other rule names, so the kinds work all over the world. An office's article is about the company, so it doesn't count.
+
+Districts and squares can be points or outlines, and are in the map either way. A river, a wall or a bridge is many ways, and becomes one place, close to the area's largest town. A street has its article in each town that it goes through. The `article` table says which place an entry in Wikidata is about.
+
+## The articles
+
+A place whose tags name an entry in Wikidata or a page on Wikipedia gets the article, in the country's own languages and in English. `articles.py` has the list of languages. The app translates on the device.
+
+The articles come from [Wikimedia Enterprise](https://enterprise.wikimedia.com), as sections, paragraphs and lists. A free account is enough. Save its name and password once in the Mac's Keychain, where the pipeline finds them. The command asks for the password.
+
+```sh
+security add-generic-password -s wikimedia-enterprise -a <name> -w
+```
+
+- `.build/articles.sqlite` keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
+- Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
+- A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead.
+- The text leaves out tables, pictures, notes, and sections that only list sources.
+- The rules for the text are in `tidy` and `text_of`. They hold for every article, and none is for a single one. After a change to them, `build.py <area> --only articles --stored-articles` builds the file again from what was fetched.
+
+In `articles.sqlite`, the table `article` has a row for each entry in Wikidata and language: `title`, `url`, `date`, `lead`, which is the start for the place's page, and `body`, JSON in gzip. The body is a list of parts: `h` is a heading, `s` one below it, `p` a paragraph and `i` an item of a list. `l` has the links to other articles in the maps, each with its start and length in Unicode code points and the entry in Wikidata. The table `page` has the entries of places that only name a page.
+
+The articles are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The app names the article, its date and its license, says that it's shortened, and links to it.
 
 ## The tools in C++
 
@@ -162,6 +193,7 @@ The app frames the area of each map and grays out the world around it. For that,
 | Squares of roads | Any that is gone, or that lost half its size |
 | 60 trips between the largest towns, on foot, by bike and by car | More than 1 has no way any more, or more than 6 take 10% more or less time |
 | The app's own code, with `packcheck` in the Kit | It can't open the map, or a town's name finds nothing |
+| Articles | 10% fewer in a language, or more than 3% of them with the same sign of a broken text, such as code, empty brackets or an odd first line. `SIGNS` in `articles.py` has them all. Fewer are only named in the report, so nobody has to read the articles after an update |
 | The day the timetable was built | Before that of the published one, which the weekly run may have built since |
 | Departures picked from the operators' files, for a region | More than 5% aren't in the timetable |
 | Trips whose stops and times don't fit together, for a region | More than 2%. The build drops them, and the report names each file that lost more than 10% |
