@@ -14,6 +14,8 @@ struct MapView: UIViewRepresentable {
     let camera: CameraMove
     /// What covers the map at its edges.
     let insets: UIEdgeInsets
+    /// What covers it next to a place's card.
+    let cardInsets: UIEdgeInsets
     let follows: Bool
     let isGuiding: Bool
     /// Without places and house numbers, so that a route stands out.
@@ -46,7 +48,7 @@ struct MapView: UIViewRepresentable {
 
     func updateUIView(_ map: MLNMapView, context: Context) {
         let c = context.coordinator
-        c.insets = insets
+        (c.insets, c.cardInsets) = (insets, cardInsets)
         map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
         map.compassView.isHidden = isGuiding
         let shows = !follows && model.location.fix != nil
@@ -60,7 +62,7 @@ struct MapView: UIViewRepresentable {
     final class Coordinator: NSObject, @preconcurrency MLNMapViewDelegate, UIGestureRecognizerDelegate {
         private let model: AppModel
         private weak var map: MLNMapView?
-        var insets = UIEdgeInsets.zero
+        var insets = UIEdgeInsets.zero, cardInsets = UIEdgeInsets.zero
         private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
         private var shownOverlays: Set<Overlay>?
         private var isPlain = false, isFaded = false, showsBusLines = false
@@ -223,6 +225,11 @@ struct MapView: UIViewRepresentable {
             switch move.kind {
             case .none: break
             case .go(let c, let zoom): go(c, zoom: zoom ?? max(map.zoomLevel, 15.5), seconds: 0.5, insets: insets)
+            case .uncover(let c):
+                let free = map.bounds.inset(by: cardInsets), by = Self.shift(map.convert(c.location, toPointTo: map), to: free, in: map.bounds)
+                guard by != .zero else { return }
+                let middle = map.convert(CGPoint(x: free.midX - by.dx, y: free.midY - by.dy), toCoordinateFrom: map)
+                go(Coordinate(middle), zoom: map.zoomLevel, heading: map.direction, pitch: map.camera.pitch, seconds: 0.3, insets: cardInsets)
             case .show(let points, let maxZoom):
                 guard let box = Box(points) else { return }
                 // Not under the buttons
@@ -239,6 +246,15 @@ struct MapView: UIViewRepresentable {
                 go(c, zoom: zoom, heading: heading, pitch: pitch, seconds: seconds, timing: .linear, insets: around)
             case .zoom(let by): map.setZoomLevel(map.zoomLevel + by, animated: true)
             }
+        }
+
+        /// How far a point has to move to be seen: not at all in the free part of the map, and to its middle from outside the map.
+        static func shift(_ p: CGPoint, to free: CGRect, in map: CGRect) -> CGVector {
+            guard map.contains(p) else { return CGVector(dx: free.midX - p.x, dy: free.midY - p.y) }
+            let y = min(p.y, free.maxY - 24)
+            // The map's buttons are on the right, above the card
+            let right = y > free.maxY - 220 ? free.maxX - 72 : free.maxX
+            return CGVector(dx: min(0, right - p.x), dy: y - p.y)
         }
 
         /// Where the person is on screen while the map follows them.

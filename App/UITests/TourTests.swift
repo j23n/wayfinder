@@ -44,6 +44,15 @@ final class TourTests: XCTestCase {
         field.typeText(text + "\n")
     }
 
+    /// Pulls a place's card up to the rest of its page. A swipe in the middle of the screen would move the map.
+    @MainActor private func pullUp() {
+        let window = app.windows.firstMatch, top = app.buttons["Close"].firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.midX, dy: top.frame.midY)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        Thread.sleep(forTimeInterval: 1)
+    }
+
     /// Shows another map, from the settings.
     @MainActor private func look(at map: String, in country: String = "Italy") {
         tap("Settings")
@@ -115,6 +124,7 @@ final class TourTests: XCTestCase {
         picture("88-on-the-map", after: 3)
         search("Briciole golose")
         button(startingWith: "1, ").tap()
+        pullUp()
         tap("Fix information")
         tap("How to write opening hours")
         picture("89-fix-opening-hours")
@@ -205,12 +215,29 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// Opens places on the map. It only moves for the one that the card would cover, and not when a card closes.
+    @MainActor func testMapStaysStill() {
+        look(at: "Bologna")
+        let map = app.windows.firstMatch
+        picture("60-map", after: 3)
+        for (name, y) in [("free", 0.35), ("covered", 0.86)] {
+            map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y)).press(forDuration: 0.8)
+            XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
+            picture("61-\(name)")
+            pullUp()
+            picture("62-\(name)-page")
+            tap("Close")
+            picture("63-\(name)-closed")
+        }
+    }
+
     /// Reads the article about a church in two languages, and goes to another church that it names.
     @MainActor func testArticle() {
         look(at: "Bologna")
         search("Basilica di San Petronio")
         button(startingWith: "1, Basilica di San Petronio").tap()
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 10))
+        pullUp()
         picture("12-about")
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
@@ -348,6 +375,8 @@ final class TourTests: XCTestCase {
         search("Bologna Centrale")
         button(startingWith: "1, ").tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        picture("12-station")
+        pullUp()
         app.swipeUp()
         picture("12-departures")
         // A village with few buses, where the next one is often on another day
@@ -358,6 +387,7 @@ final class TourTests: XCTestCase {
         search("Gordes Gendarmerie")
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie' AND label CONTAINS 'Bus stop'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 10))
+        pullUp()
         app.swipeUp()
         picture("13-departures-in-gordes")
         tap("Close")
@@ -427,6 +457,7 @@ final class TourTests: XCTestCase {
         look(for: "Roma Termini", "Station")
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
         picture("52-station", after: 3)
+        pullUp()
         app.swipeUp()
         picture("52-station-departures")
         app.swipeUp()
@@ -457,6 +488,7 @@ final class TourTests: XCTestCase {
         look(for: "C.so Vittorio Emanuele/Argentina", "Bus stop")
         XCTAssertTrue(app.buttons["Bus 64"].waitForExistence(timeout: 20))
         picture("55-bus-stop", after: 4)
+        pullUp()
         app.swipeUp()
         picture("55-bus-stop-departures")
         app.swipeDown()

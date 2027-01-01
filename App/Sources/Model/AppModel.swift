@@ -90,7 +90,9 @@ final class AppModel {
 
     private(set) var stack: [Screen] = [.home]
     var screen: Screen { stack.last ?? .home }
-    var size = Size.bar
+    var size = Size.bar { didSet { if case .place = screen { placeSize = size } } }
+    /// How large the panel was with a place, for when the person comes back to it.
+    private var placeSize = Size.small
     /// Where the map starts without any offline map.
     private static let world = CameraMove.Kind.go(Coordinate(lat: 46, lon: 10), zoom: 3)
     /// Whether the panel says how to get the first map.
@@ -99,6 +101,10 @@ final class AppModel {
     private var restingSize: Size { library.packs.isEmpty ? .middle : .bar }
     /// How high the directions are above the fold: everything up to the button that starts them.
     var headHeight: CGFloat = 420 { didSet { if abs(headHeight - oldValue) > 4, size == .middle { showTrip() } } }
+    /// How high a place's card is: everything up to its buttons. The rest of the page comes when it's pulled up.
+    private(set) var cardHeight: CGFloat = 180
+    /// The place that its card shouldn't cover, until the person moves the map.
+    private var uncovered: Coordinate?
     var showsSettings = false
     /// Settings opens at the page with the maps.
     var opensMaps = false
@@ -244,6 +250,7 @@ final class AppModel {
     /// The person moved the map.
     func mapMoved(to c: Coordinate) {
         follows = false
+        uncovered = nil
         if case .pickOnMap = screen { picked = c }
         if screen == .addPin { picked = c }
         if screen == .home, query.isEmpty, let pack = library.pack(at: c) { change(to: pack) }
@@ -411,9 +418,9 @@ final class AppModel {
         switch screen {
         case .line(let line, _):
             // A station or a stop of the line
-            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop) } else { open(place) }
+            if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop, isOnMap: true) } else { open(place, isOnMap: true) }
         case .home, .place, .layers, .list, .trail, .trails, .lines:
-            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
+            if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place, isOnMap: true) }
         default: break
         }
     }
@@ -474,7 +481,7 @@ final class AppModel {
         if case .pickOnMap = screen { return }
         if screen.isAdding { return }
         change(to: pack)
-        open(point(at: c, in: pack))
+        open(point(at: c, in: pack), isOnMap: true)
     }
 
     private func point(at c: Coordinate, in pack: Pack, isNamed: Bool = false) -> Place {
@@ -486,15 +493,23 @@ final class AppModel {
 
     // MARK: Going from screen to screen
 
-    func open(_ place: Place) {
+    /// Opens a place's card.
+    /// - Parameter isOnMap: whether the person tapped it on the map, which then only moves if the card would cover it.
+    func open(_ place: Place, isOnMap: Bool = false) {
         if let pack = library.pack(at: place.coordinate) {
             change(to: pack)
             // The next search is for something in this town or around this address, which can be far from where its map starts
             if place.kind.group == "place" { looked = place.coordinate }
         }
         if case .place = screen { stack[stack.count - 1] = .place(place) } else { stack.append(.place(place)) }
-        if size != .middle { size = .middle }
-        move(.go(place.coordinate, zoom: zoom(at: place.coordinate)))
+        if size != .small { size = .small }
+        if isOnMap { uncovered = place.coordinate } else { move(.go(place.coordinate, zoom: zoom(at: place.coordinate))) }
+    }
+
+    /// The card of the place on screen is there, or has changed. Only now it's clear what it covers.
+    func showed(card height: CGFloat) {
+        cardHeight = height
+        if case .place(let p) = screen, p.coordinate == uncovered { move(.uncover(p.coordinate)) }
     }
 
     /// A trail's page. A stage's comes on top of the long trail's.
@@ -587,9 +602,9 @@ final class AppModel {
     }
 
     /// Opens the page of a line's stop.
-    func open(_ stop: TransitLine.Stop) {
+    func open(_ stop: TransitLine.Stop, isOnMap: Bool = false) {
         let places = library.pack(at: stop.coordinate)?.places
-        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name))
+        open(stop.place.flatMap { id in library.packs.lazy.compactMap { $0.places.place(id) }.first } ?? places?.stop(near: stop.coordinate, within: 120) ?? .point(stop.coordinate, name: stop.name), isOnMap: isOnMap)
     }
 
     func openLayers() {
@@ -644,30 +659,33 @@ final class AppModel {
         guard stack.count > 1 else { return }
         if case .navigation = screen { stopGuiding() }
         let was = stack.removeLast()
+        // The map stays as it is when a place closes
+        let wasPlace = if case .place = was { true } else { false }
         switch screen {
         case .home:
             size = query.isEmpty ? restingSize : .middle
             switch was {
             // To the lists, which are below the search field
             case .list, .editList: size = .large; return
+            case .place: return
             // The map stays where the trail was
             case .trail, .trails, .addTrails, .line, .lines: if query.isEmpty { return }
             default: break
             }
             if was != .layers {
-                if !query.isEmpty { showResults() } else if let c = was.place.map(\.coordinate).flatMap({ hasMap(at: $0) ? $0 : nil }) ?? origin { move(.go(c, zoom: nil)) }
+                if !query.isEmpty { showResults() } else if let origin { move(.go(origin, zoom: nil)) }
             }
         case .directions, .trip:
             size = .middle
             showTrip()
         case .place(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
-            size = .middle
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            size = placeSize
+            uncovered = p.coordinate
         case .article(let p):
             if let pack = library.pack(at: p.coordinate) { change(to: pack) }
             size = .large
-            move(.go(p.coordinate, zoom: zoom(at: p.coordinate)))
+            move(.uncover(p.coordinate))
         case .choose: size = .large
         case .addType, .addPlace:
             size = .large
@@ -677,13 +695,13 @@ final class AppModel {
             if let picked { move(.go(picked, zoom: nil)) }
         case .trail, .trails:
             size = .middle
-            show(screen.trails)
+            if !wasPlace { show(screen.trails) }
         case .line(let line, let way):
             size = .middle
-            show(line, way)
+            if !wasPlace { show(line, way) }
         case .list(let id):
             size = .middle
-            show(listWithID: id)
+            if !wasPlace { show(listWithID: id) }
         default: size = .middle
         }
     }

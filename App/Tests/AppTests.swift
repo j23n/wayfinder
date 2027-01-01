@@ -643,6 +643,43 @@ import WayfinderKit
         #expect(m.area?.id == "gordes")
     }
 
+    @Test func theMapStaysAroundAPlace() throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let cafe = Place.point(m.center, name: "Café"), before = m.camera
+        m.tapped(cafe)
+        #expect(m.screen == .place(cafe) && m.size == .small && m.camera == before)
+        // Only its card says what it covers
+        m.showed(card: 170)
+        #expect(m.camera.kind == .uncover(cafe.coordinate))
+        let shown = m.camera
+        m.size = .middle
+        m.review(cafe)
+        m.back()
+        #expect(m.screen == .place(cafe) && m.size == .middle)
+        m.back()
+        #expect(m.screen == .home && m.size == .bar && m.camera == shown)
+        // Nor does it move once the person moved it
+        m.tapped(cafe)
+        m.mapMoved(to: cafe.coordinate)
+        m.showed(card: 200)
+        #expect(m.camera == shown)
+        // From a list, it can be anywhere
+        m.goHome()
+        m.open(cafe)
+        #expect(m.size == .small && m.camera.kind == .go(cafe.coordinate, zoom: nil))
+    }
+
+    @Test func movesAPlaceOnlyFromUnderItsCard() {
+        let map = CGRect(x: 0, y: 0, width: 400, height: 800), free = CGRect(x: 0, y: 80, width: 400, height: 500)
+        func shift(_ x: Double, _ y: Double) -> CGVector { MapView.Coordinator.shift(CGPoint(x: x, y: y), to: free, in: map) }
+        #expect(shift(200, 300) == .zero && shift(5, 90) == .zero && shift(390, 200) == .zero)
+        #expect(shift(200, 700) == CGVector(dx: 0, dy: -144))
+        // From below the buttons
+        #expect(shift(390, 500) == CGVector(dx: -62, dy: 0))
+        #expect(shift(-900, 2000) == CGVector(dx: 1100, dy: -1670))
+    }
+
     @Test func readsAnArticleAndComesBackFromALink() throws {
         let m = try model()
         let tower = try #require(m.articles.place("Q16511590"))
