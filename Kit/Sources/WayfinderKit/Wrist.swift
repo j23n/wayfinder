@@ -123,7 +123,8 @@ public enum Wrist {
                 title = "Take the " + ride.line.sign
                 text = [ride.headsign.isEmpty ? "" : "towards " + ride.headsign, "at " + Units.clock(ride.departures(from: now).first ?? ride.start, in: zone)].filter { !$0.isEmpty }.joined(separator: ", ")
             case .getOff(let ride):
-                let coming = guide.coming(at: now).drop { $0.ride == nil }
+                // Its times may have moved, but not its line and its stop
+                let coming = guide.coming(at: now).drop { $0.ride?.line != ride.line || $0.ride?.stops.last?.name != ride.stops.last?.name }
                 title = "Get off at the next stop"
                 text = (ride.stops.last?.name ?? "") + ", " + Units.clock(coming.first?.end ?? ride.end, in: zone)
                 if case .change(let other)? = coming.dropFirst().first?.kind { text += ". Then change to the \(other.line.sign)." }

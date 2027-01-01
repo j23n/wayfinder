@@ -56,6 +56,8 @@ public struct Guide: Sendable {
     private var boarded: Int?
     /// Transit: when the last position came, and how much later than in the timetable the person was then.
     private var seen: Date?
+    /// When any position came that is good enough, also one off the way.
+    private var heard: Date?
     private var late: TimeInterval = 0
     private var saidTurns: Set<Double> = []
 
@@ -87,6 +89,7 @@ public struct Guide: Sendable {
         let isRiding = current?.ride != nil
         // In a tunnel, a device only guesses where it is. The timetable knows better
         if trip.mode == .transit, accuracy > 100 { return nil }
+        heard = time
         // A route can cross itself, so look near the last position first
         let window = max(150, speed * 12)
         // The device is within its accuracy two times out of three, and within twice that nearly always
@@ -140,7 +143,7 @@ public struct Guide: Sendable {
         if let ride = waiting(at: time) {
             boarded = ride.step
             progress = measure(at: max(progress.at, trip.steps[ride.step].at))
-            (seen, late) = (time, max(0, time.timeIntervalSince(ride.ride.start)))
+            (seen, heard, late) = (time, time, max(0, time.timeIntervalSince(ride.ride.start)))
             return
         }
         defer { note(time) }
@@ -223,43 +226,63 @@ public struct Guide: Sendable {
     /// Remembers when the last position came, and how late the person was.
     private mutating func note(_ time: Date) {
         guard trip.mode == .transit else { return }
-        seen = time
+        (seen, heard) = (time, time)
         if let ride = waiting(at: time)?.ride ?? current.flatMap({ $0.ride == nil ? next?.ride : nil }) {
             // Whoever is there too late for it takes the next one
             let there = time.addingTimeInterval(waiting(at: time) == nil ? walkLeft : 0)
-            late = max(0, (ride.departures(from: there).first ?? there).timeIntervalSince(ride.start))
+            late = lateness(of: ride, from: there)
         } else if current?.ride != nil { late = max(0, time.timeIntervalSince(trip.time(at: progress.at))) }
     }
 
-    /// When the person should hear about the stop to get off at, by the timetable and how late they are. Nil after that, and
-    /// while no ride is near. So an app can plan the prompt for when the system stops it in a tunnel.
-    public var getOffPrompt: (ride: Ride, time: Date)? {
-        guard trip.mode == .transit, seen != nil, !progress.hasArrived, !progress.isOff, let current else { return nil }
+    /// How late the person takes a ride when they are at its stop from a time on.
+    private func lateness(of ride: Ride, from there: Date) -> TimeInterval { max(0, (ride.departures(from: there).first ?? there).timeIntervalSince(ride.start)) }
+
+    /// The ride that follows another one without a walk through the city between them, with the seconds to get there.
+    private func rideAfter(_ i: Int) -> (step: Int, ride: Ride, walk: TimeInterval)? {
+        let steps = trip.steps
+        if steps.indices.contains(i + 1), let ride = steps[i + 1].ride { return (i + 1, ride, 0) }
+        if steps.indices.contains(i + 2), steps[i + 1].sign == .straight, let ride = steps[i + 2].ride { return (i + 2, ride, steps[i + 1].seconds) }
+        return nil
+    }
+
+    /// When the person should hear about each stop to get off at, by the timetable and how late they are: on this ride and the
+    /// ones right after it. Empty while no ride is near. So an app can plan the prompts for when the system stops it in a tunnel.
+    public var getOffPrompts: [(ride: Ride, time: Date)] {
+        guard trip.mode == .transit, seen != nil, !progress.hasArrived, !progress.isOff, let current else { return [] }
         let isNear = progress.toNext < 300 || (progress.step > 0 && trip.steps[progress.step - 1].ride != nil)
-        let step = current.ride != nil || !isNear ? progress.step : progress.step + 1
-        // With only one stop to go, the prompt comes right after the one to get on
-        guard trip.steps.indices.contains(step), let ride = trip.steps[step].ride, ride.count > 1, !said.contains((step + 1) * 2 + 1) else { return nil }
-        return (ride, ride.stops[ride.count - 1].time.addingTimeInterval(late))
+        var i = current.ride != nil || !isNear ? progress.step : progress.step + 1, late = late, out: [(Ride, Date)] = []
+        while trip.steps.indices.contains(i), let ride = trip.steps[i].ride {
+            // With only one stop to go, the prompt comes right after the one to get on
+            if ride.count > 1, !said.contains((i + 1) * 2 + 1) { out.append((ride, ride.stops[ride.count - 1].time.addingTimeInterval(late))) }
+            guard let after = rideAfter(i) else { break }
+            late = lateness(of: after.ride, from: ride.end.addingTimeInterval(late + after.walk))
+            i = after.step
+        }
+        return out
     }
 
     /// Goes on by the timetable while no position comes, as in a tunnel. Gives what to say, if anything.
     public mutating func tick(_ time: Date = Date()) -> String? {
         cue = nil
-        guard trip.mode == .transit, !progress.hasArrived, progress.stop == nil, let seen, time.timeIntervalSince(seen) > 40, let current else { return nil }
-        // The rides from here on, up to where the person is on a street again
+        guard trip.mode == .transit, !progress.hasArrived, progress.stop == nil, seen != nil, let heard, time.timeIntervalSince(heard) > 40, let current else { return nil }
         var i = progress.step
         if current.ride == nil {
             guard next?.ride != nil, progress.toNext < 300 || (i > 0 && trip.steps[i - 1].ride != nil) else { return nil }
             i += 1
         }
         let first = trip.steps[i]
-        while trip.steps.indices.contains(i + 1) {
-            if trip.steps[i + 1].ride != nil { i += 1 } else if trip.steps.indices.contains(i + 2), trip.steps[i + 1].sign == .straight, trip.steps[i + 2].ride != nil { i += 2 } else { break }
+        var late = late, least = 0.0
+        // Whoever is late on one ride may still get the next one in time, or wait for a later one
+        while let ride = trip.steps[i].ride, let after = rideAfter(i), time >= ride.end.addingTimeInterval(late) {
+            late = lateness(of: after.ride, from: ride.end.addingTimeInterval(late + after.walk))
+            least = trip.steps[i].at + trip.steps[i].meters
+            i = after.step
         }
         let now = time.addingTimeInterval(-late), last = trip.steps[i]
         // Nobody knows if the person is off the last one until a position comes
-        let at = min(trip.meters(at: now), last.at + last.meters - 1)
+        let at = min(max(least, trip.meters(at: now)), last.at + last.meters - 1)
         guard at > progress.at, current.ride != nil || now > first.ride?.start ?? .distantFuture || progress.step > 0 else { return nil }
+        self.late = late
         progress = measure(at: at)
         return speech(speed: 0)
     }

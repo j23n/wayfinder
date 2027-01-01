@@ -7,7 +7,6 @@ import WatchKit
 @MainActor
 final class Taps: NSObject, UNUserNotificationCenterDelegate {
     private static let category = "prompt"
-    private static let planned = "planned"
     private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "taps")
 
     func start() {
@@ -30,12 +29,13 @@ final class Taps: NSObject, UNUserNotificationCenterDelegate {
         add(prompt, as: UUID().uuidString)
     }
 
-    /// Shows a prompt at a time, even when the app doesn't run then. It takes the place of the last one that was planned.
-    func plan(_ prompt: Wrist.Prompt, at time: Date) {
-        add(prompt, as: Self.planned, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, time.timeIntervalSinceNow), repeats: false))
+    /// Shows prompts at their times, even when the app doesn't run then. They take the place of the ones that were planned.
+    func plan(_ prompts: [(prompt: Wrist.Prompt, time: Date)]) {
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        for (prompt, time) in prompts {
+            add(prompt, as: UUID().uuidString, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, time.timeIntervalSinceNow), repeats: false))
+        }
     }
-
-    func unplan() { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.planned]) }
 
     private func add(_ prompt: Wrist.Prompt, as id: String, trigger: UNNotificationTrigger? = nil) {
         let content = UNMutableNotificationContent()

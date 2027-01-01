@@ -188,8 +188,8 @@ final class WatchModel {
     private var saidOff = false
     private var offSince: Date?
     private var ticking: Task<Void, Never>?
-    /// When the system shows the prompt to get off, if the app can't.
-    private var planned: Date?
+    /// When the system shows the prompts to get off, if the app can't.
+    private var planned: [Date] = []
 
     func go(_ trip: Trip, to spot: Wrist.Spot, zone: TimeZone = .current) async {
         let next = Going(guide: Guide(trip, units: units), spot: spot, zone: zone)
@@ -281,17 +281,15 @@ final class WatchModel {
         }
     }
 
-    /// Without a position, the system may stop the app. So it gets the prompt to get off ahead, and shows it unless the app has
-    /// tapped by then.
+    /// Without a position, the system may stop the app. So it gets the prompts to get off ahead, and shows each unless the app
+    /// has tapped by then.
     private func plan() {
-        guard let going, let next = going.guide.getOffPrompt else {
-            if planned != nil { taps.unplan() }
-            planned = nil
-            return
-        }
-        guard planned.map({ abs($0.timeIntervalSince(next.time)) > 15 }) ?? true else { return }
-        planned = next.time
-        taps.plan(Wrist.Prompt(.getOff(next.ride), in: going.guide, to: going.spot.name, zone: going.zone), at: next.time.addingTimeInterval(15))
+        let next = going?.guide.getOffPrompts ?? []
+        guard next.count != planned.count || zip(next, planned).contains(where: { abs($0.time.timeIntervalSince($1)) > 15 }) else { return }
+        planned = next.map(\.time)
+        taps.plan(going.map { going in
+            next.map { (Wrist.Prompt(.getOff($0.ride), in: going.guide, to: going.spot.name, zone: going.zone), $0.time.addingTimeInterval(15)) }
+        } ?? [])
     }
 
     private func tap(_ cue: Guide.Cue, in going: Going) {

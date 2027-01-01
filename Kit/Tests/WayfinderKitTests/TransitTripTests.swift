@@ -166,6 +166,7 @@ import Testing
         #expect(late.map(\.start) == [34, 44, 48, 55].map(at) && late.last?.end == at(63))
         #expect(late.first?.ride?.stops.map(\.time) == [34, 36, 40, 44].map(at) && late.first?.ride?.later == [at(38)])
         #expect(Wrist.Prompt(.getOff(b), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Termini, 9:44. Then change to the A.")
+        #expect(Wrist.Prompt(.getOff(a), in: g, to: "Museum", zone: TimeZone(identifier: "Europe/Rome") ?? .current, now: at(33)).text == "Ottaviano, 9:55")
     }
 
     /// What the watch taps for, and what it says then.
@@ -193,16 +194,16 @@ import Testing
     /// The watch plans the prompt to get off ahead, in case the system stops it in a tunnel.
     @Test func plansThePromptToGetOff() {
         var g = Guide(trip())
-        #expect(g.getOffPrompt == nil)
+        #expect(g.getOffPrompts.isEmpty)
         _ = g.update(east(145), time: at(24))
-        #expect(g.getOffPrompt == nil)
+        #expect(g.getOffPrompts.isEmpty)
         _ = g.update(east(590), time: at(28))
-        #expect(g.getOffPrompt?.ride == b && g.getOffPrompt?.time == at(36))
-        // Too late for this train, so it's the next one, four minutes later
+        #expect(g.getOffPrompts.map(\.ride) == [b, a] && g.getOffPrompts.map(\.time) == [36, 47].map(at))
+        // Too late for this train, so it's the next one, four minutes later. The line A that follows is only three minutes later
         _ = g.update(east(590), time: at(33))
-        #expect(g.getOffPrompt?.time == at(40))
+        #expect(g.getOffPrompts.map(\.time) == [40, 50].map(at))
         _ = g.tick(at(40.1))
-        #expect(g.cue == .getOff(b) && g.getOffPrompt == nil)
+        #expect(g.cue == .getOff(b) && g.getOffPrompts.map(\.ride) == [a])
         _ = g.tick(at(40.2))
         #expect(g.cue == nil)
     }
@@ -233,6 +234,32 @@ import Testing
         #expect(g.moment(at: at(35)) == .ride(b, stops: 3, next: b.stops[1]))
         _ = g.tick(at(40.5))
         guard case .getOff = g.moment(at: at(40.5)) else { Issue.record("not at the last stop"); return }
+    }
+
+    /// A delay on one train isn't one on the next, and no position comes between them.
+    @Test func takesTheRightTrainAfterALateOne() {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(33))
+        for (minutes, step) in [(43.9, 1), (44.5, 2), (47.5, 3), (48.5, 3)] {
+            _ = g.tick(at(minutes))
+            #expect(g.progress.step == step, "\(minutes)")
+        }
+        #expect(g.moment(at: at(48.5)) == .ride(a, stops: 2, next: a.stops[1]))
+        // The next stop is at 50, and not at 51
+        _ = g.tick(at(50.1))
+        #expect(g.cue == .getOff(a))
+    }
+
+    /// On the wrong train, positions come, and the timetable doesn't put the person back on the right one.
+    @Test func staysOffTheWay() {
+        var g = Guide(trip())
+        _ = g.update(east(590), time: at(28))
+        _ = g.update(east(1000), time: at(31))
+        for i in 0 ..< 10 { _ = g.update(east(1500).moved(900, bearing: 0), time: at(32 + Double(i) / 5)) }
+        #expect(g.progress.isOff && g.tick(at(34)) == nil && g.progress.isOff)
+        // Without any position, only the timetable is left
+        _ = g.tick(at(35))
+        #expect(!g.progress.isOff && g.progress.step == 1)
     }
 
     @Test func skipsToTheNextMoment() {
