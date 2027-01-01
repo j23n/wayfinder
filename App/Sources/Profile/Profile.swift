@@ -124,6 +124,7 @@ enum Profile {
         case "places": await places(m)
         case "directions": await directions(m)
         case "far": await far(m)
+        case "mind": await mind(m)
         case "guiding": await guiding(m)
         case "saved": await saved(m)
         case "catalog": await catalog(m)
@@ -312,6 +313,31 @@ enum Profile {
                 await sleep(2)
             }
         }
+    }
+
+    /// Someone looks at a long trip, leaves it again after a second, and then wants a short walk. PROFILE_FAR has the long one.
+    private static func mind(_ m: AppModel) async {
+        let n = (environment["PROFILE_FAR"] ?? "").split(separator: ";").first.map { $0.split(separator: ",").dropFirst().compactMap { Double($0) } } ?? []
+        guard n.count == 4 else { return }
+        func walk(_ name: String) async {
+            m.settings.mode = .walk
+            await phase(name, rest: 1) {
+                m.directions(from: .point(city.from, name: "Start"))
+                m.set(.to, to: .place(.point(city.to, name: "End")))
+                return ["answer_ms": await wait(upTo: 300) { m.ways[.walk].map { $0 != .looking } ?? false }]
+            }
+            _ = await wait(upTo: 300) { TravelMode.allCases.allSatisfy { m.ways[$0].map { $0 != .looking } ?? true } }
+            m.goHome()
+            await sleep(1)
+        }
+        await walk("a walk")
+        m.settings.mode = .car
+        m.directions(from: .point(Coordinate(lat: n[0], lon: n[1]), name: "Start"))
+        m.set(.to, to: .place(.point(Coordinate(lat: n[2], lon: n[3]), name: "End")))
+        await sleep(1)
+        m.goHome()
+        await phase("home after leaving a long trip", rest: 0) { await sleep(5); return [:] }
+        await walk("a walk after leaving a long trip")
     }
 
     /// A preview, which has one made-up position a second, like a real trip.
