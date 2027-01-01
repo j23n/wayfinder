@@ -474,20 +474,26 @@ struct WayBar: View {
             .frame(height: 7)
             .clipShape(.capsule)
             .accessibilityHidden(true)
-            HStack(spacing: 14) {
-                ForEach(WayKind.allCases, id: \.self) { kind in
-                    let meters = trip.ways.filter { $0.value == kind }.reduce(0) { $0 + $1.length }
-                    if meters > 5 {
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2).fill(Color(hex: Theme.wayHex(kind))).frame(width: 9, height: 9)
-                            Text(kind.label)
-                            Text(model.settings.units.distance(meters)).foregroundStyle(Theme.muted)
-                        }
-                        .font(.footnote)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    }
+            // In one row where they fit, and otherwise below each other
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { kinds }.font(.footnote)
+                HStack(spacing: 12) { kinds }.font(.caption)
+                Flow(gap: CGSize(width: 14, height: 4)) { kinds }.font(.footnote)
+            }
+        }
+    }
+
+    private var kinds: some View {
+        ForEach(WayKind.allCases, id: \.self) { kind in
+            let meters = trip.ways.filter { $0.value == kind }.reduce(0) { $0 + $1.length }
+            if meters > 5 {
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(hex: Theme.wayHex(kind))).frame(width: 9, height: 9)
+                    Text(kind.label)
+                    Text(model.settings.units.distance(meters)).foregroundStyle(Theme.muted)
                 }
+                .lineLimit(1)
+                .fixedSize()
             }
         }
     }
