@@ -204,7 +204,8 @@ extension Timetable {
         public var first, last: Date
     }
 
-    private func lines(_ r: OpaquePointer?) -> [TransitLine] {
+    /// The lines with how many trips each has in the whole timetable.
+    private func lines(_ r: OpaquePointer?) -> [(line: TransitLine, runs: Int)] {
         guard let r else { return [] }
         defer { wt_free(r) }
         var list: UnsafePointer<wt_way>?
@@ -215,14 +216,14 @@ extension Timetable {
             }
             let path = UnsafeBufferPointer(start: wt_points(r)?.advanced(by: Int(w.first_point)), count: Int(w.points)).map { Coordinate(lat: $0.lat, lon: $0.lon) }
             // Some operators don't say which streets it takes
-            return TransitLine(id: "t\(w.id.source)-\(w.id.line)", line: Self.line(w.line, w.line_name, w.kind, w.color, w.id),
-                               ways: [.init(stops: stops, path: path.count > 1 ? path : stops.map(\.coordinate))])
+            return (TransitLine(id: "t\(w.id.source)-\(w.id.line)", line: Self.line(w.line, w.line_name, w.kind, w.color, w.id),
+                                ways: [.init(stops: stops, path: path.count > 1 ? path : stops.map(\.coordinate))]), Int(w.runs))
         }
     }
 
     /// A line with its usual ways, one to each of its ends. Those that leave out a few stops, or start on the way, aren't among them.
     public func line(_ key: Journey.Line.Key) -> TransitLine? {
-        let all = lines(wt_ways_of(timetable, wt_line(source: key.source, line: key.line)))
+        let all = lines(wt_ways_of(timetable, wt_line(source: key.source, line: key.line))).map(\.line)
         guard var line = all.first else { return nil }
         line.ways = Self.main(all.flatMap(\.ways))
         return line
@@ -249,9 +250,23 @@ extension Timetable {
 
     /// The lines that stop near a point, each with the way that it takes from there.
     public func lines(near c: Coordinate, within meters: Double = 40) -> [TransitLine] {
+        // The file that has most of a line's trips stands for the others
+        let all = everyLine(near: c, within: meters).sorted { $0.runs > $1.runs }.map(\.line)
+        return all.indices.filter { i in !all[..<i].contains { Self.isSame($0, all[i]) } }.map { all[$0] }.sorted { $0.line.ref.localizedStandardCompare($1.line.ref) == .orderedAscending }
+    }
+
+    private func everyLine(near c: Coordinate, within meters: Double) -> [(line: TransitLine, runs: Int)] {
         let near = stops(around: c, within: meters, limit: 30).map(\.stop)
-        guard !near.isEmpty else { return [] }
-        return lines(wt_ways_at(timetable, near, Int32(near.count))).sorted { $0.line.ref.localizedStandardCompare($1.line.ref) == .orderedAscending }
+        return near.isEmpty ? [] : lines(wt_ways_at(timetable, near, Int32(near.count)))
+    }
+
+    /// Whether two operators' files have the same line, each with its trips on some days, such as Rome's 190F. Two towns' buses
+    /// can have the same number too, but only share a few stops.
+    static func isSame(_ a: TransitLine, _ b: TransitLine) -> Bool {
+        guard let one = a.line.key?.source, let other = b.line.key?.source, one != other, a.line.mode == b.line.mode, !a.line.sign.isEmpty,
+              a.line.sign.caseInsensitiveCompare(b.line.sign) == .orderedSame else { return false }
+        let ways = [a, b].map { $0.ways.flatMap(\.stops).map(\.coordinate) }.sorted { $0.count < $1.count }
+        return 2 * ways[0].count { stop in ways[1].contains { $0.distance(to: stop) < 150 } } > ways[0].count
     }
 
     /// Which of the map's railways a line is. Operators give some lines other names than people do: Rome's metro A is "MEA" in its
@@ -281,7 +296,9 @@ extension Timetable {
         guard line.ways.indices.contains(way), let from = line.ways[way].stops.first?.coordinate, let end = line.ways[way].stops.last?.coordinate else { return nil }
         // A large station's tracks can start far from each other, as in Roma Termini
         let isRailway = line.line.key == nil, reach = line.line.mode == "train" ? 600.0 : 250
-        let keys = line.line.key.map { [$0] } ?? lines(near: from, within: reach).filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
+        // Several files can have the same line
+        let near = everyLine(near: from, within: reach).map(\.line)
+        let keys = line.line.key.map { key in [key] + near.filter { Self.isSame($0, line) }.compactMap(\.line.key) } ?? near.filter { railway(of: $0.line, among: [line]) != nil }.compactMap(\.line.key)
         // The timetable has a station's stops elsewhere than the map. Only where a way starts: a tram's next stop can be as close
         let starts = !isRailway ? [from] : keys.compactMap { key in
             self.line(key)?.ways.compactMap(\.stops.first?.coordinate).filter { $0.distance(to: from) < reach }.min { $0.distance(to: from) < $1.distance(to: from) }

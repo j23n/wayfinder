@@ -211,8 +211,9 @@ private struct Departures: View {
             let timetable = model.library.pack(at: c)?.timetable
             let rails = await Task.detached { railways.lines(at: c, place: id, within: isStation ? 150 : 30) }.value
             lines = rails
-            await model.findLines(at: place)
-            if !isStation { lines += model.stopLines(at: place) }
+            let buses = await model.buses(at: place)
+            guard !Task.isCancelled else { return }
+            lines += buses
             guard let timetable else { return }
             // What has left goes away, also while the page stays open
             repeat {

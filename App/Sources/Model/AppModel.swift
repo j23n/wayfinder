@@ -218,7 +218,6 @@ final class AppModel {
         area = same
         community.forgetAdditions(on: library.packs)
         // A new timetable has other numbers for its lines
-        stopLines = nil
         stack.removeAll { screen in
             switch screen {
             case .line(let line, _): line.map != nil
@@ -315,10 +314,7 @@ final class AppModel {
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
-            // The stops of the lines at a bus stop
-            if !linesHere.isEmpty { out = Set(linesHere.flatMap { $0.ways.flatMap(\.stops) }.map(\.coordinate)).map { MapMark(.point($0), icon: "stops", isPin: false) } }
-            out += additions(besides: p)
-            out += [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
+            out = additions(besides: p) + [store.saved.list(of: p.id).map { MapMark(p, icon: "saved-" + $0.pin.rawValue, name: store.saved.title(of: p)) } ?? MapMark(p, icon: "target")]
         case .addPin: out = additions()
         case .addType, .addPlace: out = additions() + (draft.map { [MapMark(.point($0.at), icon: "target")] } ?? [])
         case .trails, .lines: break
@@ -399,18 +395,11 @@ final class AppModel {
     /// Whether the map has nothing on it that isn't about the way. Along a trail, water and views are.
     var isPlain: Bool { showsWay && trip?.isTrail == false }
 
-    /// Whether the map has one line, or those of one stop, in front of all others.
-    var isFaded: Bool {
-        switch screen {
-        case .line: true
-        case .place: !linesHere.isEmpty
-        default: false
-        }
-    }
+    /// Whether the map has one line in front of all others.
+    var isFaded: Bool { if case .line = screen { true } else { false } }
 
     var lines: [MapLine] {
         if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
-        if case .place = screen, !linesHere.isEmpty { return linesHere.flatMap { $0.path(of: 0) }.map { MapLine(points: $0, color: Theme.busesHex, isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
         var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0)
         // The way back to a trail
@@ -424,10 +413,6 @@ final class AppModel {
             // A station or a stop of the line
             if let stop = line.ways.flatMap(\.stops).first(where: { Place.point($0.coordinate).id == place.id }) { open(stop) } else { open(place) }
         case .home, .place, .layers, .list, .trail, .trails, .lines:
-            if place.kindID == "point", !linesHere.isEmpty {
-                if let stop = library.pack(at: place.coordinate)?.places.stop(near: place.coordinate, within: 60) { open(stop) }
-                return
-            }
             if let trail = knownTrail(place.id) { if screen != .trail(trail) { open(trail) } } else { open(place) }
         default: break
         }
@@ -529,22 +514,11 @@ final class AppModel {
 
     var railways: RailwaySearch { RailwaySearch(library.packs.compactMap(\.railways)) }
 
-    /// The buses at the stop on screen, for the map. Only while the public transport layer is on.
-    private var linesHere: [TransitLine] {
-        guard case .place(let p) = screen, p.id == stopLines?.place, settings.overlays.contains(.transit) else { return [] }
-        return stopLines?.lines ?? []
-    }
-    private var stopLines: (place: String, lines: [TransitLine])?
-
-    /// The buses that findLines found at a stop.
-    func stopLines(at place: Place) -> [TransitLine] { stopLines?.place == place.id ? stopLines?.lines ?? [] : [] }
-
-    /// Finds the buses at a stop for the map.
-    func findLines(at place: Place) async {
-        guard place.kindID == "bus_stop", stopLines?.place != place.id, let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return }
+    /// The buses at a stop.
+    func buses(at place: Place) async -> [TransitLine] {
+        guard place.kindID == "bus_stop", let pack = library.pack(at: place.coordinate), let timetable = pack.timetable else { return [] }
         let c = place.coordinate, id = pack.id
-        let found = await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
-        if !Task.isCancelled { stopLines = (place.id, found) }
+        return await Self.off { timetable.lines(near: c).filter { $0.line.mode == "bus" }.map { $0.from(map: id) } }
     }
 
     /// The person tapped lines on the map: those of the railways by their IDs, and buses by the texts with their numbers. Where

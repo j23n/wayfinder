@@ -96,6 +96,19 @@ struct TransitLineTests {
         }
     }
 
+    @Test func knowsALineThatTwoFilesHave() {
+        func line(_ ref: String, _ source: UInt32, _ way: TransitLine.Way, mode: String = "bus") -> TransitLine {
+            TransitLine(id: "t\(source)", line: .init(ref: ref, name: "", mode: mode, color: "", key: .init(source: source, line: 1)), ways: [way])
+        }
+        let bus = line("190F", 0, way("A", "B", "C", "D"))
+        // Some of its trips end before, or go the other way
+        #expect(Timetable.isSame(bus, line("190f_OP1", 1, way("A", "B", "C"))) && Timetable.isSame(line("190F", 1, way("D", "C", "B", "A")), bus))
+        #expect(!Timetable.isSame(bus, line("190F", 0, way("A", "B"))) && !Timetable.isSame(bus, line("190", 1, way("A", "B"))) && !Timetable.isSame(bus, line("190F", 1, way("A", "B"), mode: "tram")))
+        // Another town's bus only comes to the same station
+        let other = TransitLine.Way(stops: [bus.ways[0].stops[0]] + (1 ... 3).map { .init(name: "\($0)", coordinate: Coordinate(lat: 45, lon: 11 + Double($0) / 100)) })
+        #expect(!Timetable.isSame(bus, line("190F", 1, other)))
+    }
+
     @Test func groupsDeparturesByLineAndEnd() throws {
         let t = try #require(try Packs.bologna.get().timetable), now = date("2027-01-13 09:00")
         let next = t.nextByLine(near: stop, within: 150, after: now, limit: 8)
