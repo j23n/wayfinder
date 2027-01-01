@@ -249,7 +249,7 @@ private struct PackRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(pack.info.name)
-                    Text((pack.info.region.map { $0 + ", " } ?? "") + "\(size(pack.info.bytes)), from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
+                    Text(pack.info.region.map { "\($0), \(size(pack.info.bytes))" } ?? "\(size(pack.info.bytes)), from \(day(pack.info.date, .abbreviated))").font(.subheadline).foregroundStyle(Theme.muted)
                 }
                 Spacer()
                 DeleteButton(info: pack.info, label: "Delete").buttonStyle(.borderless).accessibilityLabel("Delete \(pack.info.title)")

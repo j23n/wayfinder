@@ -31,8 +31,15 @@ final class Library {
 
     func pack(_ id: String) -> Pack? { packs.first { $0.id == id } }
 
-    /// What is on this device of a map or a network, and its folder.
-    func copy(_ id: String) -> (info: PackInfo, folder: URL)? { pack(id).map { ($0.info, $0.folder) } ?? networks.first { $0.id == id }.map { ($0.info, $0.folder) } }
+    /// What is on this device of a map or a network, as the list of maps has it, and its folder.
+    func copy(_ id: String) -> (info: PackInfo, folder: URL)? {
+        if let pack = pack(id) { return (pack.info, pack.folder) }
+        guard let network = networks.first(where: { $0.id == id }) else { return nil }
+        // The list leaves out a network's regions, which would look like an update
+        var info = network.info
+        info.regions = nil
+        return (info, network.folder)
+    }
 
     /// Where a map or a network goes.
     func home(of info: PackInfo) -> URL { info.isNetwork ? roads : added }

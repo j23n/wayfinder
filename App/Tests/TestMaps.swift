@@ -29,7 +29,7 @@ enum TestMaps {
     static func part(_ id: String, _ box: [Double], _ crossings: [Crossing], minutes: Data = Data([0]), in folder: URL) throws -> URL {
         var info = try Pack(folder: self.folder.appending(path: "bologna")).info
         (info.id, info.name, info.bbox, info.crossings) = (id, id.capitalized, box, Crossings(points: crossings, minutes: minutes))
-        return try copy(info, files: ["map.mbtiles", "places.sqlite", "trails.sqlite", "routing.tar", "timetable"], in: folder)
+        return try copy(info, in: folder) { $0 != "manifest.json" }
     }
 
     /// The main roads and trains of a country with some maps. They are Bologna's whole roads and timetable.
@@ -37,13 +37,13 @@ enum TestMaps {
         var info = try Pack(folder: self.folder.appending(path: "bologna")).info
         (info.id, info.name, info.regions) = (id, info.country, regions)
         info.sizes = info.sizes.filter { ["directions", "timetable"].contains($0.key) }
-        return try copy(info, files: ["routing.tar", "timetable"], in: folder)
+        return try copy(info, in: folder) { ["routing.tar", "timetable"].contains($0) }
     }
 
-    private static func copy(_ info: PackInfo, files: [String], in folder: URL) throws -> URL {
+    private static func copy(_ info: PackInfo, in folder: URL, _ isWanted: (String) -> Bool) throws -> URL {
         let source = self.folder.appending(path: "bologna"), place = folder.appending(path: info.id)
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-        for file in files where FileManager.default.fileExists(atPath: source.appending(path: file).path) {
+        for file in try FileManager.default.contentsOfDirectory(atPath: source.path) where isWanted(file) {
             try FileManager.default.copyItem(at: source.appending(path: file), to: place.appending(path: file))
         }
         try JSONEncoder().encode(info).write(to: place.appending(path: "manifest.json"))

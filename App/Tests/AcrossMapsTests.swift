@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import WayfinderKit
@@ -118,7 +119,14 @@ import WayfinderKit
         let there = folder.appending(path: "There")
         let middle = try TestMaps.part("middle", [out.lon, b[1], back.lon, b[3]], [main("west", out), main("east", back)], minutes: Data([0, 3, 3, 0]), in: there)
         let part = try Pack(folder: middle).info, roads = try TestMaps.network("main-roads", of: [part], in: there), list = folder.appending(path: "maps.json")
-        let network = try TestMaps.entry(Network(folder: roads).info, in: roads, web: web), map = try TestMaps.entry(part, in: middle, web: web)
+        var network = try TestMaps.entry(Network(folder: roads).info, in: roads, web: web)
+        // The list doesn't repeat the regions, which are only in the network's own manifest
+        let index = try #require(network.files.firstIndex { $0.path == "manifest.json" }), manifest = try Data(contentsOf: roads.appending(path: "manifest.json"))
+        let hash = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined(), url = web.appending(path: hash)
+        try manifest.write(to: url)
+        network.files[index] = Catalog.File(path: "manifest.json", url: url, download: manifest.count, sha256: hash)
+        network.info.regions = nil
+        let map = try TestMaps.entry(part, in: middle, web: web)
         try JSONEncoder().encode(Catalog(maps: [map], networks: [network])).write(to: list)
 
         let m = AppModel(support: folder, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), location: LocationService(isLive: false), maps: list)
@@ -140,7 +148,7 @@ import WayfinderKit
         let trip = try #require(m.trip)
         #expect(abs(trip.meters - way.meters) < way.meters * 0.05 + 60 && trip.stops.isEmpty)
         // It isn't a map: nothing on screen changes, and the map in the middle can still be downloaded
-        #expect(m.library.networks.map(\.id) == ["main-roads"] && m.library.packs.count == 2 && m.downloads.others == [map] && m.downloads.otherNetworks.isEmpty)
+        #expect(m.library.networks.map(\.id) == ["main-roads"] && m.library.packs.count == 2 && m.downloads.others == [map] && m.downloads.otherNetworks.isEmpty && m.downloads.updates.isEmpty)
         #expect(m.downloads.countries.flatMap(\.here).count == 2 && m.ways[.walk] == .needs([map], without: []))
 
         // It's there the next time too, until it's deleted
