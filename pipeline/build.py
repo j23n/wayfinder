@@ -224,14 +224,17 @@ def build_map(osm, area, out, work, cores):
     trim.trim(out, area["bbox"], area.get("border"))
 
 
-def build_directions(osm, area, out, work, cores):
+def build_directions(osm, area, out, work, cores, hills=True):
+    """Without `hills`, the time on foot and by bike doesn't count them, and no heights are needed."""
     tiles = os.path.join(work, "valhalla")
     shutil.rmtree(tiles, ignore_errors=True)
     os.makedirs(tiles)
-    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--additional-data-elevation", heights(area, work)[0],
-                                        "--mjolnir-concurrency", str(cores)], check=True, capture_output=True, text=True).stdout)
+    config = json.loads(subprocess.run(["valhalla_build_config", "--mjolnir-tile-dir", tiles, "--mjolnir-concurrency", str(cores),
+                                        *(["--additional-data-elevation", heights(area, work)[0]] if hills else [])], check=True, capture_output=True, text=True).stdout)
     config["mjolnir"].pop("tile_extract", None)
     config["mjolnir"].pop("traffic_extract", None)
+    if not hills:
+        config["additional_data"].pop("elevation", None)
     path = os.path.join(work, "valhalla.json")
     json.dump(config, open(path, "w"))
     with open(os.path.join(work, "valhalla.log"), "w") as log:

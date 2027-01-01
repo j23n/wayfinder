@@ -51,11 +51,11 @@ UNLIKE = 0.15  # The same for all files together. Two versions of a timetable di
 
 # The published map
 
-def list_of(source=LIST):
-    """The published maps. None are when there is no list yet."""
+def list_of(source=LIST, kind="maps"):
+    """The published maps, or "networks". None are when there is no list yet."""
     try:
         with urllib.request.urlopen(source) as r:
-            return json.load(r)["maps"]
+            return json.load(r).get(kind, [])
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
@@ -65,10 +65,10 @@ def list_of(source=LIST):
     return []
 
 
-def published(area, folder, cache, source=LIST, only=None):
+def published(area, folder, cache, source=LIST, only=None, kind="maps"):
     """Downloads the published map of an area into a folder. Files that the cache has aren't downloaded again.
     None when the area has no map yet. `only` names the files to get, when not all are needed."""
-    found = [m for m in list_of(source) if m["info"]["id"] == area]
+    found = [m for m in list_of(source, kind) if m["info"]["id"] == area]
     if not found:
         return None
     os.makedirs(cache, exist_ok=True)
