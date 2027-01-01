@@ -190,12 +190,13 @@ struct HomeView: View {
     }
 }
 
-/// Leads to the first map, and shows it arrive.
+/// Offers the first map, for where the person is or what they look at, and shows it arrive.
 private struct FirstMap: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let onTheWay = model.downloads.onTheWay
+        let onTheWay = model.downloads.onTheWay, area = model.areaWithoutMap
+        let isOffered = area.flatMap(model.downloads.map(at:)).map { !onTheWay.contains($0) } ?? false
         VStack(alignment: .leading, spacing: 12) {
             Text("Download a map").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("Streets, search and directions come with the map of an area. After that, they work without a connection.").foregroundStyle(Theme.muted)
@@ -205,7 +206,17 @@ private struct FirstMap: View {
                     DownloadRow(map: map, label: "Download")
                 }
             }
-            if onTheWay.isEmpty { Button("Choose a map") { model.openMaps() }.buttonStyle(BoxButton.main) } else { Button("Choose another map") { model.openMaps() }.buttonStyle(BoxButton()) }
+            if let area, onTheWay.isEmpty || isOffered { MapOffer(at: area, button: .main) } else if onTheWay.isEmpty {
+                if model.waitsForLocation, !model.location.isDenied {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Finding your location").foregroundStyle(Theme.muted)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                } else { Button("Find the map for my location") { Task { await model.findMapHere() } }.buttonStyle(BoxButton.main) }
+                Text("Or move the map to the area you need.").font(.subheadline).foregroundStyle(Theme.muted)
+            }
+            Button(onTheWay.isEmpty ? "Choose a map" : "Choose another map") { model.openMaps() }.buttonStyle(BoxButton())
         }
         .padding(.top, 6)
     }

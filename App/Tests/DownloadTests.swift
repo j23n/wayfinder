@@ -1,3 +1,4 @@
+import CoreLocation
 import CryptoKit
 import Foundation
 import Testing
@@ -9,10 +10,10 @@ import WayfinderKit
     private let folder = URL.temporaryDirectory.appending(path: "downloads-" + UUID().uuidString)
     private var list: URL { folder.appending(path: "maps.json") }
 
-    private func model(hasMaps: Bool = true) throws -> AppModel {
+    private func model(hasMaps: Bool = true, location: LocationService = LocationService()) throws -> AppModel {
         let support = folder.appending(path: "Support")
         if hasMaps { try TestMaps.put(in: support) }
-        return AppModel(support: support, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), maps: list)
+        return AppModel(support: support, defaults: try #require(UserDefaults(suiteName: folder.lastPathComponent)), location: location, maps: list)
     }
 
     /// Offers Bologna's map under another name or date. The files aren't packed, which unpacking lets through.
@@ -92,6 +93,38 @@ import WayfinderKit
         // The place is still open, and now has directions
         #expect(m.screen == .place(town) && m.hasMap(at: town.coordinate) && m.area?.id == "florence")
         #expect(m.downloads.map(at: town.coordinate) == nil)
+    }
+
+    @Test func offersTheMapOfTheAreaOnScreen() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        let m = try model(), area = Coordinate(lat: 43.7698, lon: 11.2556), bologna = try #require(m.library.pack("bologna"))
+        m.look(at: bologna)
+        m.mapStopped(at: bologna.info.start.coordinate, zoom: 14)
+        #expect(m.areaWithoutMap == nil)
+        // From far away, there is still a lot to see
+        m.mapStopped(at: area, zoom: 6)
+        #expect(m.areaWithoutMap == nil)
+        m.mapStopped(at: area, zoom: 9)
+        #expect(m.areaWithoutMap == area && m.downloads.maps == nil)
+        await m.downloads.load()
+        m.downloads.start(try #require(m.downloads.map(at: area)))
+        try await wait(for: m, "florence")
+        // The map stays there, and search is about what's on screen
+        #expect(m.areaWithoutMap == nil && m.area?.id == "florence" && m.origin == area)
+    }
+
+    @Test func findsTheFirstMapForThePerson() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try offer("florence", date: "2026-12-21", box: [11.1, 43.7, 11.4, 43.9])
+        let location = LocationService(isLive: false), m = try model(hasMaps: false, location: location), before = m.camera.id
+        await m.findMapHere()
+        #expect(m.waitsForLocation && m.downloads.maps?.count == 1 && m.camera.id == before)
+        location.received(CLLocation(latitude: 43.7698, longitude: 11.2556))
+        let c = try #require(location.coordinate)
+        #expect(!m.waitsForLocation && m.camera.kind == .go(c, zoom: 8))
+        m.mapStopped(at: c, zoom: 7.9999)
+        #expect(m.areaWithoutMap == c && m.downloads.map(at: c)?.id == "florence")
     }
 
     /// A map can be of several provinces, and then the town is far from where it starts.

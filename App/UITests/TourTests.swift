@@ -1,3 +1,4 @@
+import CoreLocation
 import XCTest
 
 /// Goes through the app the way a person does, and takes a picture of each screen.
@@ -63,6 +64,18 @@ final class TourTests: XCTestCase {
         picture("00-choose-a-map", after: 2)
         tap("Done")
         XCTAssertTrue(app.buttons["Choose a map"].waitForExistence(timeout: 5))
+    }
+
+    /// The app finds the first map for where the person is.
+    @MainActor func testFirstMapForMyLocation() {
+        XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 43.7698, longitude: 11.2556))
+        app.resetAuthorizationStatus(for: .location)
+        start(hasMaps: false)
+        tap("Find the map for my location")
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow While Using App"]
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        XCTAssertTrue(button(startingWith: "Download map Florence").waitForExistence(timeout: 30))
+        picture("00-first-map-here", after: 3)
     }
 
     @MainActor func testSearchSaveAndPlace() {
@@ -465,9 +478,11 @@ final class TourTests: XCTestCase {
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).press(forDuration: 0.05, thenDragTo: map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
         picture("42-north")
         for i in 0 ..< 6 { tap("Zoom in"); picture("43-in-\(i)", after: 1.5) }
-        tap("Get maps")
-        XCTAssertTrue(app.navigationBars["Offline maps"].waitForExistence(timeout: 5))
-        picture("44-get-maps", after: 1)
+        // The page with the maps already got the list, unless there was no connection
+        let offer = button(startingWith: "Download map ")
+        if !offer.waitForExistence(timeout: 10) { tap("Try again") }
+        XCTAssertTrue(offer.waitForExistence(timeout: 20))
+        picture("44-map-of-this-area", after: 1)
     }
 
     @MainActor func testStops() {
