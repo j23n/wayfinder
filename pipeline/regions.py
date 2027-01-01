@@ -11,7 +11,8 @@ place is between two maps.
 
 A map should be about 100 MB to download. A larger region is split into parts, which have its name as their `region`, and
 the app lists them together. Where CoMaps has no smaller borders, `provinces` names a part's provinces by their codes in
-ISO 3166-2. The osmium tool makes the file from a country's: `osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`.
+ISO 3166-2, or Germany's districts as DE- and their official number. The osmium tool makes the file from a country's:
+`osmium tags-filter italy.osm.pbf r/admin_level=6 -o <file>`, and `osmium merge` joins those of more countries.
 """
 import json
 import os
@@ -58,8 +59,9 @@ def provinces(path, codes):
     from shapely import wkb
     found, geometry = {}, osmium.geom.WKBFactory()
     for o in osmium.FileProcessor(path).with_areas().with_filter(osmium.filter.EntityFilter(osmium.osm.AREA)):
-        if o.tags.get("ISO3166-2") in codes:
-            found[o.tags["ISO3166-2"]] = wkb.loads(geometry.create_multipolygon(o), hex=True)
+        code = o.tags.get("ISO3166-2") or "DE-" + o.tags.get("de:amtlicher_gemeindeschluessel", "")
+        if code in codes:
+            found[code] = wkb.loads(geometry.create_multipolygon(o), hex=True)
     if codes - set(found):
         sys.exit(f"{path} has no {', '.join(sorted(codes - set(found)))}")
     return found
@@ -112,8 +114,8 @@ def main():
     features = json.load(open(FILE))["features"]
     borders = [unary_union([read(os.path.join(sys.argv[1], b + ".poly")) for b in f["properties"]["borders"]]) for f in features]
     codes = provinces(sys.argv[2], {c for f in features for c in f["properties"].get("provinces", [])})
-    for name in {f["properties"]["region"] for f in features if "provinces" in f["properties"]}:
-        same = [i for i, f in enumerate(features) if f["properties"].get("region") == name]
+    for whole in {tuple(f["properties"]["borders"]) for f in features if "provinces" in f["properties"]}:
+        same = [i for i, f in enumerate(features) if tuple(f["properties"]["borders"]) == whole]
         pieces = parts(borders[same[0]], [unary_union([codes[c] for c in features[i]["properties"]["provinces"]]) for i in same])
         for i, piece in zip(same, pieces):
             borders[i] = piece
