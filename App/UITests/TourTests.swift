@@ -215,11 +215,19 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 5))
     }
 
+    /// The part of the map that no card or button covers.
+    @MainActor private func mapPicture() -> Data? {
+        guard let all = XCUIScreen.main.screenshot().image.cgImage else { return nil }
+        let part = CGRect(x: 0, y: all.height / 5, width: all.width * 3 / 4, height: all.height / 4)
+        return all.cropping(to: part).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
     /// Opens places on the map. It only moves for the one that the card would cover, and not when a card closes.
     @MainActor func testMapStaysStill() {
         look(at: "Bologna")
         let map = app.windows.firstMatch
         picture("60-map", after: 3)
+        let before = mapPicture()
         for (name, y) in [("free", 0.35), ("covered", 0.86)] {
             map.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: y)).press(forDuration: 0.8)
             XCTAssertTrue(app.buttons["Directions"].waitForExistence(timeout: 5))
@@ -228,6 +236,7 @@ final class TourTests: XCTestCase {
             picture("62-\(name)-page")
             tap("Close")
             picture("63-\(name)-closed")
+            if name == "free" { XCTAssertEqual(mapPicture(), before, "the map moved") } else { XCTAssertNotEqual(mapPicture(), before, "the card covers the place") }
         }
     }
 

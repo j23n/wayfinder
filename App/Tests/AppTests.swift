@@ -674,7 +674,7 @@ import WayfinderKit
         let map = CGRect(x: 0, y: 0, width: 400, height: 800), free = CGRect(x: 0, y: 80, width: 400, height: 500)
         func shift(_ x: Double, _ y: Double) -> CGVector { MapView.Coordinator.shift(CGPoint(x: x, y: y), to: free, in: map) }
         #expect(shift(200, 300) == .zero && shift(5, 90) == .zero && shift(390, 200) == .zero)
-        #expect(shift(200, 700) == CGVector(dx: 0, dy: -144))
+        #expect(shift(200, 700) == CGVector(dx: 0, dy: -168))
         // From below the buttons
         #expect(shift(390, 500) == CGVector(dx: -62, dy: 0))
         #expect(shift(-900, 2000) == CGVector(dx: 1100, dy: -1670))

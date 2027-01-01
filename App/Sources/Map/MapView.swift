@@ -251,7 +251,8 @@ struct MapView: UIViewRepresentable {
         /// How far a point has to move to be seen: not at all in the free part of the map, and to its middle from outside the map.
         static func shift(_ p: CGPoint, to free: CGRect, in map: CGRect) -> CGVector {
             guard map.contains(p) else { return CGVector(dx: free.midX - p.x, dy: free.midY - p.y) }
-            let y = min(p.y, free.maxY - 24)
+            // The map's copyright line is there too, right above the card
+            let y = min(p.y, free.maxY - 48)
             // The map's buttons are on the right, above the card
             let right = y > free.maxY - 220 ? free.maxX - 72 : free.maxX
             return CGVector(dx: min(0, right - p.x), dy: y - p.y)

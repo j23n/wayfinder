@@ -39,7 +39,11 @@ struct PlaceView: View {
                     .buttonStyle(.plain).padding(.top, 14).padding(.bottom, -14).accessibilityLabel("Back to \(from.title)")
             }
             header
-            buttons
+            // Keeps its room while it looks, so that the card doesn't grow under the person's finger
+            if isStop, departures?.lines.isEmpty == false || departures == nil && model.library.pack(at: place.coordinate)?.timetable != nil {
+                SoonestDepartures(next: departures ?? NextDepartures()).frame(height: 24).padding(.top, 10)
+            }
+            buttons.padding(.top, 14)
             if !hasMap { MapOffer(at: place.coordinate).padding(.top, 14) }
         }
         .padding(.bottom, 26)
@@ -52,10 +56,6 @@ struct PlaceView: View {
                 Text([model.store.saved.places[place.id]?.isRenamed == true ? place.title : "", place.name.isEmpty || place.kindID == "point" ? "" : place.kindLabel, place.address].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundStyle(Theme.muted)
                 if let hours = place.openingHours {
                     Text(hours.summary(at: Date(), in: model.zone)).font(.subheadline.weight(.semibold)).foregroundStyle(hours.isOpen(at: Date(), in: model.zone) ? Theme.green : Theme.red)
-                }
-                // Keeps its room while it looks, so that the card doesn't grow under the person's finger
-                if isStop, departures?.lines.isEmpty == false || departures == nil && model.library.pack(at: place.coordinate)?.timetable != nil {
-                    SoonestDepartures(next: departures ?? NextDepartures()).frame(height: 24).padding(.top, 6)
                 }
             }
             Spacer(minLength: 0)
@@ -70,7 +70,6 @@ struct PlaceView: View {
                 .accessibilityLabel("Close")
         }
         .padding(.top, 20)
-        .padding(.bottom, 14)
     }
 
     private var buttons: some View {
