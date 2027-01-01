@@ -220,9 +220,8 @@ struct MapView: UIViewRepresentable {
                 let y = { (lat: Double) in log(tan(.pi / 4 + lat * .pi / 360)) / (2 * .pi) }
                 let zoom = min(log2(width / 512 / max(1e-9, (box.east - box.west) / 360)), log2(height / 512 / max(1e-9, y(box.north) - y(box.south))))
                 go(box.center, zoom: min(maxZoom, zoom), seconds: 0.6, insets: insets)
-            case .ride(let c, let heading, let zoom, let pitch, let seconds):
-                // The person is below the middle, to see more of what's ahead
-                let puck = Self.puck(in: size, insets)
+            case .ride(let c, let heading, let zoom, let pitch, let down, let seconds):
+                let puck = Self.puck(in: size, insets, down: down)
                 let below = 2 * puck.y - size.height
                 let around = UIEdgeInsets(top: max(0, below), left: insets.left, bottom: max(0, -below), right: insets.right)
                 go(c, zoom: zoom, heading: heading, pitch: pitch, seconds: seconds, timing: .linear, insets: around)
@@ -231,8 +230,9 @@ struct MapView: UIViewRepresentable {
         }
 
         /// Where the person is on screen while the map follows them.
-        static func puck(in size: CGSize, _ insets: UIEdgeInsets) -> CGPoint {
-            CGPoint(x: insets.left + (size.width - insets.left - insets.right) / 2, y: insets.top + (size.height - insets.top - insets.bottom) * 0.72)
+        /// - Parameter down: how far down the free part of the map, from 0 to 1.
+        static func puck(in size: CGSize, _ insets: UIEdgeInsets, down: Double) -> CGPoint {
+            CGPoint(x: insets.left + (size.width - insets.left - insets.right) / 2, y: insets.top + (size.height - insets.top - insets.bottom) * down)
         }
 
         func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {

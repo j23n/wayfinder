@@ -307,8 +307,10 @@ final class AppModel {
             }
             if let trip {
                 if guide == nil, let first = trip.path.points.first { out.append(MapMark(.point(first), icon: "start", isPin: false)) }
+                // The person's arrow would cover the name of the stop where they wait, and the banner has it
+                let here: Coordinate? = if case .wait(let ride) = guide?.moment(at: clock) { ride.stops.first?.coordinate } else { nil }
                 // Where there is no room for all names, the first ones stay
-                for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.name, isPin: false)) } }
+                for step in trip.steps { for s in [step.stops.first, step.stops.last].compactMap({ $0 }) { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "stop", name: s.coordinate == here ? "" : s.name, isPin: false)) } }
                 for s in guide?.current?.stops.dropFirst().dropLast() ?? [] { out.append(MapMark(.point(s.coordinate, name: s.name), icon: "between", name: s.name, isPin: false)) }
             }
         }
@@ -1526,11 +1528,16 @@ final class AppModel {
         }
     }
 
-    /// Points the map where the person goes.
+    /// On a bus or train, nobody steers, and the whole of what's around matters more than what's ahead.
+    var isNorthUp: Bool { guide?.current?.line != nil }
+    /// How far down the free part of the map the person is. Below the middle, more of what's ahead is on it.
+    var puckDown: Double { isNorthUp ? 0.5 : 0.72 }
+
+    /// Points the map where the person goes. Positions after the end don't move it, but the last step there does.
     private func ride(after seconds: Double) {
-        guard follows, let g = guide, !g.progress.hasArrived else { return }
+        guard follows, let g = guide, !g.progress.hasArrived || seconds < 1 else { return }
         let p = g.progress, mode = g.trip.mode
-        let isRiding = g.current?.line != nil, isWaiting = if case .wait = g.moment(at: clock) { true } else { false }
+        let isRiding = isNorthUp, isWaiting = if case .wait = g.moment(at: clock) { true } else { false }
         // The map takes a second to get there, and by then the person is further
         let ahead = seconds >= 1 ? max(0, min(60, p.at - lastAt)) : 0
         let at = min(g.trip.path.length, p.at + ahead)
@@ -1538,7 +1545,7 @@ final class AppModel {
         if p.isOff, let c = location.coordinate { (center, heading) = (c, location.fix.map(\.course).flatMap { $0 >= 0 ? $0 : nil } ?? p.heading) } else { (center, heading) = (g.trip.path.point(at: at), g.trip.path.bearing(at: at, over: mode == .car ? 25 : 12)) }
         let isNear = p.toNext < (mode == .car ? 160 : 60)
         let zoom = isWaiting ? 16 : isRiding ? 14.5 : g.trip.isTrail ? 16.3 : mode == .car ? (isNear ? 17.2 : speed > 20 ? 15.6 : 16.4) : mode == .bike ? (isNear ? 17.6 : 17) : 17.8
-        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, seconds: seconds))
+        move(.ride(center, heading: isRiding ? 0 : heading, zoom: zoom, pitch: mode == .car ? 45 : 0, down: puckDown, seconds: seconds))
     }
 
     private func runPreview() {

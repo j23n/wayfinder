@@ -22,8 +22,8 @@ struct RootView: View {
                     .ignoresSafeArea()
                     .accessibilityLabel("Map")
                 if model.follows, model.guide != nil {
-                    Puck(isTilted: model.guide?.trip.mode == .car)
-                        .position(MapView.Coordinator.puck(in: full, insets))
+                    Puck(isTilted: model.guide?.trip.mode == .car, heading: model.isNorthUp ? model.guide?.progress.heading ?? 0 : 0)
+                        .position(MapView.Coordinator.puck(in: full, insets, down: model.puckDown))
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
                 }
@@ -77,7 +77,7 @@ struct RootView: View {
         case .bar: 70
         case .button: 126
         case .small:
-            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else { model.guide?.trip.ways.isEmpty == false ? 142 : 128 }
+            if let guide = model.guide, guide.progress.stop != nil || guide.progress.hasArrived { 98 } else if model.guide?.trip.mode == .transit { 112 } else { model.guide?.trip.ways.isEmpty == false ? 142 : 128 }
         // The ways by public transport may be more than fit, and the route needs its place on the map too
         case .middle: model.screen == .directions ? min(model.headHeight, total * (model.settings.mode == .transit ? 0.7 : 0.8)) - below : nil
         case .large: nil
@@ -213,11 +213,14 @@ private struct NoMapBar: View {
 /// The person on their way.
 private struct Puck: View {
     let isTilted: Bool
+    /// Which way they go on a map that doesn't turn with them.
+    let heading: Double
 
     var body: some View {
         Image(systemName: "location.north.fill")
             .font(.system(size: 24, weight: .bold))
             .foregroundStyle(Theme.location)
+            .rotationEffect(.degrees(heading))
             .frame(width: 46, height: 46)
             .background(.white, in: .circle)
             .rotation3DEffect(.degrees(isTilted ? 40 : 0), axis: (1, 0, 0))
