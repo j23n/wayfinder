@@ -58,7 +58,10 @@ final class WatchModel {
     var isActive = false {
         didSet {
             guard isActive != oldValue else { return }
-            if isActive { taps.clear() } else if going == nil { position.stop() }
+            if isActive {
+                taps.clear()
+                position.goOn()
+            } else if going == nil { position.stop() }
         }
     }
 

@@ -13,6 +13,8 @@ final class Position: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     /// Whether it uses the watch's own position.
     @ObservationIgnored private let isLive: Bool
+    /// How many wait for a position.
+    @ObservationIgnored private var finding = 0
 
     init(isLive: Bool = true) {
         self.isLive = isLive
@@ -29,6 +31,9 @@ final class Position: NSObject, CLLocationManagerDelegate {
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() { manager.startUpdatingHeading() }
     }
+
+    /// The screen is on again. The system's own question for the location also covers the app for a moment.
+    func goOn() { if finding > 0 { start() } }
 
     func stop() {
         manager.stopUpdatingLocation()
@@ -49,15 +54,19 @@ final class Position: NSObject, CLLocationManagerDelegate {
 
     /// Waits for a position that is good enough to start from. Nil when none comes.
     func find() async -> Coordinate? {
+        finding += 1
+        defer { finding -= 1 }
         start()
-        // The last one may be from where the person was an hour ago
         for i in 0 ..< 40 where !isDenied {
-            if let fix, !isLive || fix.timestamp.timeIntervalSinceNow > -30, fix.horizontalAccuracy < (i < 16 ? 50 : 200) { return coordinate }
+            if let fix, isFresh, fix.horizontalAccuracy < (i < 16 ? 50 : 200) { return coordinate }
             try? await Task.sleep(for: .milliseconds(500))
             if Task.isCancelled { return nil }
         }
-        return isDenied ? nil : coordinate
+        return isDenied || !isFresh ? nil : coordinate
     }
+
+    /// The last position may be from where the person was an hour ago.
+    private var isFresh: Bool { fix.map { !isLive || $0.timestamp.timeIntervalSinceNow > -30 } ?? false }
 
     func received(_ location: CLLocation) {
         guard location.horizontalAccuracy >= 0 else { return }
