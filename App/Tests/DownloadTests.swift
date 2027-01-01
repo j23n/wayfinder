@@ -141,6 +141,7 @@ import WayfinderKit
 
         // The next try only needs the damaged file
         try offer("bologna", date: "2027-01-21")
+        await m.downloads.load()
         m.downloads.start(try #require(m.downloads.maps?.first))
         try await wait(for: m, "bologna")
         #expect(m.downloads.states.isEmpty && m.library.pack("bologna")?.info.date == "2027-01-21")
