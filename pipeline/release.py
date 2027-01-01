@@ -333,8 +333,9 @@ class Run:
         problems, notes = check.check(new, there, self.tool, self.today, expected, transit.like(self.at("split", name)))
         if whole:
             info = self.read(f"maps/{name}/manifest.json", None)
-            # Maps from other days may differ, because a road was built, and those that this run builds again had other neighbors
-            others = {m["info"]["id"]: m["info"] for m in (self.lists["maps"] if self.lists else self.listed) if m["info"]["date"] == info["date"] and m["info"]["id"] not in self.again}
+            # Maps from other days may differ, because a road was built, and those that this run builds again had other neighbors.
+            # A region that is gone stays on the list until all others of its country are there
+            others = {m["info"]["id"]: m["info"] for m in (self.lists["maps"] if self.lists else self.listed) if m["info"]["date"] == info["date"] and m["info"]["id"] in self.known - self.again}
             with self.lock:  # The later one of two neighbors finds the other one here
                 self.borders[name] = info
                 others |= self.borders
@@ -527,6 +528,7 @@ class Run:
                 best[m["info"]["id"]] = m["info"]
         oldest = (self.today - datetime.timedelta(days=OLD)).isoformat()
         borders = {r["id"]: r["border"] for r in [*regions.load(), *chosen]}
+        self.known = set(borders)
 
         def fits(info, r):
             """Whether a map still has its region's border, and its roads lead into the regions that are behind it now. One may
