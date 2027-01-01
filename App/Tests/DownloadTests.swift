@@ -94,6 +94,19 @@ import WayfinderKit
         #expect(m.downloads.map(at: town.coordinate) == nil)
     }
 
+    /// A map can be of several provinces, and then the town is far from where it starts.
+    @Test func searchesInTheTownThatWasOpen() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let m = try model(), pack = try #require(m.library.pack("bologna")), c = pack.info.start.coordinate.moved(6000, bearing: 250)
+        m.look(at: try #require(m.library.pack("gordes")))
+        m.open(Place(id: "node/1", name: "Casalecchio di Reno", kind: "place:town", coordinate: c))
+        m.back()
+        #expect(m.area?.id == "bologna" && m.origin == c)
+        // A shop isn't where the next search is about
+        m.open(Place(id: "node/2", name: "Zarri", kind: "pharmacy", coordinate: pack.info.start.coordinate))
+        #expect(m.origin == c)
+    }
+
     /// Directions to places without a map look again once it's there.
     @Test func offersTheMapThatATripNeeds() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }

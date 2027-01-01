@@ -107,7 +107,9 @@ It works in `.build/release`, and needs about 40 GB there. At its end it deletes
 
 A long trip goes through regions whose maps the person may not have. So each country has one more download, with its motorways, trunk and primary roads, its ferries and all its trains. Italy's is about 37 MB. With it, a long drive needs only the maps where it starts and ends, and a train may change anywhere in between.
 
-It's a folder like a map's, with `routing.tar`, `timetable/` and a `manifest.json`. The manifest's `regions` are the manifests of the country's maps, without their sizes and timetables, so that the app can plan a drive without the list of maps. The roads have no heights, because only cars use them. Lines on the map may be about 30 m off, which is fine for a train.
+It's a folder like a map's, with `routing.tar`, `timetable/` and a `manifest.json`. The manifest's `regions` are the manifests of the country's maps, without their sizes and timetables, so that the app can plan a drive without the list of maps. Small roads are only there around the ports of car ferries. The roads have no heights, because only cars use them. Lines on the map may be about 30 m off, which is fine for a train.
+
+A country can have one before it has maps, for trips through it: `release.py --networks Austria` makes it, and finds where the regions' roads meet by itself. In `maps.json` it has the `regions` that have no map, so the app can offer it for a trip that leads through them.
 
 The roads are made again with a country's maps, and the trains whenever an operator has a new file. It's held back when more than a quarter of the test drives between its regions' largest towns have no way, when there are no trains, or when the roads changed in size as a map's may not.
 
@@ -181,7 +183,7 @@ The app frames the area of each map and grays out the world around it. For that,
 
 `make publish` puts every map in `TestMaps` and `Maps` where the app downloads them: the files of releases on GitHub. Each country has one, such as `maps-italy`, because GitHub takes up to 1,000 files in one. The release called [`maps`](https://github.com/j23n/wayfinder/releases/tag/maps) has the list. `pipeline/publish.py rome` does one. It needs [`gh`](https://cli.github.com), signed in. `--to <folder>` tries it without GitHub, and `--from <folder>` takes the maps from another folder. Only one run at a time publishes.
 
-- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without their `regions`. Older apps don't read it.
+- `maps.json` is the list that the app reads. It has each map's manifest and its files, with their address, size and SHA-256. Its `networks` has the same for the countries' networks, but without the `regions` that have a map. Older apps don't read it.
 - Every file is packed with gzip and named by its SHA-256. The timetable's folder is one tar file, which the list marks with `isFolder`. One that didn't change is neither uploaded nor downloaded again, so an update with only a new timetable is small.
 - A map stays in the list in its older formats, for apps that can't read the new one. Files that the list no longer names are deleted after 30 days.
 - The app takes each file in parts of 16 MB, and after a break only asks for the missing ones.

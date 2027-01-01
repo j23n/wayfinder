@@ -37,7 +37,12 @@ public struct Catalog: Codable, Hashable, Sendable {
         }
 
         /// Whether it should replace a map on the device: its data or only its timetables are newer.
-        public func isNewer(than other: PackInfo) -> Bool { info != other && !other.isNewer(than: info) }
+        public func isNewer(than other: PackInfo) -> Bool {
+            // A network's regions are in its own manifest, and the list only has those without a map
+            var (new, old) = (info, other)
+            (new.regions, old.regions) = (nil, nil)
+            return new != old && !old.isNewer(than: new)
+        }
 
         /// Names become folders and files, so they can't lead anywhere else.
         var isSafe: Bool {
@@ -143,8 +148,9 @@ public struct MapCountry: Hashable, Sendable, Identifiable {
     public init(name: String, here: [PackInfo] = [], others: [Catalog.Map] = []) { (self.name, self.here, self.others) = (name, here, others) }
 
     /// The countries of all these maps, by name.
-    public static func all(here: [PackInfo], others: [Catalog.Map]) -> [MapCountry] {
-        var countries: [String: MapCountry] = [:]
+    /// - Parameter more: countries that are there also without a map, because they have a network.
+    public static func all(here: [PackInfo], others: [Catalog.Map], more: [String] = []) -> [MapCountry] {
+        var countries = Dictionary(more.map { ($0, MapCountry(name: $0)) }) { a, _ in a }
         for info in here { countries[info.country, default: MapCountry(name: info.country)].here.append(info) }
         for map in others { countries[map.info.country, default: MapCountry(name: map.info.country)].others.append(map) }
         let isBefore = { (a: String, b: String) in a.localizedStandardCompare(b) == .orderedAscending }
