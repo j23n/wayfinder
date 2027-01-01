@@ -51,6 +51,10 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(Directions.request(from: c, to: c, mode: .car, options: o).contains(#""use_highways":0"#))
         #expect(Directions.request(from: c, to: c, mode: .walk, options: o).contains(#""step_penalty":3600"#))
         #expect(Directions.request(from: c, to: c, mode: .bike, options: o, heading: 90).contains(#""heading":90"#))
+        // A crossing stays on its road, also where that soon ends. An end of the trip doesn't have to
+        let end = Coordinate(lat: 2, lon: 2)
+        #expect(!Directions.timesRequest(from: [c], to: [end], mode: .car).contains("reach") && !Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [c, end]).contains("reach"))
+        #expect(Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""sources":[{"lat":\(c.lat),"lon":\(c.lon),"minimum_reachability":0}]"#) || Directions.timesRequest(from: [c], to: [end], mode: .car, trip: [end]).contains(#""minimum_reachability":0}],"targets""#))
     }
 }
 

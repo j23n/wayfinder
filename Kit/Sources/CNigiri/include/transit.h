@@ -41,11 +41,28 @@ void wt_close(wt_timetable* _Nonnull);
 /// Stops with at least one line, the closest first.
 int32_t wt_stops_near(const wt_timetable* _Nonnull, double lat, double lon, double meters, wt_place* _Nonnull out, int32_t limit);
 
+/// The stops from which the timetable lets someone walk to a stop, with the minutes it takes. The stop itself comes first.
+int32_t wt_walks_to(const wt_timetable* _Nonnull, uint32_t stop, wt_walk* _Nonnull out, int32_t limit);
+
 /// The best journeys that leave between two times: none of them leaves later, arrives earlier and changes less often than another.
 /// Looks past `to`, up to `latest`, until there are as many as wanted.
 /// - Parameter on_foot: minutes for walking the whole way. A journey that is no faster isn't in the result. With 0, there is no such limit.
 wt_result* _Nullable wt_search(const wt_timetable* _Nonnull, const wt_walk* _Nonnull starts, int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count,
                                int64_t from, int64_t to, int64_t latest, int32_t wanted, int32_t on_foot);
+
+/// The journeys that leave last and arrive by a time, after at most some minutes.
+wt_result* _Nullable wt_search_back(const wt_timetable* _Nonnull, const wt_walk* _Nonnull starts, int32_t starts_count, const wt_walk* _Nonnull ends,
+                                    int32_t ends_count, int64_t by, int32_t minutes);
+
+/// The journeys in the last of several maps' timetables that arrive first, for someone who leaves at a time and gets to its stops
+/// with those before it. Stops of two timetables within `meters` of each other are the same, and changing there takes `change` minutes.
+/// Each journey in the result starts with a walk to its first stop that takes as long as getting there does.
+/// - Parameters:
+///   - times: when they leave, for each timetable. They may be some weeks apart, when one has ended.
+///   - starts: stops of the first timetable. `ends` has some of the last one.
+///   - hours: how long getting to the stop may take. The whole journey may take twice as long.
+wt_result* _Nullable wt_search_over(const wt_timetable* _Nonnull const* _Nonnull timetables, const int64_t* _Nonnull times, int32_t count, const wt_walk* _Nonnull starts,
+                                    int32_t starts_count, const wt_walk* _Nonnull ends, int32_t ends_count, double meters, int32_t change, int32_t hours);
 wt_result* _Nullable wt_departures(const wt_timetable* _Nonnull, const uint32_t* _Nonnull stops, int32_t stops_count, int64_t from, int64_t to, int32_t limit);
 
 int32_t wt_journeys(const wt_result* _Nonnull, const wt_journey* _Nullable * _Nonnull);

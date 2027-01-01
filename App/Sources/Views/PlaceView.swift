@@ -137,7 +137,7 @@ struct MapOffer: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(text).foregroundStyle(Theme.muted)
             if let map = downloads.map(at: place.coordinate) {
-                Text(map.info.name).font(.headline)
+                Text(map.info.title).font(.headline)
                 DownloadRow(map: map, label: "Download map").buttonStyle(BoxButton())
                 note
             } else if downloads.maps != nil {

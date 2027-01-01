@@ -230,8 +230,9 @@ def called(name):
     return re.sub(r"^(NULL|None)$|_#\d+$", "", name or "")
 
 
-def split(path, name, regions, out, today):
-    """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one."""
+def split(path, name, regions, out, today, only=None, bend=BEND):
+    """Writes out/<region>/<name>.zip and, beside it, what `choose` needs. Returns the regions that got one. `only` leaves
+    out everything but a kind, such as "train". `bend` is how far, in degrees, a line's way may be off."""
     import numpy as np
     import shapely
     from array import array
@@ -277,7 +278,9 @@ def split(path, name, regions, out, today):
     service = lambda r: f"{kinds[r[b]]}:{r[c]}" if kinds.get(r[b]) in apart else r[c]
     modes = {r["route_id"]: MODES.get(basic(int(r.get("route_type") or 3)), 0) for r in t.dicts("routes.txt")}
     routes = {r["route_id"]: (r.get("agency_id", ""), called(r.get("route_short_name")) or called(r.get("route_long_name"))) for r in t.dicts("routes.txt")
-              if not 1100 <= int(r.get("route_type") or 3) < 1200}  # Not planes
+              if not 1100 <= int(r.get("route_type") or 3) < 1200 and only in (None, NAMES[modes[r["route_id"]]])}  # Not planes
+    if not routes:
+        return []
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
     trips = {r[a]: (r[b], service(r)) for r in rows if on.get(service(r)) and r[b] in routes}
@@ -407,7 +410,7 @@ def split(path, name, regions, out, today):
                         shapes[r[shape]] = shapes.get(r[shape], 0) | 1 << k
         for f in files.values():
             f.close()
-        write_shapes(t, shapes, work)
+        write_shapes(t, shapes, work, bend)
         agencies = {r.get("agency_id", ""): r for r in t.dicts("agency.txt")}
         zone = next((r["agency_timezone"] for r in agencies.values() if r.get("agency_timezone")), regions[used[0]]["timezone"])
         for k in used:
@@ -459,7 +462,8 @@ def split(path, name, regions, out, today):
     return [regions[k]["id"] for k in used]
 
 
-def write_shapes(t, shapes, work):
+def write_shapes(t, shapes, work, bend=BEND):
+    """Writes each way once, and makes the trips whose way is another's twin use that one."""
     import numpy as np
     import shapely
     from array import array
@@ -475,19 +479,35 @@ def write_shapes(t, shapes, work):
     writers = {k: csv.writer(f, lineterminator="\n") for k, f in files.items()}
     for w in writers.values():
         w.writerow(["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence", "shape_dist_traveled"][:5 if along is not None else 4])
+    first, twins = {}, {}
     for name, flat in points.items():
         p = np.array(flat).reshape(-1, 4)
         p = p[np.argsort(p[:, 0], kind="stable")]
         if len(p) > 2:
-            p = shapely.get_coordinates(shapely.simplify(shapely.linestrings(p[:, 1:]), BEND, preserve_topology=False), include_z=True)
+            p = shapely.get_coordinates(shapely.simplify(shapely.linestrings(p[:, 1:]), bend, preserve_topology=False), include_z=True)
         else:
             p = p[:, 1:]
+        twin = first.setdefault((shapes[name], p.round(6).tobytes()), name)
+        if twin != name:
+            twins[name] = twin
+            continue
         lines = [[name, f"{y:.6f}", f"{x:.6f}", i] + ([("" if d != d else f"{d:.10g}")] if along is not None else []) for i, (x, y, d) in enumerate(p.tolist())]
         for k, w in writers.items():
             if shapes[name] >> k & 1:
                 w.writerows(lines)
     for f in files.values():
         f.close()
+    for f in work.values() if twins else ():
+        path = os.path.join(f, "trips.txt")
+        with open(path, encoding="utf-8", newline="") as old, open(path + ".new", "w", encoding="utf-8", newline="") as new:
+            rows, w = csv.reader(old), csv.writer(new, lineterminator="\n")
+            head = next(rows)
+            at = head.index("shape_id")
+            w.writerow(head)
+            for row in rows:
+                row[at] = twins.get(row[at], row[at])
+                w.writerow(row)
+        os.replace(path + ".new", path)
 
 
 def per_day(services, on):

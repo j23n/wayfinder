@@ -29,7 +29,7 @@ TODAY = datetime.date(2026, 12, 31)  # A Thursday
 
 def region(name, west, east, **more):
     border = MultiPolygon([box(west, 0, east, 1)])
-    return {"id": name, "name": name.title(), "country": "Italy", "timezone": "Europe/Rome", "extracts": ["europe/italy"], "border": border, "bbox": list(border.bounds), **more}
+    return {"id": name, "name": name.title(), "country": "Italy", "timezone": "Europe/Rome", "start": {"name": name.title(), "lat": 0.5, "lon": (west + east) / 2}, "extracts": ["europe/italy"], "border": border, "bbox": list(border.bounds), **more}
 
 
 WEST, EAST = region("west", 0, 1), region("east", 1, 2)
@@ -406,6 +406,7 @@ class Release(Case):
     def setUp(self):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.trails = "1", set(), [], "2026-12-30", ["trails.sqlite"]
+        self.crossings = True
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
@@ -423,7 +424,8 @@ class Release(Case):
             open(os.path.join(folder, part), "w").write(name + self.date)
         path = os.path.join(folder, "manifest.json")
         date = json.load(open(path))["date"] if only else self.date
-        info = {"format": build.FORMAT, "id": name, "name": r["name"], "country": "Italy", "bbox": r["bbox"], "border": build.lines(r["border"]), "date": date, "timetables": [], "timetables_from": "2026-12-31",
+        info = {"format": build.FORMAT, "id": name, "name": r["name"], "country": "Italy", "bbox": r["bbox"], "border": build.lines(r["border"]), "date": date, "timetables": [], "timetables_from": "2026-12-31", "start": r["start"],
+                **({"crossings": {"points": [], "minutes": ""}} if self.crossings else {}),
                 "sizes": {part: build.size(os.path.join(folder, file)) for part, file in check.FILES.items() if os.path.exists(os.path.join(folder, file))}}
         json.dump(info, open(path, "w"))
         return type("Done", (), {"returncode": 0})
@@ -585,6 +587,54 @@ class Release(Case):
         self.run_it(anyway=["west", "east"])
         self.trails, self.bad = ["trails.sqlite"], set()
         self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
+
+    def test_maps_without_crossings_are_built_again(self):
+        self.crossings = False
+        self.run_it()
+        self.crossings = True
+        self.assertEqual((self.run_it(), self.run_it()), (["east", "west"], []))
+
+    def test_makes_a_countrys_network_from_all_its_maps(self):
+        made, wrong = [], []
+
+        def make(country, osm, feeds, maps, out, old, work, cores, today):
+            made.append("roads" if osm else "trains")
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(os.path.join(out, "timetable"))
+            open(os.path.join(out, "timetable", "tt.bin"), "w").write(self.version)
+            if osm:
+                open(os.path.join(out, "routing.tar"), "w").write(open(osm[0]).read())
+            else:
+                shutil.copy(os.path.join(old, "routing.tar"), out)
+            json.dump({"format": build.FORMAT, "id": country["id"], "name": country["name"], "country": country["country"], "date": self.date, "timetables": [], "regions": maps,
+                       "sizes": {part: build.size(os.path.join(out, check.FILES[part])) for part in ("directions", "timetable")}}, open(os.path.join(out, "manifest.json"), "w"))
+
+        def cut(run, wanted):
+            for x in {x for r in wanted for x in r["extracts"]}:
+                open(run.main(x), "w").write(self.date)
+
+        for module, name, other in ((release.Run, "cut", cut), (release.regions, "load", lambda: [WEST, EAST]), (release.network, "make", make), (release.network, "problems", lambda new, old: list(wrong)),
+                                    (release.Run, "timetables", lambda run, chosen: {n: [{"path": "bus.zip", "version": self.version, "expected": []}] for n in ("west", "east", "network-italy")})):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, other)
+        there = lambda: check.list_of("file://" + self.at("web", "maps.json"), "networks")
+        self.bad = {"west"}  # Without one of the maps, there is no network
+        self.run_it()
+        self.assertEqual((made, there()), ([], []))
+        self.bad = set()
+        self.run_it()
+        self.assertEqual((made, [m["info"]["id"] for m in there()], "regions" in there()[0]["info"], sorted(self.web())), (["roads"], ["network-italy"], False, ["east", "west"]))
+        self.run_it()
+        self.assertEqual(made, ["roads"])
+        self.version = "2"
+        self.run_it()
+        self.assertEqual(made, ["roads", "trains"])
+        self.date, wrong = "2026-12-31", ["it's bad"]
+        before = there()
+        self.run_it(maps=True)
+        self.assertEqual((made, there() == before, self.run.counts["held back"]), (["roads", "trains", "roads"], True, ["Italy's network"]))
+        self.run_it(anyway=["network-italy"])
+        self.assertEqual((made, there() == before), (["roads", "trains", "roads"], False))
 
 
 if __name__ == "__main__":

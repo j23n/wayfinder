@@ -186,12 +186,15 @@ def checked(areas, found, source):
 
 
 def publish(folders, place, say=print):
-    """Puts maps up, and then the list. A folder may lack files of the published map that didn't change."""
-    maps = place.read_list()["maps"]
+    """Puts maps and countries' networks up, and then the list. A folder may lack files of the published map that didn't change."""
+    lists = {"maps": [], "networks": [], **place.read_list()}
     with tempfile.TemporaryDirectory() as work:
         packed = os.path.join(work, "file.gz")
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
+            kind = "networks" if "regions" in info else "maps"
+            maps = lists[kind]
+            info.pop("regions", None)  # The list has the country's maps already
             # Apps that can't read this format keep the last map in an older one
             same = lambda m: (m["info"]["id"], m["info"]["format"]) == (info["id"], info["format"])
             files, new, store = {f["path"]: f for m in maps if same(m) for f in m["files"]}, 0, place.of(info["country"])
@@ -210,13 +213,13 @@ def publish(folders, place, say=print):
             files = {name: f for name, f in files.items() if name in wanted}
             if len(files) != len(wanted):
                 raise RuntimeError(f"{info['id']} has no {', '.join(sorted(wanted - set(files)))}")
-            maps = [m for m in maps if not same(m)] + [{"info": info, "files": [files[name] for name in sorted(files)]}]
+            lists[kind] = [m for m in maps if not same(m)] + [{"info": info, "files": [files[name] for name in sorted(files)]}]
             say(f"{info['name']}: {sum(f['download'] for f in files.values()) / 1e6:.0f} MB to download, {new / 1e6:.0f} MB of it new")
         path = os.path.join(work, LIST)
         with open(path, "w") as f:
-            json.dump({"maps": sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"]))}, f, ensure_ascii=False, separators=(",", ":"))
+            json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
-    place.clean({f["sha256"] + ".gz" for m in maps for f in m["files"]})
+    place.clean({f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]})
 
 
 def main():
