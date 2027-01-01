@@ -136,7 +136,8 @@ import WayfinderKit
         format.scale = 1
         let drawn = try #require(UIGraphicsImageRenderer(size: size, format: format).image { UIColor.red.setFill(); $0.fill(CGRect(origin: .zero, size: size)) }.cgImage)
         // The camera's pixels lie on their side when the iPhone is held upright
-        let small = try #require(UIImage(data: try #require(await Pictures.reduced(UIImage(cgImage: drawn, scale: 1, orientation: .right)))))
+        let data = try #require(await Pictures.reduced(UIImage(cgImage: drawn, scale: 1, orientation: .right)))
+        let small = try #require(UIImage(data: data))
         #expect(small.size == CGSize(width: 500, height: 1000) && small.imageOrientation == .up)
     }
 

@@ -292,7 +292,8 @@ struct ReviewView: View {
         .scrollClipDisabled()
     }
 
-    private func tile(_ symbol: String) -> some View {
+    /// Not tied to the main actor, because the label of `PhotosPicker` isn't either.
+    private nonisolated func tile(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.title3).foregroundStyle(Theme.ink).frame(width: 68, height: 68).background(Theme.soft, in: .rect(cornerRadius: 12))
     }
 
