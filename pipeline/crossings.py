@@ -20,7 +20,7 @@ import os
 ROADS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "track", "cycleway", "path", "ferry"]
 SAME = {"motorway_link": "motorway", "trunk_link": "trunk", "primary_link": "primary", "secondary_link": "secondary", "tertiary_link": "tertiary", "road": "unclassified",
         "footway": "path", "pedestrian": "path", "bridleway": "path", "steps": "path"}
-MAIN = 3  # The first ones, where long drives go
+MAIN = {"motorway", "trunk", "primary", "ferry"}  # Where long drives go
 BOTH, OUT, IN = 0, 1, 2  # Which way a car may cross
 
 
@@ -137,5 +137,5 @@ def save(points, places):
 
 def summary(points, tar):
     """The part of the manifest: the main roads' points, and the minutes between them."""
-    points = [p for p in points if p[1] < MAIN]
+    points = [p for p in points if ROADS[p[1]] in MAIN]
     return {"points": points, "minutes": base64.b64encode(minutes(tar, points)).decode()}

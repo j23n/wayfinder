@@ -33,6 +33,9 @@ public struct Crossing: Codable, Hashable, Sendable {
 
     static let ferry = 12
 
+    /// Whether it's in the manifests, with its minutes, and in a country's network (`Network`).
+    var isMain: Bool { road <= 2 || road == Self.ferry }
+
     /// Whether someone may go along such a road.
     func allows(_ mode: TravelMode) -> Bool {
         switch mode {
@@ -74,15 +77,17 @@ public struct Itinerary: Hashable, Sendable {
         public var map: String
         public var from: Coordinate
         public var to: Coordinate
+        /// The ID of the country's network that leads there, because the map isn't on the device.
+        public var network: String?
     }
 
     public var pieces: [Piece]
     public var seconds: TimeInterval
 
-    /// The IDs of the maps that it goes through, each once.
+    /// The IDs of the maps that it goes through, each once. Without those that a network stands in for.
     public var maps: [String] {
         var seen: Set<String> = []
-        return pieces.map(\.map).filter { seen.insert($0).inserted }
+        return pieces.filter { $0.network == nil }.map(\.map).filter { seen.insert($0).inserted }
     }
 }
 
@@ -113,6 +118,8 @@ public final class Itineraries {
     private let infos: [String: PackInfo]
     /// The maps on the device, where `times` can ask.
     private let here: Set<String>
+    /// The network that has a map's main roads, by the map's ID.
+    private let networks: [String: String]
     private let crossings: [String: [Crossing]]
     private let from: Coordinate
     private let to: Coordinate
@@ -123,15 +130,19 @@ public final class Itineraries {
 
     /// - Parameters:
     ///   - packs: the maps on the device.
+    ///   - networks: countries' main roads on the device. A long drive needs no other maps than those of its ends then.
     ///   - others: maps that could be downloaded.
-    public convenience init(from: Coordinate, to: Coordinate, mode: TravelMode, packs: [Pack], others: [PackInfo] = [], times: @escaping Times) {
-        self.init(from: from, to: to, mode: mode, here: packs.map(\.info), crossings: Dictionary(packs.map { ($0.id, $0.places.crossings()) }) { a, _ in a }, others: others, times: times)
+    public convenience init(from: Coordinate, to: Coordinate, mode: TravelMode, packs: [Pack], networks: [Network] = [], others: [PackInfo] = [], times: @escaping Times) {
+        self.init(from: from, to: to, mode: mode, here: packs.map(\.info), crossings: Dictionary(packs.map { ($0.id, $0.places.crossings()) }) { a, _ in a },
+                  networks: networks.map(\.info), others: others, times: times)
     }
 
-    init(from: Coordinate, to: Coordinate, mode: TravelMode, here: [PackInfo], crossings: [String: [Crossing]], others: [PackInfo], times: @escaping Times) {
+    init(from: Coordinate, to: Coordinate, mode: TravelMode, here: [PackInfo], crossings: [String: [Crossing]], networks: [PackInfo] = [], others: [PackInfo], times: @escaping Times) {
         (self.from, self.to, self.mode, self.times) = (from, to, mode, times)
         self.here = Set(here.map(\.id))
-        infos = Dictionary((here + others).map { ($0.id, $0) }) { a, _ in a }
+        let covered = networks.flatMap { n in (n.regions ?? []).map { ($0, n.id) } }
+        self.networks = mode == .car ? Dictionary(covered.map { ($0.0.id, $0.1) }) { a, _ in a } : [:]
+        infos = Dictionary((here + others + covered.map(\.0)).map { ($0.id, $0) }) { a, _ in a }
         var all = infos.compactMapValues { $0.crossings?.points }
         for (id, more) in crossings where !more.isEmpty { all[id] = more }
         self.crossings = all
@@ -139,16 +150,22 @@ public final class Itineraries {
 
     /// The fastest way. When it needs maps that aren't on the device, and one without them is there too, that comes second.
     public func find() throws -> [Itinerary] {
-        let best = try search { _ in true }
-        guard let best, !best.maps.allSatisfy(here.contains) else { return best.map { [$0] } ?? [] }
-        guard let own = try search(here.contains) else { return [best] }
+        guard let best = try search(onlyHere: false) else { return [] }
+        if best.pieces.allSatisfy({ here.contains($0.map) || $0.network != nil }) { return [best] }
+        guard let own = try search(onlyHere: true) else { return [best] }
         // Nobody wants to download a map to save a minute
         return own.seconds < best.seconds * 1.05 + 120 ? [own] : [best, own]
     }
 
-    private func search(_ isAllowed: (String) -> Bool) throws -> Itinerary? {
+    /// The network for a piece in a map that isn't on the device. It has only the main roads.
+    private func network(in map: String, from a: Spot, to b: Spot) -> String? {
+        guard !here.contains(map), a != .start, b != .end, gates[a.gate].crossing.isMain, gates[b.gate].crossing.isMain else { return nil }
+        return networks[map]
+    }
+
+    private func search(onlyHere: Bool) throws -> Itinerary? {
         // A map on the device comes first, where two have a place
-        func home(_ p: Coordinate) -> [String] { infos.values.filter { isAllowed($0.id) && $0.contains(p) }.sorted { (here.contains($0.id) ? 0 : 1, $0.id) < (here.contains($1.id) ? 0 : 1, $1.id) }.prefix(1).map(\.id) }
+        func home(_ p: Coordinate) -> [String] { infos.values.filter { (!onlyHere || here.contains($0.id)) && $0.contains(p) }.sorted { (here.contains($0.id) ? 0 : 1, $0.id) < (here.contains($1.id) ? 0 : 1, $1.id) }.prefix(1).map(\.id) }
         guard let first = home(from).first, let last = home(to).first else { return nil }
         var best: [Spot: TimeInterval] = [.start: 0], before: [Spot: Spot] = [:], done: Set<Spot> = [], open: [Spot: TimeInterval] = [.start: 0]
         while let (spot, _) = open.min(by: { $0.value < $1.value }) {
@@ -159,7 +176,7 @@ public final class Itineraries {
             let map = spot == .start ? first : gates[spot.gate].to
             guard let sofar = best[spot] else { continue }
             for (next, seconds) in try ways(in: map, first: first, last: last)[spot] ?? [:] where !done.contains(next) {
-                if next != .end, !isAllowed(gates[next.gate].to) { continue }
+                if onlyHere, !here.contains(map), network(in: map, from: spot, to: next) == nil { continue }
                 let total = sofar + seconds
                 if total < best[next] ?? .infinity {
                     (best[next], before[next]) = (total, spot)
@@ -170,7 +187,8 @@ public final class Itineraries {
         guard let seconds = best[.end] else { return nil }
         var pieces: [Itinerary.Piece] = [], at = Spot.end
         while let a = before[at] {
-            pieces.append(Itinerary.Piece(map: a == .start ? first : gates[a.gate].to, from: point(a), to: point(at)))
+            let map = a == .start ? first : gates[a.gate].to
+            pieces.append(Itinerary.Piece(map: map, from: point(a), to: point(at), network: network(in: map, from: a, to: at)))
             at = a
         }
         return Itinerary(pieces: pieces.reversed(), seconds: seconds)
@@ -214,13 +232,13 @@ public final class Itineraries {
                 guard !other || rank < otherRank else { continue }
                 let near = all.filter { $0.allows(mode) }.compactMap { c -> (Crossing, Double)? in
                     let x = from.distance(to: c.coordinate), y = c.coordinate.distance(to: to)
-                    return x + y > longest || c.road > 2 && min(x, y) > close ? nil : (c, x + y)
+                    return x + y > longest || !c.isMain && min(x, y) > close ? nil : (c, x + y)
                 }.sorted { ($0.1, $0.0.road) < ($1.1, $1.0.road) }
                 // Of the small roads, some that are not all in one place
                 let apart = min(2000, max(100, direct / 100))
-                var used = [near.filter { mode == .car && $0.0.road <= 2 }.map(\.0), [], []]
+                var used = [near.filter { mode == .car && $0.0.isMain }.map(\.0), [], []]
                 for (c, _) in near {
-                    let group = mode == .car && c.road <= 2 ? 0 : c.road <= 5 || c.road == Crossing.ferry ? 1 : 2
+                    let group = mode == .car && c.isMain ? 0 : c.road <= 5 || c.road == Crossing.ferry ? 1 : 2
                     if group > 0, used[group].count < 16, !used[group].contains(where: { $0.way == c.way && $0.coordinate.distance(to: c.coordinate) < apart }) { used[group].append(c) }
                 }
                 for c in used.joined() {

@@ -4,6 +4,8 @@ import Foundation
 /// The list of maps that can be downloaded. pipeline/publish.py writes it.
 public struct Catalog: Codable, Hashable, Sendable {
     public var maps: [Map]
+    /// Countries' main roads and trains (`Network`).
+    public var networks: [Map] = []
 
     /// One file of a map. It's compressed with gzip on the way.
     public struct File: Codable, Hashable, Sendable {
@@ -44,7 +46,7 @@ public struct Catalog: Codable, Hashable, Sendable {
         }
     }
 
-    public init(maps: [Map]) { self.maps = maps }
+    public init(maps: [Map], networks: [Map] = []) { (self.maps, self.networks) = (maps, networks) }
 
     /// The maps that this version of the app can read. The list may hold a map in several formats, for older apps.
     public init(json: Data, format: Int = Pack.format) throws {
@@ -52,13 +54,17 @@ public struct Catalog: Codable, Hashable, Sendable {
             let map: Map?
             init(from decoder: Decoder) throws { map = try? Map(from: decoder) }
         }
-        struct List: Decodable { let maps: [Entry] }
-        var best: [String: Map] = [:]
-        for map in try JSONDecoder().decode(List.self, from: json).maps.compactMap(\.map) where map.isSafe && map.info.format <= format {
-            if let other = best[map.id], !map.isNewer(than: other.info) { continue }
-            best[map.id] = map
+        struct List: Decodable { let maps: [Entry], networks: [Entry]? }
+        func newest(_ all: [Entry]) -> [Map] {
+            var best: [String: Map] = [:]
+            for map in all.compactMap(\.map) where map.isSafe && map.info.format <= format {
+                if let other = best[map.id], !map.isNewer(than: other.info) { continue }
+                best[map.id] = map
+            }
+            return best.values.sorted { ($0.info.country, $0.info.name) < ($1.info.country, $1.info.name) }
         }
-        maps = best.values.sorted { ($0.info.country, $0.info.name) < ($1.info.country, $1.info.name) }
+        let list = try JSONDecoder().decode(List.self, from: json)
+        (maps, networks) = (newest(list.maps), newest(list.networks ?? []))
     }
 }
 

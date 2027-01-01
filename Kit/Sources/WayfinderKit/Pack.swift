@@ -28,9 +28,11 @@ public struct PackInfo: Codable, Hashable, Sendable, Identifiable {
     public var timetablesFrom: String?
     /// Where main roads go on in the next maps. Older maps don't say.
     public var crossings: Crossings?
+    /// The maps in a country. Only a `Network` has them.
+    public var regions: [PackInfo]?
 
     enum CodingKeys: String, CodingKey {
-        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from", crossings
+        case format, id, name, country, bbox, border, start, timezone, date, sizes, timetables, timetablesFrom = "timetables_from", crossings, regions
     }
 
     public var box: Box { Box(west: bbox[0], south: bbox[1], east: bbox[2], north: bbox[3]) }
@@ -92,6 +94,17 @@ public final class Pack: Sendable, Identifiable {
     public var directionsFile: URL { folder.appendingPathComponent("routing.tar") }
 
     public init(folder: URL) throws {
+        info = try Self.info(in: folder)
+        self.folder = folder
+        do {
+            tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
+            places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
+        } catch { throw Problem.damaged("\(error)") }
+        timetable = Self.timetable(info, in: folder)
+    }
+
+    /// The manifest in a folder, once all files that it names are whole.
+    static func info(in folder: URL) throws -> PackInfo {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
               let head = try? JSONDecoder().decode([String: Lenient].self, from: data), let format = head["format"]?.int else { throw Problem.notAMap }
         guard format <= Self.format else { throw Problem.needsNewerApp }
@@ -100,13 +113,11 @@ public final class Pack: Sendable, Identifiable {
             guard let file = Self.files[part] else { continue }
             guard Self.bytes(folder.appendingPathComponent(file)) == size else { throw Problem.damaged(file) }
         }
-        self.info = info
-        self.folder = folder
-        do {
-            tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
-            places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
-        } catch { throw Problem.damaged("\(error)") }
-        timetable = info.sizes["timetable"] == nil ? nil
+        return info
+    }
+
+    static func timetable(_ info: PackInfo, in folder: URL) -> Timetable? {
+        info.sizes["timetable"] == nil ? nil
             : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
     }
 
@@ -136,6 +147,24 @@ public final class Pack: Sendable, Identifiable {
         let north = lat(Double(y)), south = lat(Double(y + 1))
         let b = info.box
         return west < b.east && east > b.west && south < b.north && north > b.south
+    }
+}
+
+/// A country's main roads and its trains, for long trips through regions whose maps aren't on the device. Its streets, its buses
+/// and its places are only in those maps.
+public final class Network: Sendable, Identifiable {
+    public let info: PackInfo
+    public let folder: URL
+    public let timetable: Timetable?
+
+    public var id: String { info.id }
+    public var directionsFile: URL { folder.appendingPathComponent("routing.tar") }
+
+    public init(folder: URL) throws {
+        info = try Pack.info(in: folder)
+        guard info.regions != nil else { throw Pack.Problem.notAMap }
+        self.folder = folder
+        timetable = Pack.timetable(info, in: folder)
     }
 }
 

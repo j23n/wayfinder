@@ -33,6 +33,13 @@ public struct Timetables: Sendable {
         return [first] + between + [last]
     }
 
+    /// - Parameter networks: countries' trains, for when no single one goes from the first map to the last.
+    public init?(_ packs: [Pack], networks: [Network] = []) {
+        guard let last = packs.last?.timetable, packs.count > 1 else { return nil }
+        let countries = Set(packs.map(\.info.country))
+        self.init(packs.dropLast().compactMap(\.timetable) + networks.filter { countries.contains($0.info.country) }.compactMap(\.timetable) + [last])
+    }
+
     /// The next journeys that leave at a time or later, the first to arrive first. They are those of the next day in the week
     /// after it when none leaves within a day.
     /// - Parameters:

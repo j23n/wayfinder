@@ -76,6 +76,22 @@ import Testing
         #expect(close.map(\.maps) == [["west", "north", "east"]])
     }
 
+    @Test func drivesOnANetwork() throws {
+        // Only the ends' maps are there. The country's main roads lead through the middle
+        let main = cross("middle", 0, 45.5, 11), small = cross("middle", 6, 45.52, 11), other = cross("middle", 1, 45.5, 12)
+        let middle = info("middle", 11, points: [cross("west", 0, 45.5, 11), cross("east", 1, 45.5, 12)], minutes: [0, 50, 50, 0])
+        var country = info("italy", 10)
+        country.regions = [middle]
+        let end = Coordinate(lat: 45.5, lon: 12.1), crossings = ["west": [main, small], "east": [other]], maps = [info("west", 10), info("east", 12)]
+        let found = try Itineraries(from: start, to: end, mode: .car, here: maps, crossings: crossings, networks: [country], others: [], times: straight(20)).find()
+        #expect(found.count == 1 && found.first?.maps == ["west", "east"])
+        #expect(found.first?.pieces.map(\.network) == [nil, "italy", nil] && found.first?.pieces[1].map == "middle")
+        // It has no streets for an end in the middle, and none for a bike
+        let inside = Coordinate(lat: 45.5, lon: 11.5)
+        #expect(try Itineraries(from: start, to: inside, mode: .car, here: maps, crossings: crossings, networks: [country], others: [], times: straight(20)).find().first?.maps == ["west", "middle"])
+        #expect(try Itineraries(from: start, to: end, mode: .bike, here: maps, crossings: crossings, networks: [country], others: [], times: straight(4)).find().first?.maps == ["west", "middle", "east"])
+    }
+
     @Test func readsTheManifest() throws {
         let json = #"{"points":[["umbria",0,1,42.5,12.1],["umbria",2,0,42.6,12.2]],"minutes":"/wX//w=="}"#
         let c = try JSONDecoder().decode(Crossings.self, from: Data(json.utf8))
