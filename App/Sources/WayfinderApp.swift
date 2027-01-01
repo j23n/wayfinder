@@ -24,7 +24,10 @@ struct WayfinderApp: App {
                 .preferredColorScheme(.light)
                 .tint(Theme.accent)
                 .task { await model.sync.start() }
-                .onChange(of: phase, initial: true) { model.sync.setActive(phase == .active) }
+                .onChange(of: phase, initial: true) {
+                    model.sync.setActive(phase == .active)
+                    model.downloads.setActive(phase == .active)
+                }
         }
     }
 }
