@@ -365,6 +365,12 @@ BOOK = re.compile(r"\b(?:ISBN|ISSN|OCLC|DOI|JSTOR)\b|https?://|\bdoi:", re.I)
 ELSEWHERE = re.compile(r"(?:https?:)?//(?![\w.-]+\.(?:wikipedia|wikidata|wikimedia|wiktionary)\.org/)")
 
 
+def is_list(section):
+    """Whether a section has no paragraphs. English articles about German places have their books under "Literature", which is
+    about a town's writers elsewhere."""
+    return all(x.get("type") != "paragraph" and is_list(x) for x in section.get("has_parts") or [] if x.get("type") != "list_item")
+
+
 def is_sources(section):
     """Whether a section mostly lists web pages and books, whatever its heading and its language. A text about a museum that
     also has a link to its page isn't one: a source is a book's number, or a link that is a good part of the line."""
@@ -411,7 +417,7 @@ def text_of(article, lang):
         kind, inside = node.get("type"), node.get("has_parts") or []
         if kind == "section":
             name = tidy(node.get("name"), lang)
-            if name.lower() in SKIP or name.lower() != "abstract" and is_sources(node):
+            if name.lower() in SKIP or name.lower() == "literature" and is_list(node) or name.lower() != "abstract" and is_sources(node):
                 return
             if name and name.lower() != "abstract":
                 out.append({"h" if depth == 0 else "s": name})
