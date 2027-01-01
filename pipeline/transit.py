@@ -49,7 +49,6 @@ REPEAT = 60  # Days that a file has to last. One that ends before gets its last 
 DOUBLE = 0.95  # Of a file's departures that are in others too. Of what is left, versions.py finds the lines that are there twice
 SECOND = "_nap-"  # In the names of files that aren't from Transitous
 LACKING = 0.2  # Of a region's stops. With more than that without a timetable on a day, it needs another source
-SUNDAY = 0.4  # The same for a Sunday, when fewer buses go everywhere
 APART = 1_000_000  # More seconds than any day has, so that no departure is like one on another day
 MODES = {0: 1, 1: 2, 7: 3, 2: 4, 4: 5}
 NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numbers. A bus is also anything else
@@ -613,10 +612,10 @@ def lacking(folder, spots, second=True):
 
 
 def worst(parts):
-    """The day that is furthest above its limit, and the part of the stops without a timetable then. None when the timetables are enough."""
-    limits = [LACKING] * 6 + [SUNDAY]
-    day = max(range(7), key=lambda d: parts[d] / limits[d])
-    return (day, parts[day]) if parts[day] > limits[day] else None
+    """The day with the most stops without a timetable, and their part. None when the timetables are enough.
+    Sunday doesn't count, because many buses don't run then."""
+    day = max(range(6), key=lambda d: parts[d])
+    return (day, parts[day]) if parts[day] > LACKING else None
 
 
 def alive(folder, say=lambda text: None, second=True):

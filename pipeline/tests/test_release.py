@@ -396,9 +396,8 @@ class Files(Case):
             self.assertEqual((len(notes), run.poor, run.alone), (1 + len(poor), poor, {"West": alone}), notes)
 
     def test_looks_at_each_day(self):
-        self.assertIsNone(transit.worst([0.2] * 6 + [0.4]))
+        self.assertIsNone(transit.worst([0.2] * 6 + [0.6]))  # Many buses don't run on a Sunday
         self.assertEqual(transit.worst([0.1, 0.1, 0.8, 0.1, 0.1, 0.3, 0.5]), (2, 0.8))
-        self.assertEqual(transit.worst([0.1] * 6 + [0.5]), (6, 0.5))
 
 
 class Release(Case):
