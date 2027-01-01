@@ -21,6 +21,15 @@ import WayfinderKit
         }
     }
 
+    @Test func findsTheNextDepartures() async throws {
+        let m = try model(), here = Coordinate(lat: 44.49381, lon: 11.34293)
+        let airport = Wrist.Spot(id: "a", name: "Airport", symbol: "airplane", group: "transport", coordinate: Coordinate(lat: 44.52953, lon: 11.29338), note: "")
+        guard case .departures(let next) = await m.answer(.way(to: airport, from: here, mode: .transit, heading: nil)) else { Issue.record("no departures"); return }
+        let leaves = next.trips.compactMap(\.leave)
+        #expect(!leaves.isEmpty && leaves.count <= 6 && leaves == leaves.sorted() && next.zone == "Europe/Rome")
+        #expect(next.trips.allSatisfy { $0.mode == .transit && !$0.rides.isEmpty && $0.parts.contains { $0.ride != nil } })
+    }
+
     @Test func saysWhenThereIsNoMap() async throws {
         let m = try model(), here = try #require(m.library.pack("bologna")).info.start.coordinate
         let sea = Wrist.Spot(id: "p", name: "Sea", symbol: "mappin", group: "other", coordinate: here.moved(100_000, bearing: 90), note: "")

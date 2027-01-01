@@ -155,6 +155,61 @@ import Testing
         guard case .walk = g.moment(at: at(59)) else { Issue.record("no last walk"); return }
     }
 
+    /// What the watch taps for, and what it says then.
+    @Test func tapsToGetOnAndOff() throws {
+        var g = Guide(trip()), cues: [String] = [], prompts: [Wrist.Prompt] = []
+        let rome = try #require(TimeZone(identifier: "Europe/Rome"))
+        for (meters, minutes) in [(145.0, 24.0), (190, 24.5), (210, 25), (590, 28), (700, 31), (2000, 33), (3700, 37), (4820, 41), (4895, 43), (5500, 46), (6100, 48), (8100, 54), (8600, 60)] {
+            _ = g.update(east(meters), time: at(minutes))
+            guard let cue = g.cue else { continue }
+            prompts.append(Wrist.Prompt(cue, in: g, to: "Museum", zone: rome, now: at(minutes)))
+            switch cue {
+            case .turn(let step): cues.append(step.text)
+            case .getOn(let ride): cues.append("on " + ride.line.sign)
+            case .getOff(let ride): cues.append("off " + ride.line.sign)
+            case .arrived: cues.append("arrived")
+            }
+        }
+        #expect(cues == ["Turn right onto Via Nova", "on B", "off B", "on A", "off A", "arrived"])
+        #expect(prompts.map(\.title) == ["Turn right now", "Take the B", "Get off at the next stop", "Take the A", "Get off at the next stop", "You have arrived"])
+        // Whoever is there too late gets the time of the next one
+        #expect(Wrist.Prompt(.getOn(b), in: g, to: "Museum", zone: rome, now: at(33)).text == "towards Rebibbia, at 9:34")
+        #expect(prompts[1].text == "towards Rebibbia, at 9:30" && prompts[2].text == "Termini, 9:40. Then change to the A." && prompts[4].text == "Ottaviano, 9:52")
+    }
+
+    /// The watch plans the prompt to get off ahead, in case the system stops it in a tunnel.
+    @Test func plansThePromptToGetOff() {
+        var g = Guide(trip())
+        #expect(g.getOffPrompt == nil)
+        _ = g.update(east(145), time: at(24))
+        #expect(g.getOffPrompt == nil)
+        _ = g.update(east(590), time: at(28))
+        #expect(g.getOffPrompt?.ride == b && g.getOffPrompt?.time == at(36))
+        // Too late for this train, so it's the next one, four minutes later
+        _ = g.update(east(590), time: at(33))
+        #expect(g.getOffPrompt?.time == at(40))
+        _ = g.tick(at(40.1))
+        #expect(g.cue == .getOff(b) && g.getOffPrompt == nil)
+        _ = g.tick(at(40.2))
+        #expect(g.cue == nil)
+    }
+
+    @Test func sendsTheNextDeparturesToTheWatch() async throws {
+        let all = [44.0, 24, 34, 64, 54, 74, 14].map { trip(leave: $0 - 2) }
+        let sent = Wrist.Departures(all, zone: "Europe/Rome", ended: "2027-01-01")
+        #expect(sent.trips.compactMap(\.leave) == [12, 22, 32, 42, 52, 62].map(at))
+        var box = Wrist.Outbox(size: 2000)
+        let spot = Wrist.Spot(id: "n1", name: "Museum", symbol: "", group: "", coordinate: east(8600), note: "")
+        let answer = try await Wrist.ask(.way(to: spot, from: home, mode: .transit, heading: nil)) { data in
+            if case .more(let id, let i) = try Wrist.read(Wrist.Question.self, from: data) { return try #require(box.piece(i, of: id)) }
+            return try box.add(.departures(sent))
+        }
+        guard case .departures(let got) = answer else { Issue.record("no departures"); return }
+        // A path is rounded to a few centimeters on the way
+        #expect(got.trips.map(\.steps) == sent.trips.map(\.steps) && got.trips.map(\.leave) == sent.trips.map(\.leave))
+        #expect(got.zone == "Europe/Rome" && got.ended == "2027-01-01")
+    }
+
     /// Whoever comes too late takes the next train, and the stops follow that one.
     @Test func takesTheNextTrain() {
         var g = Guide(trip())

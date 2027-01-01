@@ -7,6 +7,7 @@ import WatchKit
 @MainActor
 final class Taps: NSObject, UNUserNotificationCenterDelegate {
     private static let category = "prompt"
+    private static let planned = "planned"
     private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder.watch", category: "taps")
 
     func start() {
@@ -26,12 +27,23 @@ final class Taps: NSObject, UNUserNotificationCenterDelegate {
     /// old notification without a tap.
     func notify(_ prompt: Wrist.Prompt) {
         clear()
+        add(prompt, as: UUID().uuidString)
+    }
+
+    /// Shows a prompt at a time, even when the app doesn't run then. It takes the place of the last one that was planned.
+    func plan(_ prompt: Wrist.Prompt, at time: Date) {
+        add(prompt, as: Self.planned, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, time.timeIntervalSinceNow), repeats: false))
+    }
+
+    func unplan() { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.planned]) }
+
+    private func add(_ prompt: Wrist.Prompt, as id: String, trigger: UNNotificationTrigger? = nil) {
         let content = UNMutableNotificationContent()
         (content.title, content.body) = (prompt.title, prompt.text)
         content.sound = .default
         content.categoryIdentifier = Self.category
         content.interruptionLevel = .timeSensitive
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { error in
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) { error in
             if let error { Self.log.error("No notification: \(error.localizedDescription, privacy: .public)") }
         }
     }

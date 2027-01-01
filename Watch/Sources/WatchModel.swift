@@ -9,6 +9,7 @@ final class WatchModel {
     enum Page: Hashable {
         case results(String)
         case ways(Wrist.Spot)
+        case departures(Wrist.Spot)
     }
 
     /// What came of a question to the iPhone.
@@ -24,9 +25,19 @@ final class WatchModel {
     struct Going {
         var guide: Guide
         let spot: Wrist.Spot
+        /// For the times by public transport, which are those of the place.
+        var zone = TimeZone.current
     }
 
-    static let modes: [TravelMode] = [.walk, .bike, .car]
+    /// What the iPhone found for one way to travel. By public transport, it's the next trips.
+    struct Way {
+        var trips: [Trip]
+        var zone = TimeZone.current
+        /// The last day of a timetable that has ended.
+        var ended: String?
+    }
+
+    static let modes: [TravelMode] = [.transit, .walk, .bike, .car]
 
     let position: Position
     private let taps = Taps()
@@ -102,7 +113,7 @@ final class WatchModel {
             results = switch answer {
             case .spots(let all): .here(all)
             case .problem(let problem): .problem(problem)
-            case .way: .problem(.broken)
+            case .way, .departures: .problem(.broken)
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -112,7 +123,7 @@ final class WatchModel {
 
     // MARK: Ways
 
-    private(set) var ways: [TravelMode: Found<Trip>] = [:]
+    private(set) var ways: [TravelMode: Found<Way>] = [:]
 
     /// The iPhone finds one after another, and each shows as soon as it's there. The bike is last, because a long ride through
     /// several maps takes the longest to find.
@@ -122,7 +133,7 @@ final class WatchModel {
             if !Task.isCancelled { for mode in Self.modes { ways[mode] = .noPosition } }
             return
         }
-        for mode in [TravelMode.walk, .car, .bike] {
+        for mode in [TravelMode.walk, .transit, .car, .bike] {
             let found = await way(to: spot, from: here, mode: mode, heading: nil)
             guard !Task.isCancelled else { return }
             ways[mode] = found
@@ -134,10 +145,18 @@ final class WatchModel {
         }
     }
 
-    private func way(to spot: Wrist.Spot, from here: Coordinate, mode: TravelMode, heading: Double?) async -> Found<Trip> {
+    /// Looks again for public transport, for when the trips on screen have left.
+    func findDepartures(to spot: Wrist.Spot) async {
+        ways[.transit] = .looking
+        guard let here = await position.find() else { ways[.transit] = .noPosition; return }
+        ways[.transit] = await way(to: spot, from: here, mode: .transit, heading: nil)
+    }
+
+    private func way(to spot: Wrist.Spot, from here: Coordinate, mode: TravelMode, heading: Double?) async -> Found<Way> {
         do {
             return switch try await ask(.way(to: spot, from: here, mode: mode, heading: heading)) {
-            case .way(let trip): .here(trip)
+            case .way(let trip): .here(Way(trips: [trip]))
+            case .departures(let next): next.trips.isEmpty ? .problem(.noWay) : .here(Way(trips: next.trips, zone: TimeZone(identifier: next.zone) ?? .current, ended: next.ended))
             case .problem(let problem): .problem(problem)
             case .spots: .problem(.broken)
             }
@@ -157,9 +176,12 @@ final class WatchModel {
     private(set) var isAskingAgain = false
     private var askedAgainAt: Date?
     private var saidOff = false
+    private var ticking: Task<Void, Never>?
+    /// When the system shows the prompt to get off, if the app can't.
+    private var planned: Date?
 
-    func go(_ trip: Trip, to spot: Wrist.Spot) async {
-        let next = Going(guide: Guide(trip, units: units), spot: spot)
+    func go(_ trip: Trip, to spot: Wrist.Spot, zone: TimeZone = .current) async {
+        let next = Going(guide: Guide(trip, units: units), spot: spot, zone: zone)
         // Once. Whoever says "Not now" can still turn notifications on in the watch's settings
         if !defaults.bool(forKey: "askedForNotifications"), await taps.canAsk() { waiting = next } else { begin(next) }
     }
@@ -178,10 +200,12 @@ final class WatchModel {
         position.start()
         position.setGuiding(next.guide.trip.mode)
         going = next
+        if next.guide.trip.mode == .transit { keepTime() }
     }
 
     func end() {
         going = nil
+        plan()
         turn = nil
         forgetOff()
         taps.clear()
@@ -193,6 +217,7 @@ final class WatchModel {
     func skip() {
         going?.guide.skip()
         turn = nil
+        plan()
         if going?.guide.progress.hasArrived == true { position.setGuiding(nil) }
     }
 
@@ -210,18 +235,55 @@ final class WatchModel {
         _ = going.guide.update(here, accuracy: fix.horizontalAccuracy, speed: max(0, fix.speed))
         self.going = going
         let guide = going.guide
-        if let cue = guide.cue { tap(cue, in: guide, to: going.spot.name) }
+        if let cue = guide.cue { tap(cue, in: going) }
+        plan()
         guard guide.progress.isOff else { forgetOff(); return }
         back = guide.wayBack(from: here)
         if guide.needsNewRoute { newRoute(from: here, heading: fix.course >= 0 ? fix.course : nil) }
     }
 
-    private func tap(_ cue: Guide.Cue, in guide: Guide, to name: String) {
-        let prompt = Wrist.Prompt(cue, in: guide, to: name)
+    /// Goes on by the timetable where no position comes, as in a tunnel.
+    private func keepTime() {
+        ticking?.cancel()
+        ticking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self, var going, going.guide.trip.mode == .transit, !going.guide.progress.hasArrived else { return }
+                let before = going.guide.progress.at
+                _ = going.guide.tick()
+                guard going.guide.progress.at != before else { continue }
+                self.going = going
+                if let cue = going.guide.cue { tap(cue, in: going) }
+                plan()
+            }
+        }
+    }
+
+    /// Without a position, the system may stop the app. So it gets the prompt to get off ahead, and shows it unless the app has
+    /// tapped by then.
+    private func plan() {
+        guard let going, let next = going.guide.getOffPrompt else {
+            if planned != nil { taps.unplan() }
+            planned = nil
+            return
+        }
+        guard planned.map({ abs($0.timeIntervalSince(next.time)) > 15 }) ?? true else { return }
+        planned = next.time
+        taps.plan(Wrist.Prompt(.getOff(next.ride), in: going.guide, to: going.spot.name, zone: going.zone), at: next.time.addingTimeInterval(15))
+    }
+
+    private func tap(_ cue: Guide.Cue, in going: Going) {
+        let prompt = Wrist.Prompt(cue, in: going.guide, to: going.spot.name, zone: going.zone)
         switch cue {
-        case .turn(let sign):
-            tap(sign.side == .left ? .navigationLeftTurn : sign.side == .right ? .navigationRightTurn : .navigationGenericManeuver, prompt)
-            show(guide.next)
+        case .turn(let step):
+            tap(step.sign.side == .left ? .navigationLeftTurn : step.sign.side == .right ? .navigationRightTurn : .navigationGenericManeuver, prompt)
+            show(step)
+        case .getOn:
+            turn = nil
+            tap(.navigationGenericManeuver, prompt)
+        case .getOff:
+            turn = nil
+            tap(.notification, prompt)
         case .arrived:
             turn = nil
             tap(.success, prompt)
@@ -252,7 +314,7 @@ final class WatchModel {
             isAskingAgain = false
             // The person may have ended the trip or found back meanwhile
             guard let now = going, now.spot == old.spot, now.guide.trip == old.guide.trip, now.guide.progress.isOff else { return }
-            if case .here(let trip) = found {
+            if case .here(let way) = found, let trip = way.trips.first {
                 let guide = Guide(trip, units: units)
                 going = Going(guide: guide, spot: old.spot)
                 forgetOff()
