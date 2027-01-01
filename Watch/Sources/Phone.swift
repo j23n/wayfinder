@@ -27,7 +27,9 @@ final class Phone: NSObject, WCSessionDelegate {
         try await withCheckedThrowingContinuation { done in
             WCSession.default.sendMessageData(data) { done.resume(returning: $0) } errorHandler: { error in
                 log.info("The iPhone doesn't answer: \(error.localizedDescription, privacy: .public)")
-                done.resume(throwing: NotNear())
+                // A long way through several maps can take too long, and then the iPhone is still near
+                let isLate = [.messageReplyTimedOut, .transferTimedOut].contains((error as? WCError)?.code)
+                done.resume(throwing: isLate ? Wrist.Problem.broken : NotNear())
             }
         }
     }

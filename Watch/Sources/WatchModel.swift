@@ -99,25 +99,33 @@ final class WatchModel {
             case .problem(let problem): .problem(problem)
             case .way: .problem(.broken)
             }
-        } catch { if !Task.isCancelled { results = .noPhone } }
+        } catch {
+            guard !Task.isCancelled else { return }
+            results = (error as? Wrist.Problem).map { .problem($0) } ?? .noPhone
+        }
     }
 
     // MARK: Ways
 
     private(set) var ways: [TravelMode: Found<Trip>] = [:]
 
-    /// The iPhone finds one after another, and each shows as soon as it's there.
+    /// The iPhone finds one after another, and each shows as soon as it's there. The bike is last, because a long ride through
+    /// several maps takes the longest to find.
     func findWays(to spot: Wrist.Spot) async {
         for mode in Self.modes { ways[mode] = .looking }
         guard let here = await position.find() else {
             if !Task.isCancelled { for mode in Self.modes { ways[mode] = .noPosition } }
             return
         }
-        for mode in Self.modes {
+        for mode in [TravelMode.walk, .car, .bike] {
             let found = await way(to: spot, from: here, mode: mode, heading: nil)
             guard !Task.isCancelled else { return }
             ways[mode] = found
-            if case .noPhone = found { for other in Self.modes { ways[other] = .noPhone }; return }
+            guard case .noPhone = found else { continue }
+            // The ways that are there already don't need the iPhone any more
+            let missing = Self.modes.filter { if case .here = ways[$0] { false } else { true } }
+            for other in missing { ways[other] = missing.count < Self.modes.count ? .problem(.broken) : .noPhone }
+            return
         }
     }
 
@@ -128,7 +136,7 @@ final class WatchModel {
             case .problem(let problem): .problem(problem)
             case .spots: .problem(.broken)
             }
-        } catch { return .noPhone }
+        } catch { return (error as? Wrist.Problem).map { .problem($0) } ?? .noPhone }
     }
 
     // MARK: On the way
@@ -211,8 +219,8 @@ final class WatchModel {
             show(guide.next)
         case .arrived:
             turn = nil
-            position.setGuiding(nil)
             tap(.success, prompt)
+            position.setGuiding(nil)
         }
     }
 
