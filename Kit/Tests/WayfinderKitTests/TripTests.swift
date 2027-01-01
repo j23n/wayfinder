@@ -386,6 +386,9 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(around.components(separatedBy: #""radius":100"#).count == 2 && around.contains(#""targets":[{"lat":1,"lon":2,"radius":100"#) && !request.contains("radius"))
         #expect(request.contains(#""sources":[{"lat":3,"lon":4,"#) && request.contains(#""targets":[{"lat":1,"lon":2,"#))
         #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
+        // Valhalla's own mistake in Ancona: minus 88 seconds
+        let broken = #"{"sources_to_targets":[[{"time":18446744073709551528,"distance":0.5}]]}"#
+        #expect(try Directions.walks(from: broken) == [400] && Directions.times(from: broken) == [[nil]])
     }
 
     @Test func aJourneyIsATrip() throws {

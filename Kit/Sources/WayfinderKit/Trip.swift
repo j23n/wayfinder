@@ -206,13 +206,22 @@ public enum Directions {
         return json(["sources": places(from), "targets": places(to), "costing": cost.name, "costing_options": [cost.name: cost.options]])
     }
 
+    private struct Matrix: Decodable {
+        struct Cell: Decodable {
+            var time: Double?
+            /// Kilometers.
+            var distance: Double?
+            /// Valhalla sometimes subtracts too much at the ends of a short way, and then writes a number of billions of years.
+            var isBroken: Bool { time.map { $0 > 1e9 || $0 < 0 } ?? false }
+        }
+        var sources_to_targets: [[Cell]]
+
+        init(_ answer: String) throws { self = try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)) }
+    }
+
     /// The seconds from each place to each other one in the answer. Nil where there is no way.
     public static func times(from answer: String) throws -> [[TimeInterval?]] {
-        struct Matrix: Decodable {
-            struct Cell: Decodable { var time: Double? }
-            var sources_to_targets: [[Cell]]
-        }
-        return try JSONDecoder().decode(Matrix.self, from: Data(answer.utf8)).sources_to_targets.map { $0.map(\.time) }
+        try Matrix(answer).sources_to_targets.map { $0.map { $0.isBroken ? nil : $0.time } }
     }
 
     /// The question for how long the walks from one place to many take, or back from each of them. They stay on land.
@@ -223,7 +232,9 @@ public enum Directions {
     }
 
     /// The seconds of each walk in the answer, in order. Nil where there is no way.
-    public static func walks(from answer: String) throws -> [TimeInterval?] { try times(from: answer).flatMap { $0 } }
+    public static func walks(from answer: String) throws -> [TimeInterval?] {
+        try Matrix(answer).sources_to_targets.joined().map { $0.isBroken ? $0.distance.map { $0 * 1000 / Timetable.pace } : $0.time }
+    }
 
     private struct Answer: Decodable {
         struct Trip: Decodable {
