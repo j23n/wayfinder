@@ -7,7 +7,7 @@ import WayfinderKit
 /// the way. A watch that the iPhone is paired with shows them too while the iPhone is locked.
 @MainActor
 final class Notices {
-    private static let log = Logger(subsystem: "com.j23n.wayfinder", category: "notices")
+    private nonisolated static let log = Logger(subsystem: "com.j23n.wayfinder", category: "notices")
     /// Tests and the tour have no notifications.
     private let isLive: Bool
     private var planned: [Date] = []
