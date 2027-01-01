@@ -38,7 +38,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 STORE = os.path.join(ROOT, ".build/articles.sqlite")
 OLD = 30  # Days after which an article is fetched again
-FEW = 3000  # Articles in one language that come one by one. A snapshot brings more
+MANY = 10_000  # Entries in Wikidata. Up to that, their articles come one by one. About one in four has one
 SERVICE = "wikimedia-enterprise"  # In the Keychain
 API = "https://api.enterprise.wikimedia.com/v2/"
 LOGIN = "https://auth.enterprise.wikimedia.com/v1/login"
@@ -183,22 +183,24 @@ class Download(io.RawIOBase):
         raise Failed(0, "the snapshot's download broke off")
 
 
-NAME = re.compile(rb'^\{"name":("(?:[^"\\]|\\.)*")')
+ENTRY = re.compile(rb'"main_entity":\s*\{[^{}]*?"identifier":\s*"(Q\d+)"')
 
 
-def lines_of(file, titles):
-    """The articles with these names in a snapshot, a .tar.gz with one article in JSON on each line."""
+def read_all(file, ids):
+    """The articles about these entries in a snapshot, a .tar.gz with one article in JSON on each line."""
+    seen = known = 0
     with tarfile.open(fileobj=io.BufferedReader(file, 1 << 20), mode="r|gz") as t:
         for part in t:
             if part.isfile():
                 for line in t.extractfile(part):
-                    name = NAME.match(line)
-                    # Reading only the name is a lot faster than all of the line
-                    if name and json.loads(name[1]) not in titles:
-                        continue
-                    article = json.loads(line)
-                    if article["name"] in titles:
-                        yield article
+                    entry = ENTRY.search(line)  # A lot faster than reading all of the line
+                    seen, known = seen + 1, known + bool(entry)
+                    if entry and entry[1].decode() in ids:
+                        yield entry[1].decode(), json.loads(line)
+                    if seen == 10_000 and not known:
+                        break
+    if seen and not known:
+        raise Failed(0, "the snapshot's articles name no entry in Wikidata, so its format changed")
 
 
 def wikidata(params, open_url=urllib.request.urlopen):
@@ -369,7 +371,9 @@ class Store:
         content = gzip.compress(json.dumps({"abstract": article.get("abstract"), "sections": article.get("sections")}, ensure_ascii=False, separators=(",", ":")).encode(), 6, mtime=0)
         self.db.execute("INSERT OR REPLACE INTO article VALUES(?,?,?,?,?,?)", (lang, id, article["name"], article["url"], (article.get("date_modified") or "")[:10], content))
 
-    def check(self, ids, lang, today):
+    def check(self, ids, got, lang, today):
+        """Notes that these were asked for, and forgets the articles that are gone."""
+        self.db.executemany("DELETE FROM article WHERE lang=? AND wikidata=?", [(lang, x) for x in ids if x not in got])
         self.db.executemany("INSERT OR REPLACE INTO checked VALUES(?,?,?)", [(lang, x, today.isoformat()) for x in ids])
         self.db.commit()
 
@@ -378,47 +382,38 @@ def refresh(store, ids, langs, today=None, account=None, say=print, ask=wikidata
     """Gets the articles that the store lacks or that are old."""
     today, account = today or datetime.date.today(), account or Account()
     todo = {lang: store.missing(ids, lang, today) for lang in langs}
-    every = set().union(*todo.values())
-    if not every:
-        return
-    say(f"looking up {len(every):,} entries in Wikidata")
-    titles = titles_of(every, langs, ask)
-    for lang, wanted in todo.items():
+    some = {lang: wanted for lang, wanted in todo.items() if wanted and len(wanted) <= MANY}
+    if some:
+        every = set().union(*some.values())
+        say(f"looking up in Wikidata which of {len(every):,} entries have an article")
+        titles = titles_of(every, list(some), ask)
+    for lang, wanted in some.items():
         by_title = {}
-        for id in wanted:
-            if id in titles[lang]:
-                by_title.setdefault(titles[lang][id], []).append(id)
-        gone = [x for x in wanted if x not in titles[lang]]
-        store.db.executemany("DELETE FROM article WHERE lang=? AND wikidata=?", [(lang, x) for x in gone])
-        store.check(gone, lang, today)
-        if not by_title:
-            continue
-        whole = len(by_title) > FEW
-        say(f"{len(by_title):,} articles from Wikipedia in {lang}{', out of all of it' if whole else ''}")
+        for id in wanted & set(titles[lang]):
+            by_title.setdefault(titles[lang][id], []).append(id)
+        say(f"{len(by_title):,} articles from Wikipedia in {lang}")
         got = set()
-        if whole:
-            best = {}
-            for article in lines_of(account.snapshot(lang), by_title):
-                version = (article.get("version") or {}).get("identifier") or 0
-                if version < best.get(article["name"], 0):
-                    continue  # A snapshot can have an article twice
-                best[article["name"]] = version
-                got.add(article["name"])
-                for id in by_title[article["name"]]:
-                    store.put(id, lang, article)
-                store.db.commit()  # Another map may wait for the store
-            say(f"  {len(got):,} of them were in it")
-        # The few that a snapshot lacks, or all
-        rest = [t for t in by_title if t not in got][:FEW]
         # Ten a second are allowed
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for title, article in zip(rest, pool.map(lambda t: account.one(lang, t), rest)):
-                got |= {title} if article else set()
+            for title, article in zip(by_title, pool.map(lambda t: account.one(lang, t), by_title)):
                 for id in by_title[title] if article else ():
                     store.put(id, lang, article)
-                store.db.commit()
-        store.check([x for ids in by_title.values() for x in ids], lang, today)
+                    got.add(id)
+                store.db.commit()  # Another map may wait for the store
+        store.check(wanted, got, lang, today)
         say(f"  {len(got):,} came")
+    for lang, wanted in todo.items():
+        if len(wanted) > MANY:
+            say(f"articles about {len(wanted):,} entries, out of all of Wikipedia in {lang}")
+            best = {}
+            for id, article in read_all(account.snapshot(lang), wanted):
+                version = (article.get("version") or {}).get("identifier") or 0
+                if version >= best.get(id, 0):  # A snapshot can have an article twice
+                    best[id] = version
+                    store.put(id, lang, article)
+                    store.db.commit()
+            store.check(wanted, set(best), lang, today)
+            say(f"  {len(best):,} came")
 
 
 # A map's file

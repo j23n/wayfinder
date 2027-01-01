@@ -52,7 +52,7 @@ security add-generic-password -s wikimedia-enterprise -a <name> -w
 ```
 
 - `.build/articles.sqlite` keeps the articles as they came, and asks again after 30 days. Without an account, a map gets what is there.
-- Up to 3,000 articles in a language come one by one. More come out of a snapshot of the whole Wikipedia, which is read while it downloads and never stored. A free account can do that 30 times a month.
+- Up to 10,000 entries are looked up in Wikidata, and the articles of those that have one come one by one. A free account has 50,000 a month. For more entries, as in a whole country, they come out of a snapshot of the whole Wikipedia in that language. It's read while it downloads and never stored. A free account can do that 30 times a month.
 - A release fetches the articles of a whole country before its first map, so that they can link to each other. `pipeline/articles.py italy.osm.pbf --country Italy` does it ahead.
 - The text leaves out tables, pictures, notes, and sections that only list sources.
 

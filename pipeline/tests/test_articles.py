@@ -27,8 +27,8 @@ def section(name, *parts):
     return {"type": "section", "name": name, "has_parts": list(parts)}
 
 
-def article(name, *sections, version=1):
-    return {"name": name, "url": SITE + name.replace(" ", "_"), "date_modified": "2026-12-01T10:00:00Z", "version": {"identifier": version}, "sections": list(sections)}
+def article(name, *sections, version=1, id="Q0"):
+    return {"name": name, "main_entity": {"identifier": id, "url": "https://www.wikidata.org/entity/" + id}, "url": SITE + name.replace(" ", "_"), "date_modified": "2026-12-01T10:00:00Z", "version": {"identifier": version}, "sections": list(sections)}
 
 
 BATHS = article(
@@ -38,8 +38,8 @@ BATHS = article(
             section("Later", {"type": "list", "has_parts": [{"type": "list_item", "value": "Restored in 80", "links": []}, {"type": "list_item", "value": "Lost by 1000"}]}),
             section("Pictures", {"type": "gallery", "has_parts": [{"type": "image"}]})),
     section("Visitors by year", {"type": "table"}),
-    section("References", {"type": "list", "has_parts": [{"type": "list_item", "value": "A book"}]}))
-PANTHEON = article("Pantheon, Rome", section("Abstract", paragraph("The Pantheon is a temple." + " It is old." * 20)))
+    section("References", {"type": "list", "has_parts": [{"type": "list_item", "value": "A book"}]}), id="Q1")
+PANTHEON = article("Pantheon, Rome", section("Abstract", paragraph("The Pantheon is a temple." + " It is old." * 20)), id="Q2")
 SITELINKS = {"Q1": {"enwiki": "Baths of Agrippa", "itwiki": "Terme di Agrippa"}, "Q2": {"enwiki": "Pantheon, Rome"}, "Q3": {}}
 
 
@@ -127,12 +127,16 @@ class Articles(unittest.TestCase):
             self.assertEqual(len(account.asked), asked)
 
     def test_takes_many_out_of_a_snapshot(self):
-        self.addCleanup(setattr, articles, "FEW", articles.FEW)
-        articles.FEW = 1
-        account = Account(PANTHEON, article("Another"), BATHS, article("Baths of Agrippa", section("Abstract", paragraph("Old.")), version=0))
+        self.addCleanup(setattr, articles, "MANY", articles.MANY)
+        articles.MANY = 1
+        account = Account(PANTHEON, article("Another"), BATHS, article("Baths of Agrippa", section("Abstract", paragraph("Old.")), version=0, id="Q1"))
         count, db = self.build(account)
-        self.assertEqual(account.asked, [("it", "Terme di Agrippa"), "en"])
-        self.assertTrue(db.execute("SELECT lead FROM article WHERE wikidata='Q1'").fetchone()[0].startswith("The Baths"))
+        self.assertEqual(account.asked, ["it", "en"])
+        self.assertTrue(db.execute("SELECT lead FROM article WHERE wikidata='Q1' AND lang='en'").fetchone()[0].startswith("The Baths"))
+
+    def test_notices_a_new_format(self):
+        with self.assertRaises(articles.Failed):
+            list(articles.read_all(Account({"name": "Pantheon"}).snapshot("en"), {"Q2"}))
 
     def test_without_an_account_it_takes_what_is_there(self):
         self.build(Account(BATHS, PANTHEON))
