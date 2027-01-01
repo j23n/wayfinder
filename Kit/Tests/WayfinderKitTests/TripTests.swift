@@ -329,6 +329,17 @@ private func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!journey(0, 20).beats(journey(0, 20)) && !journey(0, 10).beats(journey(5, 20)))
     }
 
+    @Test func saysThatABusHasToBeBooked() {
+        let a = Coordinate(lat: 52, lon: 10), b = Coordinate(lat: 52.1, lon: 10), leave = date("2027-01-13 09:00"), arrive = date("2027-01-13 09:20")
+        func detail(_ isOnRequest: Bool) -> String? {
+            let line = Journey.Line(ref: "7", name: "", mode: "bus", color: "", isOnRequest: isOnRequest)
+            let ride = Journey.Leg.ride(line: line, headsign: "", stops: [.init(name: "A", coordinate: a, time: leave), .init(name: "B", coordinate: b, time: arrive)], path: [a, b])
+            return Trip(Journey(leave: leave, arrive: arrive, legs: [ride]), to: "B", zone: rome).steps.first?.detail
+        }
+        #expect(detail(true)?.hasSuffix("get off at B. Book this ride ahead with its operator.") == true)
+        #expect(detail(false)?.hasSuffix("get off at B") == true)
+    }
+
     @Test func listsTheNextDeparturesDaysLater() throws {
         let t = try #require(try Packs.gordes.get().timetable), gordes = Coordinate(lat: 43.91133, lon: 5.20031), saturday = date("2027-01-09 20:00")
         #expect(t.departures(near: gordes, within: 500, after: saturday).isEmpty)

@@ -16,6 +16,8 @@ public struct Journey: Hashable, Sendable {
         public var mode: String
         /// Six hex digits, or empty.
         public var color: String
+        /// Runs only when someone booked it, such as a call-a-bus.
+        public var isOnRequest = false
     }
 
     public enum Leg: Hashable, Sendable {
@@ -277,7 +279,7 @@ public final class Timetable: @unchecked Sendable {
         default: "bus"
         }
         // White and black are what operators write when they mean none
-        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "")
+        return Journey.Line(ref: ref.string, name: tidy(name.string), mode: mode, color: color > 0 && color != 0xFFFFFF ? String(format: "%06X", color) : "", isOnRequest: kind == 12)
     }
 
     /// Operators shout. "VIA MARCONI" reads better as "Via Marconi".

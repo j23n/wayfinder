@@ -174,7 +174,10 @@ private struct Departures: View {
                     Line()
                     HStack(spacing: 10) {
                         LineBadge(line: d.line)
-                        Text(d.headsign).font(.subheadline).lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(d.headsign).font(.subheadline).lineLimit(1)
+                            if d.line.isOnRequest { Text("Book ahead").font(.footnote).foregroundStyle(Theme.muted) }
+                        }
                         Spacer()
                         Text(Units.clock(d.time, in: model.zone)).font(.subheadline.weight(.medium)).monospacedDigit()
                     }
