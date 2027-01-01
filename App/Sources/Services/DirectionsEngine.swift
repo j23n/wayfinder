@@ -50,6 +50,9 @@ actor DirectionsEngine {
     ///   - beyond: regions without a map, whose main roads are in a network that could be downloaded.
     func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = [], beyond: [PackInfo] = []) throws -> Answer {
         let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
+        // Valhalla's own limits for a walk and a bike ride. Without them, looking for a way through many maps takes half a minute
+        let limit = switch q.mode { case .walk: 250_000.0; case .bike: 500_000.0; case .car, .transit: Double.infinity }
+        guard zip(places, places.dropFirst()).allSatisfy({ $0.distance(to: $1) < limit }) else { throw DirectionsProblem.tooFar }
         if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) {
             // It needs no other map, but the fastest road may lead through one that is there
             return Answer(trips: try trips(q, through: q.mode == .transit ? Maps(packs: [pack]) : Maps(packs: packs, networks: networks)))
