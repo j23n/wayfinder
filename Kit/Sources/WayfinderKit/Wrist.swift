@@ -108,7 +108,7 @@ public enum Wrist {
         /// A new route, after the person left the old one.
         public init(newRoute guide: Guide) { (title, text) = ("New route", guide.current?.text ?? "") }
 
-        public static let offRoute = Prompt(title: "Off the route", text: "Turn back. A new route needs your iPhone.")
+        public static let offRoute = Prompt(title: "Off the route", text: "Turn back, or open Wayfinder for a new route.")
 
         private init(title: String, text: String) { (self.title, self.text) = (title, text) }
     }

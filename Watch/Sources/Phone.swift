@@ -1,5 +1,6 @@
 import Foundation
 import os
+import Synchronization
 import WatchConnectivity
 
 /// The person's iPhone, which has the maps.
@@ -20,17 +21,40 @@ final class Phone: NSObject, WCSessionDelegate {
 
     func ask(_ question: Wrist.Question) async throws -> Wrist.Answer {
         if !isStarted { await withCheckedContinuation { starting.append($0) } }
+        // Without this, the system tries for a minute. It takes a moment to notice an iPhone that is near.
+        for _ in 0 ..< 10 where !WCSession.default.isReachable { try await Task.sleep(for: .milliseconds(300)) }
+        guard WCSession.default.isReachable else { throw NotNear() }
         return try await Wrist.ask(question, send: Self.send)
     }
 
     private nonisolated static func send(_ data: Data) async throws -> Data {
-        try await withCheckedThrowingContinuation { done in
-            WCSession.default.sendMessageData(data) { done.resume(returning: $0) } errorHandler: { error in
+        try await withCheckedThrowingContinuation { continuation in
+            let reply = Reply(continuation)
+            WCSession.default.sendMessageData(data) { reply.end(.success($0)) } errorHandler: { error in
                 log.info("The iPhone doesn't answer: \(error.localizedDescription, privacy: .public)")
                 // A long way through several maps can take too long, and then the iPhone is still near
-                let isLate = [.messageReplyTimedOut, .transferTimedOut].contains((error as? WCError)?.code)
-                done.resume(throwing: isLate ? Wrist.Problem.broken : NotNear())
+                reply.end(.failure((error as? WCError)?.code == .messageReplyTimedOut ? Wrist.Problem.broken : NotNear()))
             }
+            // The system itself waits for five minutes
+            Task {
+                try? await Task.sleep(for: .seconds(60))
+                reply.end(.failure(Wrist.Problem.broken))
+            }
+        }
+    }
+
+    /// Takes the first of an answer, an error and the end of the wait.
+    private final class Reply: Sendable {
+        private let continuation: Mutex<CheckedContinuation<Data, any Error>?>
+
+        init(_ continuation: CheckedContinuation<Data, any Error>) { self.continuation = Mutex(continuation) }
+
+        func end(_ result: Result<Data, any Error>) {
+            let waiting = continuation.withLock { waiting in
+                defer { waiting = nil }
+                return waiting
+            }
+            waiting?.resume(with: result)
         }
     }
 

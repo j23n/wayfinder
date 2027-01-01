@@ -57,6 +57,11 @@ final class Position: NSObject, CLLocationManagerDelegate {
         finding += 1
         defer { finding -= 1 }
         start()
+        // The person may take their time with the system's question
+        while isLive, manager.authorizationStatus == .notDetermined {
+            try? await Task.sleep(for: .milliseconds(500))
+            if Task.isCancelled { return nil }
+        }
         for i in 0 ..< 40 where !isDenied {
             if let fix, isFresh, fix.horizontalAccuracy < (i < 16 ? 50 : 200) { return coordinate }
             try? await Task.sleep(for: .milliseconds(500))

@@ -61,6 +61,8 @@ final class WatchModel {
             if isActive {
                 taps.clear()
                 position.goOn()
+                // With the wrist down, the iPhone may be out of reach although it's near
+                askedAgainAt = nil
             } else if going == nil { position.stop() }
         }
     }
