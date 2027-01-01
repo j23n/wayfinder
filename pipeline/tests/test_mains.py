@@ -40,6 +40,9 @@ class TestMains(unittest.TestCase):
         found = self.choose(hauptbahnhof=(127_000, "station", (48.1407, 11.5569)), oktoberfest=(917_000, "attraction", (48.1315, 11.5498)))
         self.assertEqual(found, {"hauptbahnhof": 10, "oktoberfest": 11})
 
+    def test_a_building_needs_more_readers(self):
+        self.assertEqual(self.choose(reactor=(15_000, "building", ROME), institute=(8_000, "landmark", (42.5, 12.0)), park=(15_000, "park", (42.5, 13.0))), {"reactor": 11, "park": 10})
+
     def test_an_organization_is_no_sight(self):
         here = {"P625", "P131"}
         self.assertTrue(mains.is_main("attraction", here))

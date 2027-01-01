@@ -26,6 +26,7 @@ SORTS = [  # About how many points on the screen are between two of each sort, a
 CELL = 0.1  # Degrees
 SIGNS = 24  # Points between any two that have a sign, so that the signs fit next to each other
 STATION = 3  # How much more a station counts next to a sight. One that is there from the first zoom on comes before all sights, or Munich's would be hidden by the Oktoberfest
+OFFICE = 1 / 3  # And a building without a better kind, which is often an institute
 STATIONS, METRO = {"P31=Q55488", "P31=Q55485", "P31=Q55490", "P31=Q55491", "P31=Q18543139"}, "P31=Q928830"  # In Wikidata: of railways, in different forms, and of a metro
 PRISONS = {"P31=Q40357", "P31=Q594128"}
 
@@ -48,7 +49,8 @@ def is_main(kind, claims):
 def choose(places, views):
     """From which zoom each place is on the map. `places` has the kind, latitude and longitude of each entry in Wikidata."""
     out, there = {}, collections.defaultdict(list)
-    sort_of = {id: sort for id, (kind, *_) in places.items() if views.get(id) for sort, (*_, belongs) in enumerate(SORTS) if belongs(kind)}
+    views = {id: views[id] * (OFFICE if kind in pictures.OFFICES else 1) for id, (kind, *_) in places.items() if views.get(id)}
+    sort_of = {id: sort for id, (kind, *_) in places.items() if id in views for sort, (*_, belongs) in enumerate(SORTS) if belongs(kind)}
     first = lambda id: places[id][0] in TRAVEL and views[id] >= SORTS[sort_of[id]][1][ZOOMS[0]]
     order = sorted(sort_of, key=lambda id: (not first(id), -views[id] * (STATION if places[id][0] in TRAVEL else 1), id))
     for zoom in ZOOMS:
