@@ -502,12 +502,14 @@ final class TourTests: XCTestCase {
         tap("Map layers")
         button(startingWith: "Public transport").tap()
         tap("Back")
+        // Far enough out for the metro
+        for _ in 0 ..< 2 { tap("Zoom out"); Thread.sleep(forTimeInterval: 1) }
         picture("site-map", after: 4)
         search("Quiet café with a terrace")
         XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 20))
         picture("site-search", after: 4)
         tap("Clear search")
-        look(for: "Bar San Calisto", "")
+        look(for: "Bar San Calisto", "Bar,")
         let writer = app.staticTexts["ravidwivedi"].firstMatch
         XCTAssertTrue(writer.waitForExistence(timeout: 60))
         picture("site-place", after: 2)
@@ -518,16 +520,19 @@ final class TourTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
         picture("site-station", after: 4)
         leaveSearch()
-        look(for: "Pantheon", "")
+        look(for: "Pantheon")
         XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 20))
         tap("Read more")
         XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
         picture("site-article", after: 2)
+    }
 
-        // From one side of the city to the other, without a position, so that it's a preview
+    /// From one side of Rome to the other, without a position, so that it's a preview. As testWebsite.
+    @MainActor func testWebsiteTrip() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
         start(hasMaps: true, in: folder)
         look(at: "Rome")
-        look(for: "MAXXI", "")
+        look(for: "MAXXI")
         tap("Directions")
         tap("Choose a start")
         app.textFields["Start from"].typeText("Colosseo")
@@ -558,19 +563,21 @@ final class TourTests: XCTestCase {
         app.textFields["Search"].tap()
         tap("Hiking and bike trails")
         tap("Hiking")
-        let first = button(startingWith: "1, ")
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 10))
         picture("site-trails", after: 4)
-        first.tap()
+        tap("Clear search")
+        // A loop with a climb
+        look(for: "Sentier du Maquis de Gordes")
         picture("site-trail", after: 4)
         app.swipeUp()
         picture("site-trail-details")
     }
 
     /// Opens what a search finds of a kind.
-    @MainActor private func look(for name: String, _ kind: String) {
+    @MainActor private func look(for name: String, _ kind: String = "") {
         search(name)
-        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind)).firstMatch
+        // Nothing contains an empty text, so without a kind only the name counts
+        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind.isEmpty ? name : kind)).firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 20), "no \(name)")
         found.tap()
     }
