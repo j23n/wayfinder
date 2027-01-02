@@ -186,7 +186,7 @@ final class TourTests: XCTestCase {
         XCTAssertEqual(app.switches["Want to go"].value as? String, "0")
         XCTAssertEqual(app.switches["Coffee"].value as? String, "1")
         picture("08-layers-lists")
-        tap("Back")
+        tap("Close")
         app.textFields["Search"].tap()
         button(startingWith: "Coffee").tap()
         XCTAssertTrue(app.buttons["Edit list"].waitForExistence(timeout: 5))
@@ -461,7 +461,7 @@ final class TourTests: XCTestCase {
             Thread.sleep(forTimeInterval: 1)
         }
         picture("50-layers-bus-lines")
-        tap("Back")
+        tap("Close")
         for i in 0 ... 3 {
             if i > 0 { tap("Zoom out") }
             picture("51-center-\(i)", after: 3)
@@ -532,7 +532,7 @@ final class TourTests: XCTestCase {
         // And without the layer
         tap("Map layers")
         button(startingWith: "Public transport").tap()
-        tap("Back")
+        tap("Close")
         look(for: "Roma Termini", "Station")
         leaveSearch()
         picture("58-without-the-layer", after: 4)
@@ -547,7 +547,7 @@ final class TourTests: XCTestCase {
         look(at: "Rome")
         tap("Map layers")
         button(startingWith: "Public transport").tap()
-        tap("Back")
+        tap("Close")
         // Far enough out for the metro
         for _ in 0 ..< 2 { tap("Zoom out"); Thread.sleep(forTimeInterval: 1) }
         picture("site-map", after: 4)
@@ -752,7 +752,7 @@ final class TourTests: XCTestCase {
         tap("Map layers")
         app.switches["Hiking"].firstMatch.tap()
         app.switches["Cycling"].firstMatch.tap()
-        tap("Back")
+        tap("Close")
         picture("57-trails-on-the-map", after: 4)
     }
 
@@ -763,7 +763,7 @@ final class TourTests: XCTestCase {
         app.switches["Cycling"].firstMatch.tap()
         app.switches["Hiking"].firstMatch.tap()
         picture("21-layers", after: 3)
-        tap("Back")
+        tap("Close")
         picture("22-hiking", after: 3)
         tap("Settings")
         picture("23-settings")

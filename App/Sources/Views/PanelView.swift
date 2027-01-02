@@ -74,7 +74,7 @@ struct LayersView: View {
         let settings = model.settings, lists = model.store.saved.lists
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                PanelHeader(title: "Map layers") { model.back() }
+                PanelHeader(title: "Map layers", closes: true) { model.back() }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2), spacing: 16) {
                     ForEach(Overlay.allCases) { overlay in
                         LayerTile(picture: "layer-" + overlay.rawValue, label: overlay.label, detail: overlay.detail, isOn: .init(
