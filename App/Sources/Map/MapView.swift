@@ -20,9 +20,6 @@ struct MapView: UIViewRepresentable {
     let cardInsets: UIEdgeInsets
     let follows: Bool
     let isGuiding: Bool
-    /// Whether the map follows someone who isn't in a car. Nobody sees the difference then when it draws half as often, and the
-    /// battery lasts longer.
-    let isSlow: Bool
     /// Without places and house numbers, so that a route stands out.
     let isPlain: Bool
     /// With the other lines of the public transport layer pale, so that one stands out.
@@ -56,7 +53,8 @@ struct MapView: UIViewRepresentable {
         (c.insets, c.cardInsets) = (insets, cardInsets)
         map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
         map.compassView.isHidden = isGuiding
-        let frames = isSlow ? MLNMapViewPreferredFramesPerSecond.lowPower : .default
+        // It moves slowly then. Drawing half as often takes about half the work, and the battery lasts longer.
+        let frames = follows ? MLNMapViewPreferredFramesPerSecond.lowPower : .default
         if map.preferredFramesPerSecond != frames { map.preferredFramesPerSecond = frames }
         let shows = !follows && model.location.fix != nil
         if map.showsUserLocation != shows { map.showsUserLocation = shows }
