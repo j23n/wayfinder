@@ -386,4 +386,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import together
+    together.end_with_parent()
     main()

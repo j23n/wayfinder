@@ -129,7 +129,7 @@ In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: 
 
 ## Releasing every region
 
-`make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on.
+`make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on. Its builds and their tools end with it, also when it's killed: `together.py` sees to that.
 
 ```sh
 pipeline/release.py                          # every region

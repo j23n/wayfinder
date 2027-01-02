@@ -35,8 +35,8 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
@@ -54,6 +54,7 @@ import network
 import pictures
 import publish
 import regions
+import together
 import transit
 from build import HERE, ROOT
 
@@ -152,7 +153,7 @@ class Run:
         for name in [*new, *(set(done["files"]) - set(files))]:
             forget(name)
         self.write("split/split.json", done)
-        with concurrent.futures.ProcessPoolExecutor(min(self.jobs + 1, self.cores)) as pool:
+        with together.workers(min(self.jobs + 1, self.cores)) as pool:
             # The largest first, so that none is left for the end
             waits = {pool.submit(network.split, path, name, every, countries, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
             for wait in concurrent.futures.as_completed(waits):
@@ -326,7 +327,7 @@ class Run:
                 shutil.copytree(old, new, ignore=shutil.ignore_patterns("timetable"))
                 args += ["--only", "timetable"]
             with open(self.at("logs", name + ".txt"), "a") as log:
-                if subprocess.run([sys.executable, *args], stdout=log, stderr=log).returncode:
+                if together.run([sys.executable, *args], stdout=log, stderr=log).returncode:
                     if os.path.exists(self.at("build", name, "valhalla.log")):
                         shutil.copyfile(self.at("build", name, "valhalla.log"), self.at("logs", name + ".valhalla.txt"))
                     raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
@@ -402,7 +403,7 @@ class Run:
         shutil.copytree(old, new)
         args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--only", "articles", "--stored-articles"]
         with open(self.at("logs", name + ".txt"), "a") as log:
-            if subprocess.run([sys.executable, *args, *["--stored-pictures"] * self.stored_pictures], stdout=log, stderr=log).returncode:
+            if together.run([sys.executable, *args, *["--stored-pictures"] * self.stored_pictures], stdout=log, stderr=log).returncode:
                 raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
         path, before = (os.path.join(f, "articles.sqlite") for f in (new, old))
         unchanged = os.path.exists(path) == os.path.exists(before) and (not os.path.exists(path) or check.same(path, before))
@@ -705,6 +706,10 @@ def main():
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
     run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, stored_pictures=a.stored_pictures, keep=a.keep, networks=a.networks)
     held = publish.lock(run.at("lock"))  # Until the program ends
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # Python would wait for all builds first. They end with it: see together.py
+    run.drop("tmp")  # A run that was stopped leaves its temporary files, which can be gigabytes
+    os.makedirs(run.at("tmp"))
+    os.environ["TMPDIR"] = os.path.abspath(run.at("tmp"))
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False
     try:
@@ -719,6 +724,7 @@ def main():
     if not stopped or any(run.counts.values()):
         run.end()
     run.tidy(stopped)
+    run.drop("tmp")
     sys.exit(run.look)
 
 
