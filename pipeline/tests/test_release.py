@@ -514,7 +514,7 @@ class Weeks(unittest.TestCase):
 
 
 class Lines(Case):
-    def compared(self, signs, old, new, on_map=True):
+    def compared(self, signs, old, new, on_map=True, light_rail=()):
         """What's found when a map with the metro 1, the tram M 2 and trams 30 to 39 gets a new timetable. `old` and `new` say which have times."""
         for folder in ("old", "new"):
             os.makedirs(self.at(folder))
@@ -524,7 +524,7 @@ class Lines(Case):
                 db.execute("CREATE TABLE place (id, name, kind, lat, lon, weight)")
             with contextlib.closing(sqlite3.connect(self.at(folder, "railways.sqlite"))) as db:
                 db.execute("CREATE TABLE line (id, ref, mode)")
-                db.executemany("INSERT INTO line VALUES (?, ?, ?)", [("a", "1", "subway"), ("b", "M 2", "tram"), ("c", "", "tram"), ("d", "7", "train")] + [(f"e{n}", str(n), "tram") for n in range(30, 40)] if on_map else [])
+                db.executemany("INSERT INTO line VALUES (?, ?, ?)", [("a", "1", "subway"), ("b", "M 2", "tram"), ("c", "", "tram"), ("d", "7", "train")] + [(f"e{n}", str(n), "tram") for n in range(30, 40)] + [(f"u{n}", f"U{n}", "train") for n in light_rail] if on_map else [])
                 db.commit()
         answers = lambda rails: {"searches": [], "trips": [], "departures": [{"bus": 1}] * 3, "expected": [], "served": [], "departed": 1, "signs": signs, "rails": rails}
         was, check.ask = check.ask, lambda tool, folder, questions: answers(new if folder.endswith("new") else old)
@@ -545,6 +545,10 @@ class Lines(Case):
         problems, _ = self.compared(["L1", "M2"] + [str(n) for n in range(100, 120)], [True] * 12, [True] * 12)
         self.assertEqual(len(problems), 1)
         self.assertIn("100, 101, 102, 103, 104 and 15 more of the timetable's 22", problems[0])
+
+    def test_light_rail_that_the_map_draws_as_trains(self):
+        problems, _ = self.compared([f"U{n}" for n in range(1, 16)], [True] * 12, [True] * 12, light_rail=range(1, 16))
+        self.assertEqual(problems, [])
 
     def test_buses_that_a_file_calls_trams_where_the_map_has_none(self):
         problems, _ = self.compared([str(n) for n in range(100, 120)], [], [], on_map=False)
