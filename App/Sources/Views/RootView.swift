@@ -17,8 +17,8 @@ struct RootView: View {
             let full = CGSize(width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing, height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom)
             let insets = insets(in: g)
             ZStack(alignment: .topLeading) {
-                MapView(model: model, marks: model.marks, lines: model.lines, overlays: model.settings.overlays, maps: model.library.version, camera: model.camera, insets: insets,
-                        cardInsets: self.insets(in: g, under: .small), follows: model.follows, isGuiding: model.guide != nil, isPlain: model.isPlain, isFaded: model.isFaded, showsBusLines: model.settings.showsBusLines)
+                MapView(model: model, marks: model.marks, lines: model.lines, nearLines: model.nearLines, overlays: model.settings.overlays, maps: model.library.version, camera: model.camera, insets: insets,
+                        cardInsets: self.insets(in: g, under: .small), follows: model.follows, isGuiding: model.guide != nil, isSlow: model.follows && model.guide?.trip.mode != .car, isPlain: model.isPlain, isFaded: model.isFaded, showsBusLines: model.settings.showsBusLines)
                     .ignoresSafeArea()
                     .accessibilityLabel("Map")
                 if model.follows, model.guide != nil {
