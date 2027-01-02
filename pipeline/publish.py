@@ -158,7 +158,14 @@ class GitHub:
         del self.files[name]
 
     def rename_list(self):
-        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files[NEW]['id']}", "-f", f"name={LIST}")
+        id = self.files[NEW]["id"]
+        try:
+            self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{id}", "-f", f"name={LIST}")
+        except RuntimeError:
+            found = self.there().get(LIST)
+            if not found or found["id"] != id:  # Otherwise it went at the first try
+                raise
+            self.files[LIST] = found
         del self.files[NEW]
 
     def read_list(self):
