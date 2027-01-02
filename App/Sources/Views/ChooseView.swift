@@ -33,7 +33,11 @@ struct ChooseView: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .buttonStyle(.plain)
-        .onAppear { isTyping = true }
+        // The keyboard takes a moment to come up the first time. The page is there before it
+        .task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if !Task.isCancelled { isTyping = true }
+        }
     }
 
     @ViewBuilder private var ideas: some View {

@@ -928,17 +928,17 @@ final class AppModel {
         let filter = trailFilter, own = store.saved.trails(matching: question.words.joined(separator: " ")).map(\.trail).filter(filter.allows)
         let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info), waits = isTyping
         searching = Task {
-            let foundTrails = await Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
-            guard !Task.isCancelled else { return }
+            async let foundTrails = Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
             let found: [Hit] = asks ? [] : await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
                 if Task.isCancelled { return [] }
                 return Towns.world?.add(to: found, asked: text, reading: places.read(text, from: origin), from: origin, outside: maps) ?? found
             }
+            let foundNow = await foundTrails
             guard !Task.isCancelled else { return }
             asksForTrails = asks
-            trailHits = foundTrails
+            trailHits = foundNow
             hits = asks ? [] : withOwnNames(found, asked: text)
             findWalks(to: hits.map(\.place))
             isSearching = false
@@ -1229,6 +1229,7 @@ final class AppModel {
         settings.recents.add(place: place)
         ends = [.place(place)]
         leaving = nil
+        if let pack = library.pack(at: place.coordinate) { Task { await engine.prepare(pack) } }
         choose(.to)
     }
 
@@ -1493,6 +1494,10 @@ final class AppModel {
     /// Ends the searches once the directions are closed. A long way through several maps would take the engine more than a minute.
     private func stopFinding() {
         guard !stack.contains(.directions) else { return }
+        if !finding.isEmpty, guide == nil {
+            let pack = origin.flatMap(library.pack(at:))
+            Task { await engine.rest(keeping: pack) }
+        }
         finding.values.forEach { $0.cancel() }
         finding = [:]
         ways = ways.filter { $0.value != .looking && $0.value != .noLocation }
@@ -1511,6 +1516,7 @@ final class AppModel {
     private func answer(_ question: DirectionsEngine.Question) async -> Way {
         let places = [question.from] + question.stops.map(\.coordinate) + [question.to]
         do {
+            try DirectionsEngine.check(question)
             let others = downloads.others, networks = downloads.otherNetworks
             let answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info), beyond: networks.flatMap { $0.info.regions ?? [] })
             let missing = answer.missing.reduce(into: [Catalog.Map]()) { all, id in
