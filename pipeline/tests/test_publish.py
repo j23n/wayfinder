@@ -63,6 +63,8 @@ class Site:
                 del self.files[file["id"]]
                 return None
             if "PATCH" in args:
+                if args[-1] == "name=" + file["name"]:
+                    raise KeyError  # GitHub may refuse the name that it has already
                 file["name"] = args[-1].removeprefix("name=")
                 return {k: v for k, v in file.items() if k != "data"}
             return json.loads(file["data"])
@@ -113,6 +115,13 @@ class GitHub(unittest.TestCase):
         self.site.fails = [("DELETE", "done")]
         place.delete("a.gz")
         self.assertEqual((self.site.names(), place.has("a.gz")), ([], False))
+
+    def test_renames_the_list_once(self):
+        self.site.add(publish.LIST, json.dumps({"maps": ["old"]}).encode())
+        place = publish.GitHub()
+        self.site.fails = [("PATCH", "done")]
+        place.write_list(self.file)
+        self.assertEqual((self.site.names(), place.read_list()), ([publish.LIST], {"maps": ["new"]}))
 
     def test_finds_the_list_that_a_run_left_under_its_other_name(self):
         self.site.add(publish.LIST, json.dumps({"maps": ["old"]}).encode())
