@@ -57,10 +57,14 @@ def gh(*args, waits=None):
             r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
         except FileNotFoundError:
             raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
-        if not r.returncode:
-            return json.loads(r.stdout) if r.stdout.strip() else None
         why = (r.stderr or r.stdout).strip()
-        is_down = re.search(r"HTTP 5\d\d|error connecting|timeout|timed out|connection re|EOF", why, re.I)
+        if not r.returncode:
+            try:
+                return json.loads(r.stdout) if r.stdout.strip() else None
+            except ValueError:
+                why = "a broken answer: " + r.stdout.strip()[:200]
+        # A refusal has its number, or is about signing in. All else is the connection or a broken answer, in many wordings
+        is_down = not re.search(r"HTTP 4\d\d|gh auth", why)
         if not is_down or wait is None:
             raise (Down if is_down else RuntimeError)(why)
         time.sleep(wait)
