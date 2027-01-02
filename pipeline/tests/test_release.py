@@ -9,6 +9,7 @@ import json
 import sqlite3
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -799,6 +800,41 @@ class Changes(Case):
         self.assertEqual(sorted((r["trip_short_name"], transit.ones(on[r["service_id"]] & 127)) for r in t.dicts("trips.txt")), [("1", 1), ("1", 6), ("2", 7)])
 
 
+class Together(Case):
+    PROGRAM = """
+import subprocess, sys, time
+sys.path.insert(0, {folder!r})
+import together
+
+def work(name):
+    print(name, flush=True)
+    time.sleep(60)
+
+if __name__ == "__main__":
+    if sys.argv[1:]:
+        together.end_with_parent()
+        subprocess.Popen([sys.executable, "-c", "import time; print('tool', flush=True); time.sleep(60)"])
+        work("build")
+    else:
+        with together.workers(1) as pool:
+            pool.submit(work, "worker")
+            together.run([sys.executable, __file__, "build"])
+"""
+
+    def test_everything_ends_with_a_release_that_is_killed(self):
+        """Its workers, its builds and their tools."""
+        path = self.at("program.py")
+        with open(path, "w") as f:
+            f.write(self.PROGRAM.format(folder=os.path.dirname(release.__file__)))
+        # All of them have the same output, which ends with the last one
+        with subprocess.Popen([sys.executable, path], stdout=subprocess.PIPE, text=True) as program:
+            self.assertEqual(sorted(program.stdout.readline().strip() for _ in range(3)), ["build", "tool", "worker"])
+            program.kill()
+            began = time.time()
+            self.assertEqual(program.stdout.read(), "")
+            self.assertLess(time.time() - began, 20)
+
+
 class Release(Case):
     """Which regions are built, held back and published, without building a map."""
 
@@ -809,7 +845,7 @@ class Release(Case):
         self.cut = release.Run.cut
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
-                                    (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
+                                    (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.together.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
 
@@ -854,7 +890,7 @@ class Release(Case):
             with open(path, "w") as f:
                 json.dump([dict(f, name="Blue Bus", dropped=[lost[args[2]], 100]) for f in feeds], f)
             return self.build(args, **more)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.run_it()
         self.assertEqual(sorted(self.web()), ["west"])
         self.run_it(anyway=["east"])
@@ -924,7 +960,7 @@ class Release(Case):
             return {k: v for k, v in run.counts.items() if v}
 
         self.addCleanup(setattr, check, "check_articles", check.check_articles)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.assertEqual(run(bad=["west"]), {"published": ["East"], "held back": ["West"]})
         self.assertEqual(run(), {"published": ["West"], "good": ["East"]})
         text = "two"
@@ -968,7 +1004,7 @@ class Release(Case):
         def build(args, **more):
             given.append(args[args.index("--cores") + 1])
             return self.build(args, **more)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.run_it(cores=10, memory=32 * GB)
         self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
 
@@ -1029,7 +1065,7 @@ class Release(Case):
             put("build", args[2], "valhalla.log")
             return self.build(args, **more) if args[2] not in self.broken else type("Failed", (), {"returncode": 1})
         self.broken = set()
-        release.subprocess.run = build
+        release.together.subprocess.run = build
 
     def test_leaves_only_the_last_good_files(self):
         self.work_files()

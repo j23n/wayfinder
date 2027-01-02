@@ -11,10 +11,10 @@ about 1 km past its border, so a point on the border is on the same road in both
 All points are in `places.sqlite`, and the main roads' also in the manifest, so the list of all maps has those.
 """
 import base64
-import concurrent.futures
 import json
-import multiprocessing
 import os
+
+import together
 
 # The most important first. The app knows them by their place here
 ROADS = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "track", "cycleway", "path", "ferry"]
@@ -90,7 +90,7 @@ def minutes(tar, points):
     if not points:
         return b""
     # Valhalla mixes up two maps that one process opens at the same time, so each gets a process of its own
-    with concurrent.futures.ProcessPoolExecutor(1, multiprocessing.get_context("spawn")) as pool:
+    with together.workers(1) as pool:
         return pool.submit(driven, tar, points).result()
 
 

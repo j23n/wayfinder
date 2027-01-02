@@ -17,14 +17,12 @@ What didn't change isn't checked again. So a map with only a new timetable needs
 """
 import argparse
 import collections
-import concurrent.futures
 import datetime
 import filecmp
 import gzip
 import hashlib
 import json
 import math
-import multiprocessing
 import os
 import random
 import re
@@ -37,6 +35,8 @@ import tempfile
 import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
+
+import together
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = "https://github.com/j23n/wayfinder/releases/download/maps/maps.json"
@@ -272,7 +272,7 @@ def pairs(places, count=TRIPS):
 def drive(tar, trips):
     """The minutes of each trip, on foot, by bike and by car. None where there is no way."""
     # Valhalla mixes up two maps that one process opens at the same time, so each gets a process of its own
-    with concurrent.futures.ProcessPoolExecutor(1, multiprocessing.get_context("spawn")) as pool:
+    with together.workers(1) as pool:
         return pool.submit(driven, tar, trips).result()
 
 
