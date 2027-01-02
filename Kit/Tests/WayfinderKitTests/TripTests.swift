@@ -231,6 +231,17 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2028-08-02 09:00")).isEmpty)
     }
 
+    /// The app goes on without a timetable that another version of nigiri wrote, or that is empty.
+    @Test func leavesOutATimetableThatItCantRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), file = folder.appendingPathComponent("tt.bin")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for data in [Data(), Data(repeating: 7, count: 4096)] {
+            try data.write(to: file)
+            #expect(throws: Pack.Problem.self) { try Timetable(folder: folder, feeds: [], timezone: .gmt) }
+        }
+    }
+
     @Test func looksBackOnlyToTheFirstDay() throws {
         let pack = try Packs.bologna.get(), stop = Coordinate(lat: 44.5056, lon: 11.3430), day = 86400.0
         func leaves(_ t: Timetable, _ time: Date) -> Bool { !t.departures(near: stop, within: 150, after: time).isEmpty }

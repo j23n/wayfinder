@@ -8,6 +8,9 @@
 #include <span>
 #include <vector>
 
+#include "cista/io.h"
+#include "cista/serialization.h"
+
 #include "geo/latlng.h"
 
 #include "nigiri/routing/get_fastest_direct.h"
@@ -175,6 +178,17 @@ std::unique_ptr<wt_result> result(wt_timetable const* t, n::pareto_set<r::journe
   return out;
 }
 
+// Maps the file instead of reading it, so that only the parts that a search needs take memory, and the system can drop them again.
+// cista writes to some of the pages, and keeps those to itself. It doesn't compare the file's checksum, which would read all of
+// it: a download was already checked, and its size is checked each time.
+cista::wrapped<n::timetable> open(std::filesystem::path const& file) {
+  auto mapped = cista::mmap{file.string().c_str(), cista::mmap::protection::COPY_ON_WRITE};
+  // Without WITH_INTEGRITY, but with the room that it takes in the file
+  constexpr auto const mode = cista::mode::WITH_STATIC_VERSION | cista::mode::SKIP_INTEGRITY | cista::mode::UNCHECKED;
+  auto const tt = cista::deserialize<n::timetable, mode>(mapped);
+  return {cista::memory_holder{cista::buf{std::move(mapped)}}, tt};
+}
+
 }  // namespace
 
 extern "C" {
@@ -182,7 +196,7 @@ extern "C" {
 wt_timetable* wt_open(char const* folder, char* problem, std::int32_t const size) {
   try {
     auto const p = std::filesystem::path{folder};
-    auto t = std::make_unique<wt_timetable>(wt_timetable{n::timetable::read(p / "tt.bin"), nullptr});
+    auto t = std::make_unique<wt_timetable>(wt_timetable{open(p / "tt.bin"), nullptr});
     if (std::filesystem::exists(p / "shapes")) {
       t->shapes_ = std::make_unique<n::shapes_storage>(p / "shapes", cista::mmap::protection::READ);
     }

@@ -677,6 +677,7 @@ final class AppModel {
         guard stack.count > 1 else { return }
         if case .navigation = screen { stopGuiding() }
         let was = stack.removeLast()
+        stopFinding()
         // The map stays as it is when a place closes
         let wasPlace = if case .place = was { true } else { false }
         switch screen {
@@ -829,6 +830,7 @@ final class AppModel {
         if guide != nil { stopGuiding() }
         query = ""
         stack = [.home]
+        stopFinding()
         size = restingSize
     }
 
@@ -1462,6 +1464,14 @@ final class AppModel {
                 if mode == settings.mode { showTrip() }
             }
         }
+    }
+
+    /// Ends the searches once the directions are closed. A long way through several maps would take the engine more than a minute.
+    private func stopFinding() {
+        guard !stack.contains(.directions) else { return }
+        finding.values.forEach { $0.cancel() }
+        finding = [:]
+        ways = ways.filter { $0.value != .looking && $0.value != .noLocation }
     }
 
     /// - Parameter passed: how many stops the person has behind them.

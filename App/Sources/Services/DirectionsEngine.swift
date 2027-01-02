@@ -53,6 +53,8 @@ actor DirectionsEngine {
     ///   - others: the maps that could be downloaded.
     ///   - beyond: regions without a map, whose main roads are in a network that could be downloaded.
     func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = [], beyond: [PackInfo] = []) throws -> Answer {
+        // The person may have closed the directions while this waited for the questions before it
+        try Task.checkCancellation()
         let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
         // Valhalla's own limits for a walk and a bike ride. Without them, looking for a way through many maps takes half a minute
         let limit = switch q.mode { case .walk: 250_000.0; case .bike: 500_000.0; case .car, .transit: Double.infinity }
