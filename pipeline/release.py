@@ -223,7 +223,7 @@ class Run:
         try:
             pictures.ranks(today=self.today)  # Once, and not for each map
         except (OSError, ValueError) as e:
-            self.say(f"{country}: there may be no pictures. {e}", look=True)
+            self.say(f"{country}: there may be no pictures, and no main sights on the map. {e}", look=True)
         if self.stored_articles and self.stored_pictures:
             return
         try:
@@ -283,7 +283,7 @@ class Run:
         name, new, old, cache = r["id"], self.at("maps", r["id"]), self.at("old", r["id"], "map"), self.at("old", r["id"], "files")
         ready = self.at("maps", name + ".json")
         goal = {"whole": whole, "timetable": self.print_of(feeds)}
-        there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "timetable"))
+        there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "railways.sqlite", "timetable"))
         done = json.load(open(ready)) if os.path.exists(ready) else None
         # A map that waits to be published may only need newer timetables. And it gets the articles and pictures that came since
         again = whole and done and done["whole"]
@@ -417,7 +417,7 @@ class Run:
         lets the app's code open it, and check.py wants to see every file."""
         path = os.path.join(folder, "manifest.json")
         info = json.load(open(path))
-        info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "timetable")}
+        info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "railways", "timetable")}
         with open(path, "w") as f:
             json.dump(info, f)
         if not os.path.exists(os.path.join(folder, "map.mbtiles")):

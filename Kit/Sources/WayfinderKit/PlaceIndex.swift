@@ -50,7 +50,8 @@ public final class PlaceIndex: Sendable {
     }
 
     public func place(_ id: String) -> Place? {
-        (try? db.rows("SELECT \(Self.columns) FROM place p WHERE osm=?", [.text(id)], Self.place))?.first
+        // The index leaves out the places without an ID, so SQLite only uses it when the question does too
+        (try? db.rows("SELECT \(Self.columns) FROM place p WHERE osm=? AND osm<>''", [.text(id)], Self.place))?.first
     }
 
     /// Where roads go on in the next maps. Older maps don't say.

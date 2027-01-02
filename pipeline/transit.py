@@ -39,7 +39,7 @@ import netex
 import versions
 
 SOURCE = "https://api.transitous.org/gtfs/"
-RULES = 1  # Goes up by one when a change here, in versions.py, changes.py or network.py gives other trips from the same files. Every timetable is then made again
+RULES = 2  # Goes up by one when a change here, in versions.py, changes.py or network.py gives other trips from the same files. Every timetable is then made again
 AHEAD = 400  # Days to keep. nigiri has room for 512
 SOON = 28  # Days to look at, to tell whether a file is alive
 FEWER = 0.6  # Of the trips on the same days in the last file. Less is a problem
@@ -57,6 +57,7 @@ NAMES = ["bus", "tram", "metro", "funicular", "train", "ferry"]  # Of these numb
 LIKE = 25  # Departures of each file, region, kind and day for which the map has to have a similar one
 NOWHERE = 900  # Seconds from one stop to the next at the same point that show that neither is there
 STAY = 1800  # Seconds that a train may wait before it goes on as another trip
+JOIN = 1200  # And when only its number says that it's the same train
 SAMPLE = 100  # Departures of each file and region that the finished timetable has to have
 REPLACES = re.compile(r"(SEV|EV)\b|SEV ?\d|(S|RB|RE|IRE|MEX|FEX|IC|ICE) ?\d")  # How lines of buses are called that run for a train
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -277,6 +278,55 @@ def line_of(short, long, agency):
     return agency if short == "DRF" and agency else re.sub(WORDS, "", called(short)) or called(long)
 
 
+def same_train(blocks, numbers, edges, on, stations):
+    """The blocks of trains that go on as another trip with the same number, though the file doesn't say that they do, and all
+    trips that go on in that way. Austria's
+    joins Munich to Bologna from Kufstein on, but not its first trip, and nobody can change there in two minutes. And Budapest
+    to Munich is in two blocks, one on either side of the border. nigiri joins the trips of a block where one begins at the very
+    stop that another ended at, on the days that both run."""
+    station = lambda stop: stations.get(stop) or stop
+    # In some small railways' timetables, a train keeps its number when it goes back
+    back = lambda trip, other: station(edges[trip][0][1]) == station(edges[other][1][1])
+    begin = collections.defaultdict(list)
+    for trip, (first, _) in edges.items():
+        for key in ("number", numbers.get(trip)), ("block", blocks.get(trip)):
+            if key[1]:
+                begin[key, first[1]].append(trip)
+    after, before = collections.defaultdict(set), collections.defaultdict(set)
+    for trip, (_, end) in edges.items():
+        for key in ("number", numbers.get(trip)), ("block", blocks.get(trip)):
+            for other in begin.get((key, end[1]), ()):
+                if other != trip and 0 <= edges[other][0][2] - end[2] <= JOIN and on[trip] & on[other]:
+                    after[trip].add(other)
+                    before[other].add(trip)
+    # Every trip's block, and a block's trips
+    block = {trip: blocks.get(trip) or f"number {numbers.get(trip)} of {trip}" for trip in edges}
+    trips, out = collections.defaultdict(set), {}
+    for trip, x in block.items():
+        trips[x].add(trip)
+
+    def strangers(a, b):
+        """Whether nigiri would join other trips too if the two blocks were one."""
+        return any(edges[x][1][1] == edges[y][0][1] and edges[y][0][2] > edges[x][0][2] and on[x] & on[y] and not (numbers.get(x) == numbers.get(y) and y in after[x])
+                   for one, two in ((a, b), (b, a)) for x in trips[one] for y in trips[two])
+
+    for trip in sorted(after, key=lambda x: (edges[x][0][2], x)):
+        for other in sorted(after[trip]):
+            if not numbers.get(trip) or numbers.get(trip) != numbers.get(other) or block[trip] == block[other]:
+                continue
+            days = on[trip] & on[other]
+            # With two trains to choose from on one day, nobody knows which one it is
+            unsure = any(days & on[x] for x in (after[trip] | before[other]) - {trip, other})
+            if unsure or back(trip, other) or strangers(block[trip], block[other]):
+                continue
+            keep, gone = sorted((block[trip], block[other]), key=lambda x: (x.startswith("number "), x != block[trip]))
+            trips[keep] |= trips.pop(gone)
+            for x in trips[keep]:
+                block[x] = out[x] = keep
+    on_as = lambda trip, other: numbers.get(trip) and numbers.get(trip) == numbers.get(other) and block[trip] == block[other] and not back(trip, other)
+    return {trip: x for trip, x in out.items() if x != blocks.get(trip)}, {trip for trip, others in after.items() if any(on_as(trip, x) for x in others)}
+
+
 def going_on(blocks, edges, on, calls, stations):
     """The regions of the trips that are one train with a trip that calls there. Austria's file has Munich to Bologna as three
     trips, and the last one begins at the Brenner, behind the border. `edges` has each trip's first and last call."""
@@ -402,12 +452,18 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
     trip_head, rows = t.rows("trips.txt")
     a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
     block = trip_head.index("block_id") if "block_id" in trip_head else None
-    trips, blocks = {}, {}  # And the trains that go on as another trip
+    number, sign = (trip_head.index(x) if x in trip_head else None for x in ("trip_short_name", "trip_headsign"))
+    trips, blocks, trains = {}, {}, {}  # And the trains that go on as another trip, and the numbers of all trains
     for r in rows:
         if on.get(service(r)) and r[b] in routes:
             trips[r[a]] = r[b], service(r)
-            if block is not None and r[block] and NAMES[modes[r[b]]] == "train":
-                blocks[r[a]] = r[block]
+            if block is not None and NAMES[modes[r[b]]] == "train":
+                if r[block]:
+                    blocks[r[a]] = r[block]
+                if number is not None and re.search(r"\d", r[number]):
+                    trains[r[a]] = r[number]
+    often = collections.Counter(trains.values())
+    trains = {trip: x for trip, x in trains.items() if often[x] > 1}
     repeats = {r["trip_id"] for r in t.dicts("frequencies.txt")}
     time_head, rows = t.rows("stop_times.txt")
     a, b = time_head.index("trip_id"), time_head.index("stop_id")
@@ -430,7 +486,7 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             k = home.get(r[b])
             if k is not None:
                 calls[r[a]] |= 1 << k
-            if r[a] in blocks and r[go]:
+            if r[go] and (r[a] in blocks or r[a] in trains):
                 first, end = edges.get(r[a]) or (None, None)
                 at = int(r[order]), r[b], seconds(r[go])
                 edges[r[a]] = min(first or at, at), max(end or at, at)
@@ -443,7 +499,13 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             if r[a] in trips and r[b] in home:
                 calls[r[a]] |= 1 << home[r[b]]
         print(f"  {name}: {len(lost)} stops are left out, because nobody knows where they are, such as {', '.join(sorted({names[s] for s in lost})[:3])}", flush=True)
-    for trip, bits in going_on(blocks, edges, {x: on[trips[x][1]] for x in edges}, calls, stations).items():
+    days = {x: on[trips[x][1]] for x in edges}
+    joined, further = same_train(blocks, trains, edges, days, stations)
+    blocks |= joined
+    # A sign with a trip's own last stop says too little when the train goes on. Without one, nigiri has the whole train's.
+    # A block can also be a train that turns around, as another number, and then the sign is right
+    signless = {x: {names[edges[x][1][1]], names.get(stations.get(edges[x][1][1]))} for x in further}
+    for trip, bits in going_on(blocks, {x: e for x, e in edges.items() if x in blocks}, days, calls, stations).items():
         calls[trip] = bits
     # Some have the same trip two or three times on a day, and the app would show each
     there, days_of, double = collections.defaultdict(int), {}, False
@@ -542,7 +604,6 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
         if not repeated and not apart and not double:
             others += ["calendar.txt", "calendar_dates.txt"]
         shape = trip_head.index("shape_id") if "shape_id" in trip_head else None
-        number = trip_head.index("trip_short_name") if "trip_short_name" in trip_head else None
         a, b, c = (trip_head.index(x) for x in ("trip_id", "route_id", "service_id"))
         numbers, shapes, services, lines = {}, {}, {k: collections.Counter() for k in used}, {k: collections.Counter() for k in used}
         files = {k: open(os.path.join(f, "trips.txt"), "w", newline="", encoding="utf-8") for k, f in work.items()}
@@ -555,6 +616,10 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
             if r[a] not in calls:
                 continue
             r[c] = trips[r[a]][1]
+            if r[a] in blocks:
+                r[block] = blocks[r[a]]
+                if sign is not None and r[sign] in signless.get(r[a], ()):
+                    r[sign] = ""
             way = way_of.get(r[a])
             if way is not None:
                 runs[way] |= on[r[c]]

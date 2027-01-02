@@ -57,10 +57,14 @@ def gh(*args, waits=None):
             r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
         except FileNotFoundError:
             raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
-        if not r.returncode:
-            return json.loads(r.stdout) if r.stdout.strip() else None
         why = (r.stderr or r.stdout).strip()
-        is_down = re.search(r"HTTP 5\d\d|error connecting|timeout|timed out|connection re|EOF", why, re.I)
+        if not r.returncode:
+            try:
+                return json.loads(r.stdout) if r.stdout.strip() else None
+            except ValueError:
+                why = "a broken answer: " + r.stdout.strip()[:200]
+        # A refusal has its number, or is about signing in. All else is the connection or a broken answer, in many wordings
+        is_down = not re.search(r"HTTP 4\d\d|gh auth", why)
         if not is_down or wait is None:
             raise (Down if is_down else RuntimeError)(why)
         time.sleep(wait)
@@ -154,7 +158,14 @@ class GitHub:
         del self.files[name]
 
     def rename_list(self):
-        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files[NEW]['id']}", "-f", f"name={LIST}")
+        id = self.files[NEW]["id"]
+        try:
+            self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{id}", "-f", f"name={LIST}")
+        except RuntimeError:
+            found = self.there().get(LIST)
+            if not found or found["id"] != id:  # Otherwise it went at the first try
+                raise
+            self.files[LIST] = found
         del self.files[NEW]
 
     def read_list(self):

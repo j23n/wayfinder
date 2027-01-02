@@ -193,8 +193,10 @@ struct MapView: UIViewRepresentable {
             }
             for id in ["poi", "number"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded }
             // Names of parts of a town look like those of the line's stops
-            for id in ["place-minor", "place-district", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
+            for id in ["place-minor", "place-district", "main-districts", "main-squares", "place-village"] { style.layer(withIdentifier: id)?.isVisible = !isFaded }
             style.layer(withIdentifier: "without-transit-stations")?.isVisible = !isPlain && !isFaded && !hasLines
+            // The best known sights and stations, which are there before all others
+            for id in ["main", "main-names"] { style.layer(withIdentifier: id)?.isVisible = !isPlain && !isFaded && !hasLines }
             style.layer(withIdentifier: "without-transit-ferry")?.isVisible = !hasLines
             // Between the lines, cafés and shops only have room up close
             style.layer(withIdentifier: "poi")?.minimumZoomLevel = hasLines ? 16 : 10
@@ -302,7 +304,7 @@ struct MapView: UIViewRepresentable {
             // A pin's body is above the point it stands for
             let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots", "mark-places"]).compactMap { $0.attribute(forKey: "id") as? String }
             if let mark = marks.first(where: { hit.contains($0.place.id) }) { model.tapped(mark.place); return }
-            let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0 == "without-transit-stations" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
+            let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0.hasPrefix("main") || $0 == "without-transit-stations" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
             let features = map.visibleFeatures(in: around, styleLayerIdentifiers: ids).sorted { distance($0, at, map) < distance($1, at, map) }
             for f in features {
                 if let place = model.place(osm: f.attribute(forKey: "osm") as? String, name: f.attribute(forKey: "name") as? String, near: Coordinate(f.coordinate)) {
