@@ -59,10 +59,11 @@ actor DirectionsEngine {
         _ = pack.timetable
     }
 
-    /// Closes the engines that a long trip opened, which take a lot of memory, and keeps the one of the map around here.
+    /// Closes the engines that a long trip opened, which take a lot of memory. The one of the map around here opens anew, because
+    /// Valhalla keeps the room of its largest search in it, whatever `takeLittle` says.
     func rest(keeping pack: Pack?) {
-        for name in used where name != pack?.id { engines[name] = nil }
-        used.removeAll { $0 != pack?.id }
+        (engines, used) = ([:], [])
+        if let pack { _ = try? engine(for: pack) }
     }
 
     /// The trips with the maps on the device.
@@ -268,7 +269,12 @@ actor DirectionsEngine {
 
     /// - Parameter under: the seconds that a way has to beat.
     private func itineraries(_ q: Question, through maps: Maps, under: TimeInterval = .infinity) throws -> [Itinerary] {
-        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
+        // Only this needs the quick engine, which takes some 45 MB
+        defer {
+            for name in used where name.hasPrefix("quick-") { engines[name] = nil }
+            used.removeAll { $0.hasPrefix("quick-") }
+        }
+        return try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
             func ask(within meters: Int?) throws -> [[TimeInterval?]] {
