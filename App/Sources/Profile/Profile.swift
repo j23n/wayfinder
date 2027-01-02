@@ -73,6 +73,7 @@ enum Profile {
     static func write(_ name: String, _ values: [String: Any]) {
         var all = values
         (all["phase"], all["scenario"], all["label"]) = (name, scenario ?? "", environment["PROFILE_LABEL"] ?? "")
+        all["clock"] = Date().timeIntervalSince1970
         guard let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]) else { return }
         out?.write(data + Data("\n".utf8))
     }
@@ -102,16 +103,16 @@ enum Profile {
     struct City {
         var center: Coordinate, from: Coordinate, to: Coordinate
         var queries: [String]
-        var landmark: String, stop: String, station: String
+        var landmark: String, other: String, stop: String, station: String
     }
 
     static let city: City = environment["PROFILE_CITY"] == "rome"
         ? City(center: Coordinate(lat: 41.8986, lon: 12.4769), from: Coordinate(lat: 41.9109, lon: 12.4763), to: Coordinate(lat: 41.8722, lon: 12.5010),
                queries: ["Basilica di San Pietro", "pizza", "quiet café with a terrace", "Via del Corso 300", "Trastevere", "cobbler", "hotel paris"],
-               landmark: "Colosseo", stop: "Argentina", station: "Roma Termini")
+               landmark: "Colosseo", other: "Pantheon", stop: "Argentina", station: "Roma Termini")
         : City(center: Coordinate(lat: 44.4938, lon: 11.3430), from: Coordinate(lat: 44.4938, lon: 11.3229), to: Coordinate(lat: 44.4949, lon: 11.3626),
                queries: ["Basilica di San Petronio", "pizza", "quiet café with a terrace", "Via Zamboni 33", "San Donato", "cobbler", "hotel paris"],
-               landmark: "Basilica di San Petronio", stop: "Piazza Maggiore", station: "Bologna Centrale")
+               landmark: "Basilica di San Petronio", other: "Basilica di Santo Stefano", stop: "Piazza Maggiore", station: "Bologna Centrale")
 
     private static func run(_ m: AppModel) async {
         write("launch", (launch as [String: Any]).merging(Meter.shared.now()) { a, _ in a }.merging(["packs": m.library.packs.count, "networks": m.library.networks.count, "problems": m.library.problems]) { a, _ in a })
@@ -132,6 +133,8 @@ enum Profile {
         default: break
         }
         write("end", Meter.shared.now())
+        // For a look at the memory
+        if let hold = environment["PROFILE_HOLD"].flatMap(Double.init) { await sleep(hold) }
         exit(0)
     }
 
@@ -185,12 +188,16 @@ enum Profile {
         for round in ["first", "again"] {
             for query in city.queries {
                 await phase("type '\(query)' \(round)", rest: 1) {
+                    // For each letter: how long it blocks the main thread, and the time to its answer, or -1 when the next letter comes first
+                    var blocked: [Double] = [], answers: [Double] = []
                     for i in query.indices {
+                        let start = CACurrentMediaTime(), isLast = query.index(after: i) == query.endIndex
                         m.query = String(query[...i])
-                        if query.index(after: i) != query.endIndex { await sleep(0.15) }
+                        blocked.append((CACurrentMediaTime() - start) * 1000)
+                        answers.append(await wait(upTo: isLast ? 120 : 0.15) { !m.isSearching })
+                        if !isLast { await sleep(0.15 - (CACurrentMediaTime() - start)) }
                     }
-                    let ms = await wait { !m.isSearching }
-                    return ["answer_ms": ms, "hits": m.hits.count]
+                    return ["answer_ms": answers.last ?? -1, "hits": m.hits.count, "letters_blocked_ms": blocked, "letters_answer_ms": answers]
                 }
                 m.query = ""
                 await sleep(0.5)
@@ -232,6 +239,13 @@ enum Profile {
             await phase("open article \(round)", rest: 2) { m.read(landmark); return [:] }
             await phase("back \(round)", rest: 1) { m.back(); m.back(); return [:] }
         }
+        // The first page of all also loads what every page needs, so this one says what a new page takes
+        if let other = await find(m, city.other) {
+            await sleep(1)
+            await phase("open another landmark", rest: 2) { m.openResult(other); return [:] }
+            m.back()
+            await sleep(1)
+        }
         for name in [city.station, city.stop] {
             guard let stop = await find(m, name) else { continue }
             await sleep(1)
@@ -261,17 +275,16 @@ enum Profile {
         write("look up a tapped place", ["alone_max_ms": alone.max() ?? 0, "alone_median_ms": alone.sorted()[alone.count / 2], "during_search_max_ms": during.max() ?? 0, "during_search_median_ms": during.sorted()[during.count / 2]])
     }
 
+    /// Two phases: until the way on screen is there, and until the others are.
     private static func route(_ m: AppModel, _ name: String, from: Coordinate, to: Coordinate, first: TravelMode) async {
         m.settings.mode = first
         m.directions(from: .point(from, name: "Start"))
         await sleep(1)
-        await phase(name, rest: 1) {
-            let start = CACurrentMediaTime()
-            m.set(.to, to: .place(.point(to, name: "End")))
+        let start = CACurrentMediaTime()
+        func answers(_ modes: [TravelMode]) async -> [String: Any] {
             var out: [String: Any] = [:]
-            let all = TravelMode.allCases
             _ = await wait(upTo: 300) {
-                for mode in all where out["\(mode)_ms"] == nil {
+                for mode in modes where out["\(mode)_ms"] == nil {
                     guard let way = m.ways[mode], way != .looking else { continue }
                     out["\(mode)_ms"] = (CACurrentMediaTime() - start) * 1000
                     switch way {
@@ -281,22 +294,29 @@ enum Profile {
                     default: out["\(mode)"] = "\(way)".prefix(40).description
                     }
                 }
-                return all.allSatisfy { out["\($0)_ms"] != nil }
+                return modes.allSatisfy { out["\($0)_ms"] != nil }
             }
             return out
         }
+        await phase(name, rest: 0) {
+            m.set(.to, to: .place(.point(to, name: "End")))
+            return await answers([first])
+        }
+        await phase("\(name), the other ways", rest: 1) { await answers(TravelMode.allCases.filter { $0 != first }) }
     }
 
+    /// PROFILE_MODE is the way to travel that's on screen.
     private static func directions(_ m: AppModel) async {
+        let mode = environment["PROFILE_MODE"].flatMap(TravelMode.init)
         for round in ["first", "again", "third"] {
-            await route(m, "across town \(round)", from: city.from, to: city.to, first: .walk)
+            await route(m, "across town \(round)", from: city.from, to: city.to, first: mode ?? .walk)
             m.goHome()
             await sleep(1)
         }
         // Each map's far corners
         if let box = m.library.pack(at: city.center)?.info.box {
             let c = box.center, a = Coordinate(lat: c.lat + (box.south - c.lat) * 0.6, lon: c.lon + (box.west - c.lon) * 0.6), b = Coordinate(lat: c.lat + (box.north - c.lat) * 0.6, lon: c.lon + (box.east - c.lon) * 0.6)
-            await route(m, "across the map", from: a, to: b, first: .car)
+            await route(m, "across the map", from: a, to: b, first: mode ?? .car)
             m.goHome()
         }
     }
@@ -463,7 +483,13 @@ final class Meter {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let now = CACurrentMediaTime()
-                if activity == .afterWaiting { self.awake = now } else if let awake = self.awake { self.busy.append(now - awake); self.awake = nil }
+                if activity == .afterWaiting { self.awake = now } else if let awake = self.awake {
+                    self.busy.append(now - awake)
+                    self.awake = nil
+                    if Profile.environment["PROFILE_PAUSES"] != nil, now - awake > 0.05 {
+                        Profile.write("pause", ["from": Date().timeIntervalSince1970 - (now - awake), "ms": (now - awake) * 1000])
+                    }
+                }
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
