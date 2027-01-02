@@ -245,7 +245,8 @@ enum Profile {
         guard let pack = m.library.pack(at: city.center) else { return }
         func look() -> Double {
             let start = CACurrentMediaTime()
-            _ = m.place(osm: landmark.id, name: landmark.name, near: landmark.coordinate)
+            _ = m.place(drawn: DrawnPlace(id: landmark.id, name: landmark.name, kind: landmark.kindID,
+                                          coordinate: landmark.coordinate))
             _ = pack.places.near(city.center)
             return (CACurrentMediaTime() - start) * 1000
         }
