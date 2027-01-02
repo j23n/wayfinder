@@ -144,15 +144,23 @@ public struct Timetables: Sendable {
             }
             if let last = out.last, let whole = ride(last, leg) { out[out.count - 1] = whole } else { out.append(leg) }
         }
-        return out
+        return seated(out)
+    }
+
+    /// Whether two timetables can mean one train: the RJX 162 is only an RJX in Switzerland's.
+    private static func isSame(_ one: Journey.Line, _ other: Journey.Line) -> Bool {
+        let (short, long) = one.ref.count < other.ref.count ? (one.ref, other.ref) : (other.ref, one.ref)
+        guard one.mode == other.mode else { return false }
+        return short == long || one.mode == "train" && !short.isEmpty && long.hasPrefix(short + " ") && long.dropFirst(short.count + 1).allSatisfy(\.isNumber)
     }
 
     /// Two rides as one, when the second one goes on where the first one ends.
     private static func ride(_ one: Journey.Leg, _ other: Journey.Leg) -> Journey.Leg? {
         guard case .ride(let line, let sign, let stops, let path) = other, case .ride(let before, let to, let first, let way) = one,
-              line.ref == before.ref, line.mode == before.mode, sign == to, let a = first.last, let b = stops.first,
-              a.coordinate.distance(to: b.coordinate) <= same, (0 ... 1200).contains(b.time.timeIntervalSince(a.time)) else { return nil }
-        return .ride(line: before, headsign: to, stops: first + stops.dropFirst(), path: way + path)
+              isSame(line, before), sign == to, let a = first.last, let b = stops.first,
+              // Two countries can have a station's point at either end of it
+              a.coordinate.distance(to: b.coordinate) <= (line.mode == "train" ? 2 * same : same), (0 ... 1200).contains(b.time.timeIntervalSince(a.time)) else { return nil }
+        return .ride(line: line.ref.count > before.ref.count ? line : before, headsign: to, stops: first + stops.dropFirst(), path: way + path)
     }
 
     /// Leaves out the changes from a train into itself, in one timetable. A bus of the same line is often another one.

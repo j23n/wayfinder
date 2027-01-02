@@ -112,15 +112,20 @@ actor DirectionsEngine {
         guard let timetable = first.timetable else { throw DirectionsProblem.noWay }
         // They throw when the directions don't open
         let engines = (try engine(for: first), try engine(for: last))
+        var asked: [[Coordinate]: [TimeInterval?]] = [:]  // Each search asks for the same walks again
         func walks(_ engine: Valhalla) -> Timetable.Walks {
             { place, others, back in
+                let ends = back ? others + [place] : [place] + others
+                if let known = asked[ends] { return known }
                 var found: [TimeInterval?]?
                 for meters in [nil] + Self.around where found?.contains(where: { $0 != nil }) != true {
                     guard let answer = try? engine.matrix(rawRequest: Directions.walksRequest(place, others, back: back, options: q.options, within: meters)),
                           let times = try? Directions.walks(from: answer), times.count == others.count else { continue }
                     found = times
                 }
-                return found ?? Timetable.estimate(place, others, back)
+                let times = found ?? Timetable.estimate(place, others, back)
+                asked[ends] = times
+                return times
             }
         }
         var known: [[Coordinate]: Trip] = [:], found: [Trip] = [], leaving = q.leaving, times: [Ride: [Date]] = [:]

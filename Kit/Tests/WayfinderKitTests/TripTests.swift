@@ -304,6 +304,21 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
                       ride("RJ 87", "Bologna", stop("Kufstein", 47, 100), stop("Brenner", 46, 120))] {
             #expect(legs(other).count == 5)
         }
+        // Each country's timetable has its own name for a train, and its own point for a long station
+        func over(_ first: String, _ second: String, _ lat: Double = 47.001) -> [Journey.Leg] {
+            Timetables.seated([walk, ride(first, "Zurich", stop("Vienna", 48, 0), stop("Buchs", 47, 60)), walk, ride(second, "Zurich", stop("Buchs SG", lat, 65), stop("Zurich", 46, 120)), walk])
+        }
+        for (first, second) in [("RJX 162", "RJX"), ("RJX", "RJX 162")] {
+            #expect({ if case .ride(let line, _, let stops, _) = over(first, second)[1] { line.ref == "RJX 162" && stops.count == 3 } else { false } }())
+        }
+        #expect(over("RJX 162", "RJX 164").count == 5 && over("RJX 162", "RJ").count == 5 && over("RJX 162", "RJX", 47.01).count == 5)
+    }
+
+    /// Every platform is a stop, and a city's main station can have the last ones within reach.
+    @Test func walksToEveryStopThatIsClose() throws {
+        let t = try #require(try Packs.bologna.get().timetable), station = Coordinate(lat: 44.505, lon: 11.343)
+        let all = t.stopsToWalkTo(station)
+        #expect(all.count > 60 && all.count == t.stops(around: station, within: 1000, limit: 1000).count)
     }
 
     @Test func listsDepartures() throws {
