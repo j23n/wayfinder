@@ -285,11 +285,22 @@ import WayfinderKit
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PackProtocol.self]
         let session = URLSession(configuration: configuration)
-        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "world/5/16/11.mvt"] {
+        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "world-names.json", "world/5/16/11.mvt"] {
             let url = try #require(URL(string: "http://wayfinder.map/" + path))
             let (data, response) = try await session.data(from: url)
             #expect((response as? HTTPURLResponse)?.statusCode == 200 && data.count > 1000, "\(path)")
         }
+    }
+
+    /// A detailed map has its own names, so the world's are marked there.
+    @Test func theWorldKnowsWhichNamesAreInMaps() async throws {
+        _ = try model()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PackProtocol.self]
+        let (data, _) = try await URLSession(configuration: configuration).data(from: #require(URL(string: "http://wayfinder.map/world-names.json")))
+        let all = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]), names = try #require(all["features"] as? [[String: Any]]).compactMap { $0["properties"] as? [String: Any] }
+        let isInside = { (town: String) in names.filter { $0["name"] as? String == town }.map { $0["inside"] as? Bool ?? false } }
+        #expect(isInside("Bologna") == [true] && isInside("Madrid") == [false])
     }
 
     @Test(arguments: ["bologna", "gordes"])

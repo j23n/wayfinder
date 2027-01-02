@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Makes the world around the detailed maps, in App/Resources/Style.
 
-    pipeline/world.py                 both files
-    pipeline/world.py --only shapes   world.json.gz: coasts, rivers, lakes and names, from Natural Earth
+    pipeline/world.py                 all files
+    pipeline/world.py --only shapes   world.json.gz and world-names.json.gz: coasts, rivers, lakes and names, from Natural Earth
     pipeline/world.py --only tiles    world.mbtiles: land and sea in steps of height, from Terrain Tiles, forests,
                                       sand and ice, from ESA WorldCover, and roads and borders, from Natural Earth
 """
@@ -59,6 +59,8 @@ ROADS = {4: 3, 5: 5, 6: 7}
 # A tile's width in points of height, and how much more it reads and keeps on each side
 SIZE, READ, KEEP = 512, 48, 24
 
+# A detailed map has these names too. The app marks the ones inside its maps, so they have a file of their own.
+DETAILED = {"city", "peak", "lake-name"}
 SEAS = {"ocean", "sea", "gulf", "bay", "strait", "channel"}
 # Where Natural Earth's English name is wrong or means something else
 NAMES = {
@@ -153,10 +155,11 @@ def shapes():
     out += [feature(g, t="city", name=town(p), rank=p["scalerank"]) for g, p in read("10m_cultural/ne_10m_populated_places")]
     out += [named(g, p, t="sea-name") for g, p in read("50m_physical/ne_50m_geography_marine_polys") if p["featurecla"] in SEAS and p["scalerank"] <= 5]
     out += [named(g, p, t="region-name") for g, p in read("50m_physical/ne_50m_geography_regions_polys") if p["featurecla"] in REGIONS and p["scalerank"] <= 5]
-    path = os.path.join(STYLE, "world.json.gz")
-    with open(path, "wb") as f:
-        f.write(gzip.compress(json.dumps({"type": "FeatureCollection", "features": out}, ensure_ascii=False, separators=(",", ":")).encode(), mtime=0))
-    print(dict(collections.Counter(f["properties"]["t"] for f in out)), os.path.getsize(path))
+    for name, isIn in (("world.json.gz", False), ("world-names.json.gz", True)):
+        path, some = os.path.join(STYLE, name), [f for f in out if (f["properties"]["t"] in DETAILED) == isIn]
+        with open(path, "wb") as f:
+            f.write(gzip.compress(json.dumps({"type": "FeatureCollection", "features": some}, ensure_ascii=False, separators=(",", ":")).encode(), mtime=0))
+        print(dict(collections.Counter(f["properties"]["t"] for f in some)), os.path.getsize(path))
 
 
 # Tiles
