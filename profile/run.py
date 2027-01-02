@@ -4,7 +4,7 @@
 Build it first, in Release and with the PROFILE condition:
 
   make project
-  xcodebuild -project Wayfinder.xcodeproj -scheme Wayfinder -configuration Release -sdk iphonesimulator \
+  xcodebuild -project Wayfinder.xcodeproj -scheme Wayfinder -configuration Release \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/Profile CODE_SIGNING_ALLOWED=NO \
     ARCHS=arm64 STRIP_INSTALLED_PRODUCT=NO 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PROFILE' build
 
