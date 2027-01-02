@@ -6,6 +6,7 @@ import datetime
 import importlib.util
 import io
 import json
+import sqlite3
 import os
 import shutil
 import sys
@@ -78,6 +79,22 @@ class Case(unittest.TestCase):
 class Transit(Case):
     def split(self, name, lines, **more):
         return transit.split(gtfs(self.at(name + ".zip"), lines, **more), name, [WEST, EAST], self.at("out"), TODAY)
+
+    def test_a_sign_has_only_its_number(self):
+        self.assertEqual([transit.line_of(x, "", "") for x in ("RNV 5", "TRAM1", "Linea 101", "Lin.9AB", "route2", "Linea SASSARI-SORSO", "ICE 25", "M1")],
+                         ["5", "1", "101", "9AB", "2", "Linea SASSARI-SORSO", "ICE 25", "M1"])
+
+    def test_operators_that_call_their_buses_trams(self):
+        def types(agency, signs, kind, name="de_DELFI"):
+            path = gtfs(self.at(name + ".zip"), [(sign, [0.1, 0.2], [8]) for sign in signs], agency=agency, kind=kind)
+            return "".join(r["route_type"] for r in transit.Tables(path).dicts("routes.txt"))
+        self.assertEqual([types("Bus Nürnberg", ["30", "N1"], 0), types("BOGESTRA Bus", ["345", "NE2"], 1)], ["33", "33"])
+        self.assertEqual([types("U-Bahn Nürnberg", ["U2"], 0), types("BOGESTRA Straßenbahn", ["302", "E302"], 1), types("Berliner Verkehrsbetriebe", ["U1", "U55"], 1)], ["1", "00", "11"])
+        self.assertEqual([types("Tram Nürnberg", ["4", "D"], 0), types("Bus Bahn GmbH", ["4"], 3), types("Metro Bus", ["1"], 1, "it_Rome")], ["00", "3", "1"])
+        for lines, warnings in ((30, 1), (20, 0)):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.split("blue", [(str(n), [0.1, 0.2], [8]) for n in range(lines)], kind=0)
+            self.assertEqual(out.getvalue().count("german_types"), warnings)
 
     def test_keeps_whole_trips(self):
         self.assertEqual(self.split("bus", [("1", [0.1, 0.2, 1.5], [8, 9]), ("2", [1.6, 1.7], [10]), ("3", [5, 6], [11])]), ["west", "east"])
@@ -171,6 +188,61 @@ class Transit(Case):
         self.assertEqual(trains(), ["1-8", "2-9"])
         # Not a bus that goes on as another line, another train, or one that leaves much later
         self.assertEqual((trains(kind=3), trains(block=""), trains(go="09:50")), (["1-8"], ["1-8"], ["1-8"]))
+
+    def test_joins_a_train_that_goes_on_with_the_same_number(self):
+        """Austria's file has RJ 87 from Munich to Kufstein, to the Brenner and to Verona. Its first trip has no block. Germany's
+        has all three in one. Each of them needs to be one train, because no file may lose a part of it to the other."""
+        Brenner = [("8701", "RJ 87", "munich", "13:32", "kufstein", "14:34", "daily"), ("8702", "RJ 87", "kufstein", "14:36", "brenner", "16:02", "daily"),
+                   ("8703", "RJ 87", "brenner", "16:14", "verona", "19:01", "daily")]
+        x = dict(munich=0.1, kufstein=0.5, brenner=1.5, verona=5)
+        def blocks(rows, *given, sign=""):
+            path = gtfs(self.at("rail.zip"), [("1", [0.1, 0.5, 1.5, 5], [8])], kind=2, last="20271231")
+            with zipfile.ZipFile(path) as z:
+                files = {n: z.read(n).decode() for n in z.namelist()}
+            files["stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon\n" + "".join(f"{n},{n},0.5,{at}\n" for n, at in x.items())
+            files["calendar.txt"] += "weekend,0,0,0,0,0,1,1,20260101,20271231\nweekdays,1,1,1,1,1,0,0,20260101,20271231\n"
+            files["trips.txt"] = "route_id,service_id,trip_id,trip_short_name,block_id,trip_headsign\n" + "".join(f"1,{r[6]},{r[0]},{r[1]},{b},{sign or r[4]}\n" for r, b in zip(rows, [*given, *[""] * len(rows)]))
+            files["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" + "".join(
+                f"{t},{a}:00,{a}:00,{f},0\n{t},{b}:00,{b}:00,{to},1\n" for t, _, f, a, to, b, _ in rows)
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in files.items():
+                    if n != "shapes.txt":
+                        z.writestr(n, text)
+            shutil.rmtree(self.at("out"), ignore_errors=True)
+            transit.split(path, "rail", [WEST, EAST], self.at("out"), TODAY)
+            return [r.split(",")[4] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
+        change = lambda i, **new: [tuple(new.get(k, v) for k, v in zip(("id", "number", "start", "go", "end", "there", "days"), r)) if j == i else r for j, r in enumerate(Brenner)]
+        # Austria's, Germany's, and a file without any blocks. The trip that is all in the east comes along
+        self.assertEqual(blocks(Brenner, "", "1501", "1501"), ["1501"] * 3)
+        self.assertEqual(blocks(Brenner, "7", "7", "7"), ["7"] * 3)
+        self.assertEqual(blocks(Brenner), ["number RJ 87 of 8701"] * 3)
+        # The sign in Munich says Verona, not Kufstein
+        signs = lambda: [r.split(",")[5] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
+        self.assertEqual(signs(), ["", "", "verona"])
+        blocks(Brenner, sign="verona")
+        self.assertEqual(signs(), ["verona"] * 3)
+        # The same carriages go back as another train, and then each keeps its sign
+        blocks([Brenner[0], ("8801", "RJ 88", "kufstein", "14:50", "munich", "15:52", "daily")], "7", "7")
+        self.assertEqual(signs(), ["kufstein", "munich"])
+        # Two blocks become one, but not when another train would be joined with them
+        self.assertEqual(blocks(Brenner, "1499", "1501", "1501"), ["1499"] * 3)
+        other = ("9001", "RJ 90", "kufstein", "18:00", "brenner", "19:30", "daily")
+        self.assertEqual(blocks([*Brenner, other], "1499", "1501", "1501", "1501"), ["1499", "1501", "1501", "1501"])
+        # Another number, another station, a long wait, and no day in common
+        alone = ["", "1501", "1501"]
+        self.assertEqual(blocks(change(0, number="RJ 85"), *alone), alone)
+        self.assertEqual(blocks(change(0, end="brenner"), *alone), alone)
+        self.assertEqual(blocks(change(0, there="14:10"), *alone), alone)
+        rest = [(*r[:6], "weekdays") for r in Brenner[1:]]
+        self.assertEqual(blocks([(*Brenner[0][:6], "weekend"), *rest], *alone), alone)
+        self.assertEqual(blocks([Brenner[0], ("8702", "RJ 87", "kufstein", "14:36", "munich", "15:38", "daily")]), ["", ""])  # It goes back
+        # Some days in common are enough, because nigiri joins them only then
+        self.assertEqual(blocks([Brenner[0], *rest], *alone), ["1501"] * 3)
+        # Two trains with that number: nobody knows which one goes on
+        self.assertEqual(blocks([*Brenner, ("8704", "RJ 87", "munich", "13:40", "kufstein", "14:33", "daily")], *alone), [*alone, ""])
+        # A train that two others start from, one a day of the week, goes on as either
+        either = [Brenner[0], (*Brenner[1][:6], "weekdays"), ("8705", "RJ 87", "kufstein", "14:40", "brenner", "16:10", "weekend")]
+        self.assertEqual(len(set(blocks(either))), 1)
 
     def test_says_which_kind_of_train_it_is(self):
         for kind, feed, line in ((101, "de_DELFI", "ICE 25"), (102, "de_DELFI", "IC 25"), (106, "de_DELFI", "25"), (101, "it_Italo", "25")):
@@ -496,6 +568,49 @@ class Weeks(unittest.TestCase):
         self.assertEqual(week(netex.dates_of("2026-12-29", "2027-01-05", "1000000", "")), ["01-04"])
 
 
+class Lines(Case):
+    def compared(self, signs, old, new, on_map=True, light_rail=()):
+        """What's found when a map with the metro 1, the tram M 2 and trams 30 to 39 gets a new timetable. `old` and `new` say which have times."""
+        for folder in ("old", "new"):
+            os.makedirs(self.at(folder))
+            with open(self.at(folder, "manifest.json"), "w") as f:
+                json.dump({"bbox": [10, 45, 11, 46], "timezone": "Europe/Rome", "timetables": [{"name": "A", "last": "2030-01-01"}]}, f)
+            with contextlib.closing(sqlite3.connect(self.at(folder, "places.sqlite"))) as db:
+                db.execute("CREATE TABLE place (id, name, kind, lat, lon, weight)")
+            with contextlib.closing(sqlite3.connect(self.at(folder, "railways.sqlite"))) as db:
+                db.execute("CREATE TABLE line (id, ref, mode)")
+                db.executemany("INSERT INTO line VALUES (?, ?, ?)", [("a", "1", "subway"), ("b", "M 2", "tram"), ("c", "", "tram"), ("d", "7", "train")] + [(f"e{n}", str(n), "tram") for n in range(30, 40)] + [(f"u{n}", f"U{n}", "train") for n in light_rail] if on_map else [])
+                db.commit()
+        answers = lambda rails: {"searches": [], "trips": [], "departures": [{"bus": 1}] * 3, "expected": [], "served": [], "departed": 1, "signs": signs, "rails": rails}
+        was, check.ask = check.ask, lambda tool, folder, questions: answers(new if folder.endswith("new") else old)
+        try:
+            return check.compare_app(self.at("new"), self.at("old"), "", TODAY)
+        finally:
+            check.ask = was
+
+    def test_lines_without_times(self):
+        problems, notes = self.compared(["L1", "M2"], [True] * 12, [True, False] + [True] * 10)
+        self.assertEqual((problems, notes), ([], ["1 of 12 metro and tram lines have no times next week: M 2"]))
+
+    def test_lines_that_lost_their_times(self):
+        problems, _ = self.compared(["L1", "M2"], [True] * 12, [False] * 4 + [True] * 8)
+        self.assertEqual(problems, ["public transport: 4 of 12 metro and tram lines have no times next week any more, such as 1, M 2, 30, 31"])
+
+    def test_buses_that_a_file_calls_trams(self):
+        problems, _ = self.compared(["L1", "M2"] + [str(n) for n in range(100, 120)], [True] * 12, [True] * 12)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("100, 101, 102, 103, 104 and 15 more of the timetable's 22", problems[0])
+
+    def test_light_rail_that_the_map_draws_as_trains(self):
+        problems, _ = self.compared([f"U{n}" for n in range(1, 16)], [True] * 12, [True] * 12, light_rail=range(1, 16))
+        self.assertEqual(problems, [])
+
+    def test_buses_that_a_file_calls_trams_where_the_map_has_none(self):
+        problems, _ = self.compared([str(n) for n in range(100, 120)], [], [], on_map=False)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("20. They may be buses", problems[0])
+
+
 class Unlike(unittest.TestCase):
     def test_finds_a_metro_that_is_missing_on_one_day(self):
         zone = ZoneInfo("Europe/Rome")
@@ -580,6 +695,23 @@ class Files(Case):
             run.cut_again(WEST, feeds)
         self.assertTrue(all(os.path.exists(f["path"]) for f in feeds))
 
+    def test_makes_every_timetable_again_after_a_change_to_the_choice_of_trips(self):
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}
+        self.files(near)
+        run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+        feeds = [{"path": "it_a.zip", "version": "1"}]
+        before, path = run.print_of(feeds), self.at("work", "split", "west", "it_a.zip")
+        with open(path, "w") as f:
+            f.write("old")
+        self.files(near)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), b"old")  # The same files and rules, so nothing is cut again
+        self.addCleanup(setattr, transit, "RULES", transit.RULES)
+        transit.RULES += 1
+        self.files(near)
+        self.assertTrue(zipfile.is_zipfile(path))
+        self.assertNotEqual(run.print_of(feeds), before)
+
     def test_tells_where_another_source_is_needed(self):
         """At six stops the bus of a file from Transitous calls, and at two one from a second source."""
         at = [x / 10 for x in range(1, 10)]
@@ -646,6 +778,7 @@ class Release(Case):
         super().setUp()
         self.version, self.bad, self.built, self.date, self.more = "1", set(), [], "2026-12-30", ["trails.sqlite", "railways.sqlite"]
         self.crossings, self.behind = True, []
+        self.cut = release.Run.cut
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
                                     (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
@@ -853,7 +986,6 @@ class Release(Case):
         def cut(run, wanted):
             put("split", "split.json")
             put("feeds", "bus.zip")
-            put("build", "heights", "N45.hgt.gz")
             for r in wanted:
                 put("cut", r["id"] + ".osm.pbf")
         self.addCleanup(setattr, release.Run, "cut", release.Run.cut)
@@ -882,10 +1014,35 @@ class Release(Case):
         self.broken = {"west"}
         self.run_it()
         self.assertEqual((sorted(self.web()), self.run.counts["failed"]), (["east"], ["West"]))
-        self.assertEqual(self.left(), {"feeds/bus.zip", "split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "maps/west.feeds.json"})
+        self.assertEqual(self.left(), {"feeds/bus.zip", "split/split.json", "cut/west.osm.pbf", "maps/west.feeds.json"})
         self.assertTrue(os.path.exists(self.at("work", "logs", "west.valhalla.txt")))
         self.broken = set()
         self.assertEqual((self.run_it(), self.left()), (["west"], {"feeds/bus.zip"}))
+
+    def test_never_deletes_what_it_downloaded(self):
+        """With the real steps around osmium. The next run takes the same file, and only an old one is downloaded again."""
+        def write(path, text):
+            with open(path, "w") as f:
+                f.write(text)
+        def cut(source, wanted):
+            with open(source) as f:
+                used.append(f.read())
+            for path in wanted:
+                write(path, "cut")
+        used, raw = [], self.at("data", "osm", "europe-italy.osm.pbf")
+        write(self.at("italy.pbf"), "first")
+        for thing, name, other in ((release, "EXTRACTS", "file://" + self.at("italy.pbf") + "?{}"), (release.data, "openstreetmap", lambda url, **more: release.data.fetch(url.split("?")[0], raw, release.data.OLD, **more)),
+                                   (build, "cut", cut), (release.network, "main_roads", lambda source, out: write(out, "roads")), (release.Run, "cut", self.cut)):
+            self.addCleanup(setattr, thing, name, getattr(thing, name))
+            setattr(thing, name, other)
+        self.run_it()
+        write(self.at("italy.pbf"), "second")
+        self.run_it(maps=True)
+        self.assertEqual((set(used), sorted(self.web())), ({"first"}, ["east", "west"]))
+        os.utime(raw, (0, 0))
+        self.run_it(maps=True)
+        with open(raw) as f:
+            self.assertEqual((used[-1], f.read()), ("second", "second"))
 
     def test_deletes_a_good_maps_timetable_files(self):
         self.work_files()
@@ -900,7 +1057,20 @@ class Release(Case):
     def test_keeps_the_working_files_when_asked(self):
         self.work_files()
         self.run_it(dry=True, keep=True)
-        self.assertLessEqual({"split/split.json", "build/heights/N45.hgt.gz", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
+        self.assertLessEqual({"split/split.json", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
+
+    def test_checks_a_new_timetable_against_the_maps_lines(self):
+        self.run_it()
+        old, seen = check.check, {}
+        def look(new, *more):
+            with open(os.path.join(new, "railways.sqlite")) as f:
+                seen[os.path.basename(new)] = f.read(), list(json.load(open(os.path.join(new, "manifest.json")))["sizes"])
+            return old(new, *more)
+        check.check, self.version = look, "2"
+        self.assertEqual(self.run_it(only_timetables=True), ["east timetable", "west timetable"])
+        self.assertEqual(seen, {r: (r + self.date, ["places", "railways", "timetable"]) for r in ("west", "east")})
+        open(self.at("railways.sqlite"), "w").close()
+        self.assertEqual(check.signed(self.folder, "tram"), [])
 
     def test_old_maps_are_built_again(self):
         self.date = "2026-11-20"

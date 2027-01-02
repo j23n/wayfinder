@@ -57,10 +57,14 @@ def gh(*args, waits=None):
             r = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
         except FileNotFoundError:
             raise RuntimeError("the command gh isn't there. Get it with brew install gh, then run gh auth login.") from None
-        if not r.returncode:
-            return json.loads(r.stdout) if r.stdout.strip() else None
         why = (r.stderr or r.stdout).strip()
-        is_down = re.search(r"HTTP 5\d\d|error connecting|timeout|timed out|connection re|EOF", why, re.I)
+        if not r.returncode:
+            try:
+                return json.loads(r.stdout) if r.stdout.strip() else None
+            except ValueError:
+                why = "a broken answer: " + r.stdout.strip()[:200]
+        # A refusal has its number, or is about signing in. All else is the connection or a broken answer, in many wordings
+        is_down = not re.search(r"HTTP 4\d\d|gh auth", why)
         if not is_down or wait is None:
             raise (Down if is_down else RuntimeError)(why)
         time.sleep(wait)
@@ -154,7 +158,14 @@ class GitHub:
         del self.files[name]
 
     def rename_list(self):
-        self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{self.files[NEW]['id']}", "-f", f"name={LIST}")
+        id = self.files[NEW]["id"]
+        try:
+            self.files[LIST] = gh("-X", "PATCH", f"repos/{REPO}/releases/assets/{id}", "-f", f"name={LIST}")
+        except RuntimeError:
+            found = self.there().get(LIST)
+            if not found or found["id"] != id:  # Otherwise it went at the first try
+                raise
+            self.files[LIST] = found
         del self.files[NEW]
 
     def read_list(self):
@@ -261,12 +272,15 @@ def checked(areas, found, source):
     return good
 
 
+def named(lists):
+    """The names of all files that are in use."""
+    return {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
+
+
 def publish(folders, place, say=print):
     """Puts maps and countries' networks up, and then the list, and returns it. A folder may lack files of the published map
     that didn't change."""
     lists = {"maps": [], "networks": [], **place.read_list()}
-    named = lambda: {f["sha256"] + ".gz" for maps in lists.values() for m in maps for f in m["files"]}
-    before = named()
     with tempfile.TemporaryDirectory() as work, concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         for at in folders:
             info = json.load(open(os.path.join(at, "manifest.json")))
@@ -304,20 +318,22 @@ def publish(folders, place, say=print):
         with open(path, "w") as f:
             json.dump({kind: sorted(maps, key=lambda m: (m["info"]["id"], m["info"]["format"])) for kind, maps in lists.items()}, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
-    # Someone may have the last list and be downloading with it, so what it names goes next time
-    place.clean(before | named())
+    place.clean(named(lists))
     return lists
 
 
 def retire(ids, place):
-    """Takes maps off the list, such as one that was split. Their files go with the next map that is published."""
+    """Takes maps off the list, such as one that was split, and deletes their files."""
     lists = {"maps": [], "networks": [], **place.read_list()}
+    for country in {m["info"]["country"] for m in lists["maps"] if m["info"]["id"] in ids}:
+        place.of(country)  # To clean it
     lists["maps"] = [m for m in lists["maps"] if m["info"]["id"] not in ids]
     with tempfile.TemporaryDirectory() as work:
         path = os.path.join(work, LIST)
         with open(path, "w") as f:
             json.dump(lists, f, ensure_ascii=False, separators=(",", ":"))
         place.write_list(path)
+    place.clean(named(lists))
     return lists
 
 

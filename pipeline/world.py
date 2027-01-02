@@ -35,9 +35,11 @@ from shapely import STRtree
 from shapely.geometry import box, mapping, shape
 from shapely.ops import unary_union
 
+import data
+
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 STYLE = os.path.join(ROOT, "App/Resources/Style")
-WORK = os.path.join(ROOT, ".build/world")
+WORK = data.at("world")
 NATURAL_EARTH = "https://naturalearth.s3.amazonaws.com/"
 TERRAIN = "https://elevation-tiles-prod.s3.amazonaws.com/terrarium/"
 LAND_COVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/"

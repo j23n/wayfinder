@@ -24,7 +24,8 @@
 
 It can stop at any time: the next run carries on where it was. It works in .build/release, and report.txt there says
 what happened. It needs about 40 GB there, because a map is deleted once it's published. At its end, only what the
-next run needs stays: maps that aren't published, and the operators' last good files in feeds.
+next run needs stays: maps that aren't published, and the operators' last good files in feeds. The files from
+OpenStreetMap, the heights and the articles are in ~/wayfinder-data, which all runs share and none deletes (data.py).
 """
 import argparse
 import concurrent.futures
@@ -45,6 +46,7 @@ import articles
 import build
 import check
 import crossings
+import data
 import divide
 import native
 import network
@@ -89,7 +91,7 @@ class Run:
         self.borders = {}  # The manifests of the maps that this run built
         self.files, self.day = {}, self.today  # The operators' files, and the day that they were cut up for
         self.counts = {"published": [], "good": [], "held back": [], "failed": []}
-        for folder in ("osm", "cut", "feeds", "split", "maps", "main", "old", "logs"):
+        for folder in ("cut", "feeds", "split", "maps", "main", "old", "logs"):
             os.makedirs(self.at(folder), exist_ok=True)
         self.state = self.read("state.json", {})
 
@@ -119,7 +121,7 @@ class Run:
         codes = {CODES[r["country"]] for r in chosen}
         done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
-        borders = hashlib.sha256(open(regions.FILE, "rb").read() + b"and their numbers").hexdigest()
+        borders = hashlib.sha256(open(regions.FILE, "rb").read() + f"rules {transit.RULES}".encode()).hexdigest()
         if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))
@@ -176,18 +178,13 @@ class Run:
 
     @staticmethod
     def print_of(feeds):
-        """What tells one set of files from another."""
-        return hashlib.sha256(json.dumps(sorted([os.path.basename(f["path"]), f["version"]] for f in feeds)).encode()).hexdigest()
+        """What tells one set of files from another, and from the same files when other trips are chosen."""
+        return hashlib.sha256(json.dumps([transit.RULES, sorted([os.path.basename(f["path"]), f["version"]] for f in feeds)]).encode()).hexdigest()
 
     # OpenStreetMap
 
     def extract(self, name):
-        path = self.at("osm", name.replace("/", "-") + ".osm.pbf")
-        if os.path.exists(path) and time.time() - os.path.getmtime(path) > OLD * 86400:
-            os.remove(path)
-        if not os.path.exists(path):
-            self.say(f"downloading OpenStreetMap's {name}")
-        return build.fetch(EXTRACTS.format(name), path)
+        return data.openstreetmap(EXTRACTS.format(name), say=lambda _: self.say(f"downloading OpenStreetMap's {name}"))
 
     def cut(self, wanted):
         """Cuts regions of one country out of its file."""
@@ -212,7 +209,6 @@ class Run:
                 os.replace(pieces[0], out)
         for x in names:
             network.main_roads(self.extract(x), self.main(x))
-            os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
 
     def main(self, x):
         """Where the main roads of a country's file are kept for its network."""
@@ -227,7 +223,7 @@ class Run:
         try:
             pictures.ranks(today=self.today)  # Once, and not for each map
         except (OSError, ValueError) as e:
-            self.say(f"{country}: there may be no pictures. {e}", look=True)
+            self.say(f"{country}: there may be no pictures, and no main sights on the map. {e}", look=True)
         if self.stored_articles and self.stored_pictures:
             return
         try:
@@ -287,7 +283,7 @@ class Run:
         name, new, old, cache = r["id"], self.at("maps", r["id"]), self.at("old", r["id"], "map"), self.at("old", r["id"], "files")
         ready = self.at("maps", name + ".json")
         goal = {"whole": whole, "timetable": self.print_of(feeds)}
-        there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "timetable"))
+        there = check.published(name, old, cache, self.source, only=None if whole else ("manifest.json", "places.sqlite", "railways.sqlite", "timetable"))
         done = json.load(open(ready)) if os.path.exists(ready) else None
         # A map that waits to be published may only need newer timetables. And it gets the articles and pictures that came since
         again = whole and done and done["whole"]
@@ -421,7 +417,7 @@ class Run:
         lets the app's code open it, and check.py wants to see every file."""
         path = os.path.join(folder, "manifest.json")
         info = json.load(open(path))
-        info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "timetable")}
+        info["sizes"] = {k: v for k, v in info["sizes"].items() if k in ("places", "railways", "timetable")}
         with open(path, "w") as f:
             json.dump(info, f)
         if not os.path.exists(os.path.join(folder, "map.mbtiles")):
@@ -472,7 +468,6 @@ class Run:
                 for x in extracts:
                     if not fresh(x):
                         network.main_roads(self.extract(x), self.main(x))
-                        os.remove(self.at("osm", x.replace("/", "-") + ".osm.pbf"))
                 roads = [self.main(x) for x in extracts]
             network.make(country, roads, trains, maps, new, old(), self.at("build", name), self.cores, self.today)
             shutil.rmtree(self.at("build", name), ignore_errors=True)
@@ -613,15 +608,11 @@ class Run:
         """Deletes the working files at the end of a run, but for those that the next one needs to carry on."""
         if self.keep:
             return
-        # A map's own working files are made again with it. The heights are downloads that all maps share
-        for name in os.listdir(self.at("build")) if os.path.exists(self.at("build")) else []:
-            if name != "heights":
-                self.drop("build", name)
+        self.drop("build")
         to_build = stopped or self.counts["failed"] or os.listdir(self.at("cut"))
         to_publish = any(f.endswith(".json") for f in os.listdir(self.at("maps")))
         if not to_build:
-            for name in ("build", "osm", "old"):
-                self.drop(name)
+            self.drop("old")
         if not to_build and not to_publish:
             self.drop("split")
 
@@ -685,7 +676,10 @@ def main():
         sys.exit(f"These aren't here: {', '.join(missing())}. pipeline/README.md says how to get them.")
     if not a.timetables:
         try:
-            native.tool("places")  # Now, and not after an hour
+            # Now, and not after an hour
+            native.tool("places")
+            for name in ("articles.sqlite", "pictures.sqlite", "qrank.csv.gz"):
+                data.at(name)
         except RuntimeError as e:
             sys.exit(str(e))
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds

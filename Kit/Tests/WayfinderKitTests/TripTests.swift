@@ -65,6 +65,9 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         // Only an end may move to another street
         let wide = Directions.request(from: c, to: end, mode: .car, trip: [end], within: 200)
         #expect(wide.contains(#""radius":200"#) && wide.contains(#""minimum_reachability":0"#) && !Directions.request(from: c, to: end, mode: .car).contains("radius"))
+        // For a walk only one of them does
+        let counts = [(true, true), (true, false), (false, true)].map { Directions.request(from: c, to: end, mode: .walk, within: 200, atStart: $0.0, atEnd: $0.1).components(separatedBy: "radius").count - 1 }
+        #expect(counts == [2, 1, 1])
     }
 }
 
@@ -228,6 +231,17 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
         #expect(!t.departures(near: Coordinate(lat: 44.5056, lon: 11.3430), within: 150, after: date("2028-08-02 09:00")).isEmpty)
     }
 
+    /// The app goes on without a timetable that another version of nigiri wrote, or that is empty.
+    @Test func leavesOutATimetableThatItCantRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), file = folder.appendingPathComponent("tt.bin")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for data in [Data(), Data(repeating: 7, count: 4096)] {
+            try data.write(to: file)
+            #expect(throws: Pack.Problem.self) { try Timetable(folder: folder, feeds: [], timezone: .gmt) }
+        }
+    }
+
     @Test func looksBackOnlyToTheFirstDay() throws {
         let pack = try Packs.bologna.get(), stop = Coordinate(lat: 44.5056, lon: 11.3430), day = 86400.0
         func leaves(_ t: Timetable, _ time: Date) -> Bool { !t.departures(near: stop, within: 150, after: time).isEmpty }
@@ -381,8 +395,35 @@ func trip(_ name: String, _ mode: TravelMode) throws -> Trip {
 
     @Test func readsHowLongWalksTake() throws {
         let request = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true)
+        // Only the place itself can be behind a wall, and never a stop
+        let around = Directions.walksRequest(Coordinate(lat: 1, lon: 2), [Coordinate(lat: 3, lon: 4)], back: true, within: 100)
+        #expect(around.components(separatedBy: #""radius":100"#).count == 2 && around.contains(#""targets":[{"lat":1,"lon":2,"radius":100"#) && !request.contains("radius"))
         #expect(request.contains(#""sources":[{"lat":3,"lon":4,"#) && request.contains(#""targets":[{"lat":1,"lon":2,"#))
         #expect(try Directions.walks(from: #"{"sources_to_targets":[[{"time":61.5,"distance":0.1},{"time":null,"distance":null}]]}"#) == [61.5, nil])
+        // Valhalla's own mistake in Ancona: minus 88 seconds
+        let broken = #"{"sources_to_targets":[[{"time":18446744073709551528,"distance":0.5}]]}"#
+        #expect(try Directions.walks(from: broken) == [400] && Directions.times(from: broken) == [[nil]])
+    }
+
+    @Test func leavesMoreTimeToChange() throws {
+        let t = try #require(try Packs.bologna.get().timetable), now = try #require(ISO8601DateFormatter().date(from: "2027-01-13T08:00:00Z"))
+        /// The shortest time from one ride to the next, without the walk.
+        func wait(_ changing: Int) -> Double? {
+            let found = t.nextJourneys(from: Coordinate(lat: 44.49381, lon: 11.34293), to: Coordinate(lat: 44.5308, lon: 11.2927), leaving: now, changing: changing)
+            return found.flatMap { j in
+                var last: Date?, walked = 0.0, out: [Double] = []
+                for leg in j.legs {
+                    switch leg {
+                    case .walk(_, _, _, _, let seconds): walked += seconds
+                    case .ride(_, _, let stops, _):
+                        if let last { out.append(stops[0].time.timeIntervalSince(last) - walked) }
+                        (last, walked) = (stops.last?.time, 0)
+                    }
+                }
+                return out
+            }.min()
+        }
+        #expect(try #require(wait(0)) < 600 && #require(wait(10)) >= 600)
     }
 
     @Test func aJourneyIsATrip() throws {

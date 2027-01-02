@@ -200,6 +200,10 @@ import WayfinderKit
         FakeOpenStreetMap.state.withLock { $0 = .init() }
         await community.send()
         #expect(community.additions.count == 3 && community.additions.allSatisfy(\.isSent))
+
+        // One that's added while another is on its way goes out too, and doesn't only wait
+        async let five = community.add(NewPlace(type, at: at, values: ["name": "Cinque"])), six = community.add(NewPlace(type, at: at, values: ["name": "Sei"]))
+        for added in await [five, six] { guard case .sent = added else { Issue.record("not sent"); return } }
     }
 
     @Test func picturesDontSayWhereTheyWereTaken() async throws {
@@ -304,6 +308,30 @@ import WayfinderKit
             #expect(!trip.ways.isEmpty && MapLine.lines(of: trip, from: 0, isPlanning: true).map(\.color) == trip.ways.map { Theme.wayHex($0.value) })
             #expect(MapLine.lines(of: trip, from: 0, isPlanning: false).map(\.color) == [Theme.accentHex])
         }
+    }
+
+    /// Closing the directions ends their searches, and going back to them from another page doesn't.
+    @Test func stopsLookingOnceDirectionsClose() async throws {
+        let m = try model()
+        m.look(at: try #require(m.library.pack("bologna")))
+        let there = place(m, "There", 1500, 100)
+        // Nothing starts later either, when the location arrives
+        m.directions(to: there)
+        #expect(m.ways[.walk] == .noLocation)
+        m.back()
+        stand(m, at: m.center)
+        #expect(m.ways.isEmpty)
+        for close in [{ m.back() }, { m.goHome() }] {
+            m.directions(to: there)
+            #expect(TravelMode.allCases.allSatisfy { m.ways[$0] == .looking })
+            close()
+            #expect(m.screen == .home && m.ways.isEmpty)
+        }
+        m.directions(to: there)
+        m.choose(.newStop)
+        m.back()
+        #expect(m.screen == .directions)
+        try await wait { TravelMode.allCases.allSatisfy { m.ways[$0] != nil && m.ways[$0] != .looking } }
     }
 
     /// The timetable's journeys, with walks from the directions engine: the main square to the airport's terminal by
