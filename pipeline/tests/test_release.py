@@ -682,6 +682,34 @@ class Files(Case):
         del near["it_a"]
         self.assertEqual(self.files(near), ["it_b.zip"])
 
+    def test_cuts_a_file_up_for_regions_that_an_earlier_run_left_out(self):
+        """A run for one region doesn't leave a hole for the next one, which has more."""
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2, 1.5, 1.6], [8])]), "1")}
+        self.assertEqual((self.files(near), self.files(near, EAST)), (["it_a.zip"], ["it_a.zip"]))
+
+    def test_takes_the_files_of_every_country_with_maps(self):
+        """Else a map at the border would lose its foreign trains when only its own country is released."""
+        asked = []
+        with unittest.mock.patch.object(release.regions, "load", lambda: [WEST, EAST]), unittest.mock.patch.object(transit, "refresh", lambda folder, codes, *a: asked.append(codes) or {}):
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            run.listed = [{"info": {"country": c, "format": f}} for c, f in (("Austria", build.FORMAT), ("France", build.FORMAT - 1))]
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.timetables([WEST])
+        self.assertEqual(asked, [{"at", "it"}])
+
+    def test_cuts_a_file_up_again_when_a_part_is_missing(self):
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}
+        self.files(near)
+        for end in (".json", ".npy", ".ways.npz"):
+            os.remove(self.at("work", "split", "west", "it_a" + end))
+            self.assertEqual(self.files(near), ["it_a.zip"], end)
+
+    def test_tries_a_file_again_that_could_not_be_cut_up(self):
+        with open(self.at("bad.zip"), "w") as f:
+            f.write("not a zip")
+        self.assertEqual(self.files({"it_a": (self.at("bad.zip"), "1")}), [])
+        self.assertEqual(self.files({"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}), ["it_a.zip"])
+
     def test_cuts_a_file_again_for_a_map_that_is_built_again(self):
         """A good map's part is deleted, to save room."""
         self.files({name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))})
@@ -967,6 +995,13 @@ class Release(Case):
         release.Run.cut = cut
         self.run_it()
         self.assertEqual(self.built, ["east", "west"])
+
+    def test_says_when_a_map_with_a_timetable_has_no_files_any_more(self):
+        self.run_it()
+        release.Run.timetables = lambda run, chosen: {r["id"]: [] if r["id"] == "west" else [{"path": "bus.zip", "version": "1", "expected": []}] for r in chosen}
+        self.run_it()
+        self.assertTrue(self.run.look)
+        self.assertIn("LOOK: These have a timetable online, and no file of an operator now: West", self.run.lines)
 
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
