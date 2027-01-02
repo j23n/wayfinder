@@ -9,7 +9,6 @@ import WayfinderKit
 @MainActor @Observable
 final class LocationService: NSObject, CLLocationManagerDelegate {
     private(set) var fix: CLLocation?
-    private(set) var heading: Double?
     private(set) var status: CLAuthorizationStatus
     var isPreview = false { didSet { if !isPreview, oldValue { fix = real; relay.send(fix) } } }
 
@@ -39,13 +38,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         guard isLive else { return }
         if status == .notDetermined { manager.requestWhenInUseAuthorization() }
         manager.startUpdatingLocation()
-        manager.startUpdatingHeading()
     }
 
-    func stop() {
-        manager.stopUpdatingLocation()
-        manager.stopUpdatingHeading()
-    }
+    func stop() { manager.stopUpdatingLocation() }
 
     /// Directions go on while the phone is locked or another app is open.
     func setNavigating(_ on: Bool) {
@@ -75,16 +70,6 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     func received(_ location: CLLocation) {
         real = location
         if !isPreview { accept(location) }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
-        let value = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
-        // The manager calls on the main thread, where it was made
-        nonisolated(unsafe) let sent = newHeading
-        MainActor.assumeIsolated {
-            heading = value
-            relay.send(sent)
-        }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -124,6 +109,5 @@ final class LocationRelay: NSObject, @preconcurrency MLNLocationManager {
         if let location { delegate?.locationManager(self, didUpdate: [location]) }
     }
 
-    func send(_ heading: CLHeading) { delegate?.locationManager(self, didUpdate: heading) }
     func changed() { delegate?.locationManagerDidChangeAuthorization(self) }
 }
