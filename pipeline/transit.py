@@ -279,11 +279,14 @@ def line_of(short, long, agency):
 
 
 def same_train(blocks, numbers, edges, on, stations):
-    """The blocks of trains that go on as another trip with the same number, though the file doesn't say that they do. Austria's
+    """The blocks of trains that go on as another trip with the same number, though the file doesn't say that they do, and all
+    trips that go on in that way. Austria's
     joins Munich to Bologna from Kufstein on, but not its first trip, and nobody can change there in two minutes. And Budapest
     to Munich is in two blocks, one on either side of the border. nigiri joins the trips of a block where one begins at the very
     stop that another ended at, on the days that both run."""
     station = lambda stop: stations.get(stop) or stop
+    # In some small railways' timetables, a train keeps its number when it goes back
+    back = lambda trip, other: station(edges[trip][0][1]) == station(edges[other][1][1])
     begin = collections.defaultdict(list)
     for trip, (first, _) in edges.items():
         for key in ("number", numbers.get(trip)), ("block", blocks.get(trip)):
@@ -314,15 +317,14 @@ def same_train(blocks, numbers, edges, on, stations):
             days = on[trip] & on[other]
             # With two trains to choose from on one day, nobody knows which one it is
             unsure = any(days & on[x] for x in (after[trip] | before[other]) - {trip, other})
-            # In some small railways' timetables, a train keeps its number when it goes back
-            back = station(edges[trip][0][1]) == station(edges[other][1][1])
-            if unsure or back or strangers(block[trip], block[other]):
+            if unsure or back(trip, other) or strangers(block[trip], block[other]):
                 continue
             keep, gone = sorted((block[trip], block[other]), key=lambda x: (x.startswith("number "), x != block[trip]))
             trips[keep] |= trips.pop(gone)
             for x in trips[keep]:
                 block[x] = out[x] = keep
-    return {trip: x for trip, x in out.items() if x != blocks.get(trip)}
+    on_as = lambda trip, other: numbers.get(trip) and numbers.get(trip) == numbers.get(other) and block[trip] == block[other] and not back(trip, other)
+    return {trip: x for trip, x in out.items() if x != blocks.get(trip)}, {trip for trip, others in after.items() if any(on_as(trip, x) for x in others)}
 
 
 def going_on(blocks, edges, on, calls, stations):
@@ -498,9 +500,11 @@ def split(path, name, regions, out, today, only=None, bend=BEND):
                 calls[r[a]] |= 1 << home[r[b]]
         print(f"  {name}: {len(lost)} stops are left out, because nobody knows where they are, such as {', '.join(sorted({names[s] for s in lost})[:3])}", flush=True)
     days = {x: on[trips[x][1]] for x in edges}
-    blocks |= same_train(blocks, trains, edges, days, stations)
-    # A sign with a trip's own last stop says too little when the train goes on. Without one, nigiri has the whole train's
-    signless = {x: {names[edges[x][1][1]], names.get(stations.get(edges[x][1][1]))} for x in blocks if x in edges}
+    joined, further = same_train(blocks, trains, edges, days, stations)
+    blocks |= joined
+    # A sign with a trip's own last stop says too little when the train goes on. Without one, nigiri has the whole train's.
+    # A block can also be a train that turns around, as another number, and then the sign is right
+    signless = {x: {names[edges[x][1][1]], names.get(stations.get(edges[x][1][1]))} for x in further}
     for trip, bits in going_on(blocks, {x: e for x, e in edges.items() if x in blocks}, days, calls, stations).items():
         calls[trip] = bits
     # Some have the same trip two or three times on a day, and the app would show each

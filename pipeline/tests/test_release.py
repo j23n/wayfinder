@@ -218,9 +218,12 @@ class Transit(Case):
         self.assertEqual(blocks(Brenner), ["number RJ 87 of 8701"] * 3)
         # The sign in Munich says Verona, not Kufstein
         signs = lambda: [r.split(",")[5] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
-        self.assertEqual(signs(), [""] * 3)
+        self.assertEqual(signs(), ["", "", "verona"])
         blocks(Brenner, sign="verona")
-        self.assertEqual(signs(), ["verona", "verona", ""])
+        self.assertEqual(signs(), ["verona"] * 3)
+        # The same carriages go back as another train, and then each keeps its sign
+        blocks([Brenner[0], ("8801", "RJ 88", "kufstein", "14:50", "munich", "15:52", "daily")], "7", "7")
+        self.assertEqual(signs(), ["kufstein", "munich"])
         # Two blocks become one, but not when another train would be joined with them
         self.assertEqual(blocks(Brenner, "1499", "1501", "1501"), ["1499"] * 3)
         other = ("9001", "RJ 90", "kufstein", "18:00", "brenner", "19:30", "daily")
