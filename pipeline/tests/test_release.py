@@ -1004,6 +1004,19 @@ class Release(Case):
         self.run_it(dry=True, keep=True)
         self.assertLessEqual({"split/split.json", "cut/west.osm.pbf", "cut/east.osm.pbf", "maps/west.json"}, self.left())
 
+    def test_checks_a_new_timetable_against_the_maps_lines(self):
+        self.run_it()
+        old, seen = check.check, {}
+        def look(new, *more):
+            with open(os.path.join(new, "railways.sqlite")) as f:
+                seen[os.path.basename(new)] = f.read(), list(json.load(open(os.path.join(new, "manifest.json")))["sizes"])
+            return old(new, *more)
+        check.check, self.version = look, "2"
+        self.assertEqual(self.run_it(only_timetables=True), ["east timetable", "west timetable"])
+        self.assertEqual(seen, {r: (r + self.date, ["places", "railways", "timetable"]) for r in ("west", "east")})
+        open(self.at("railways.sqlite"), "w").close()
+        self.assertEqual(check.signed(self.folder, "tram"), [])
+
     def test_old_maps_are_built_again(self):
         self.date = "2026-11-20"
         self.run_it()
