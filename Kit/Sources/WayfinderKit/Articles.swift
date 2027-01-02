@@ -77,9 +77,9 @@ public struct Picture: Hashable, Sendable {
 public final class ArticleIndex: Sendable {
     private let db: Database
 
-    public init(file: URL) throws {
+    public init(file: URL, isKnown: Bool = false) throws {
         db = try Database(readOnly: file)
-        _ = try db.rows("SELECT wikidata FROM article LIMIT 1") { $0.text(0) }
+        if !isKnown { _ = try db.rows("SELECT wikidata FROM article LIMIT 1") { $0.text(0) } }
     }
 
     /// The languages that a place's article is in.

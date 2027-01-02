@@ -89,7 +89,8 @@ public final class Pack: Sendable, Identifiable {
     public let info: PackInfo
     public let folder: URL
     public let places: PlaceIndex
-    public let timetable: Timetable?
+    private let opening: Later<Timetable?>
+    public var timetable: Timetable? { opening.value }
     /// Nil in a map from before there were trails.
     public let trails: TrailIndex?
     /// Nil in a map from before there were lines.
@@ -101,35 +102,39 @@ public final class Pack: Sendable, Identifiable {
     public var id: String { info.id }
     public var directionsFile: URL { folder.appendingPathComponent("routing.tar") }
 
-    public init(folder: URL) throws {
-        info = try Self.info(in: folder)
+    /// - Parameter isKnown: whether the map was opened before, so that its files are whole. To look at each of them takes the longest
+    ///   part of opening a map.
+    public init(folder: URL, isKnown: Bool = false) throws {
+        info = try Self.info(in: folder, isKnown: isKnown)
         self.folder = folder
         do {
             tiles = try Database(readOnly: folder.appendingPathComponent("map.mbtiles"))
-            places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box)
-            trails = info.sizes["trails"] == nil ? nil : try TrailIndex(file: folder.appendingPathComponent("trails.sqlite"))
-            railways = info.sizes["railways"] == nil ? nil : try RailwayIndex(file: folder.appendingPathComponent("railways.sqlite"))
+            places = try PlaceIndex(file: folder.appendingPathComponent("places.sqlite"), home: info.box, isKnown: isKnown)
+            trails = info.sizes["trails"] == nil ? nil : try TrailIndex(file: folder.appendingPathComponent("trails.sqlite"), isKnown: isKnown)
+            railways = info.sizes["railways"] == nil ? nil : try RailwayIndex(file: folder.appendingPathComponent("railways.sqlite"), isKnown: isKnown)
         } catch { throw Problem.damaged("\(error)") }
-        articles = info.sizes["articles"] == nil ? nil : try? ArticleIndex(file: folder.appendingPathComponent("articles.sqlite"))
-        timetable = Self.timetable(info, in: folder)
+        articles = info.sizes["articles"] == nil ? nil : try? ArticleIndex(file: folder.appendingPathComponent("articles.sqlite"), isKnown: isKnown)
+        opening = Self.timetable(info, in: folder)
     }
 
-    /// The manifest in a folder, once all files that it names are whole.
-    static func info(in folder: URL) throws -> PackInfo {
+    /// The manifest in a folder. Unless the map is known, all files that it names have to be whole.
+    static func info(in folder: URL, isKnown: Bool) throws -> PackInfo {
         guard let data = try? Data(contentsOf: folder.appendingPathComponent("manifest.json")),
               let head = try? JSONDecoder().decode([String: Lenient].self, from: data), let format = head["format"]?.int else { throw Problem.notAMap }
         guard format <= Self.format else { throw Problem.needsNewerApp }
         guard let info = try? JSONDecoder().decode(PackInfo.self, from: data), info.bbox.count == 4 else { throw Problem.notAMap }
-        for (part, size) in info.sizes {
+        for (part, size) in info.sizes where !isKnown {
             guard let file = Self.files[part] else { continue }
             guard Self.bytes(folder.appendingPathComponent(file)) == size else { throw Problem.damaged(file) }
         }
         return info
     }
 
-    static func timetable(_ info: PackInfo, in folder: URL) -> Timetable? {
-        info.sizes["timetable"] == nil ? nil
-            : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
+    static func timetable(_ info: PackInfo, in folder: URL) -> Later<Timetable?> {
+        Later {
+            info.sizes["timetable"] == nil ? nil
+                : try? Timetable(folder: folder.appendingPathComponent("timetable"), feeds: info.timetables, from: info.timetablesFrom, timezone: TimeZone(identifier: info.timezone) ?? .current)
+        }
     }
 
     /// The size of a file, or of all files in a folder.
@@ -166,16 +171,18 @@ public final class Pack: Sendable, Identifiable {
 public final class Network: Sendable, Identifiable {
     public let info: PackInfo
     public let folder: URL
-    public let timetable: Timetable?
+    private let opening: Later<Timetable?>
+    public var timetable: Timetable? { opening.value }
 
     public var id: String { info.id }
     public var directionsFile: URL { folder.appendingPathComponent("routing.tar") }
 
-    public init(folder: URL) throws {
-        info = try Pack.info(in: folder)
+    /// - Parameter isKnown: as for a `Pack`.
+    public init(folder: URL, isKnown: Bool = false) throws {
+        info = try Pack.info(in: folder, isKnown: isKnown)
         guard info.regions != nil else { throw Pack.Problem.notAMap }
         self.folder = folder
-        timetable = Pack.timetable(info, in: folder)
+        opening = Pack.timetable(info, in: folder)
     }
 }
 

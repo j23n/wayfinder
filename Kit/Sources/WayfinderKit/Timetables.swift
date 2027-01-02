@@ -22,7 +22,7 @@ public struct Timetables: Sendable {
     /// The maps whose timetables lead from a place to another: that of the start, those on the way, and that of the end. Empty
     /// when one of the ends is in none of them, or both are in the same one.
     public static func packs(from a: Coordinate, to b: Coordinate, in packs: [Pack]) -> [Pack] {
-        let all = packs.filter { $0.timetable != nil }
+        let all = packs.filter { $0.info.sizes["timetable"] != nil }
         guard let first = all.first(where: { $0.info.contains(a) }), let last = all.first(where: { $0.info.contains(b) }), first.id != last.id,
               !all.contains(where: { $0.info.contains(a) && $0.info.contains(b) }) else { return [] }
         var between: [Pack] = []
