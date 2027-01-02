@@ -538,7 +538,7 @@ final class TourTests: XCTestCase {
         picture("58-without-the-layer", after: 4)
     }
 
-    /// Takes the pictures for the website (docs/index.html). Only runs with a folder that has the maps of Rome and of Gordes:
+    /// Takes the pictures for the website (docs/index.html). Only runs with a folder that has the published map of Rome:
     /// TEST_RUNNER_WAYFINDER_SITE_PACKS=<folder>. It needs a connection, because it shows everyone's reviews.
     @MainActor func testWebsite() throws {
         guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
@@ -556,9 +556,9 @@ final class TourTests: XCTestCase {
         picture("site-search", after: 4)
         tap("Clear search")
         // A place with a review whose page names no person
-        look(for: "Pastasciutta")
+        look(for: "Punto Fermo", "Bar,")
         pullUp()
-        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The noodles are very good'")).firstMatch
+        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'I spent a wonderful evening'")).firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 60))
         picture("site-place", after: 2)
         for _ in 0 ..< 5 where !review.isHittable { app.swipeUp(velocity: .slow) }
@@ -628,17 +628,11 @@ final class TourTests: XCTestCase {
 
     /// The trail for the website. As testWebsite.
     @MainActor func testWebsiteTrail() throws {
-        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs a folder with maps") }
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
         start(hasMaps: true, in: folder)
-        look(at: "Gordes", in: "France")
-        app.textFields["Search"].tap()
-        tap("Hiking and bike trails")
-        tap("Hiking")
-        XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 10))
-        picture("site-trails", after: 4)
-        tap("Clear search")
-        // A loop with a climb
-        look(for: "Sentier du Maquis de Gordes")
+        look(at: "Rome")
+        // In the hills south of the city, with a climb
+        look(for: "Circuito delle Faete")
         picture("site-trail", after: 4)
         app.swipeUp()
         picture("site-trail-details")
