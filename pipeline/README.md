@@ -143,7 +143,7 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 ```
 
 1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails or no metro, tram and train lines yet, or doesn't say where roads cross its border.
-2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
+2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map. Trains cross borders, so a run takes the files of every country with maps, also when it only releases one region.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 5. **Countries' networks.** Once all maps of a country are published, `network.py` makes its main roads and trains, as [below](#a-countrys-network). It only looks at countries that the run has all regions of.

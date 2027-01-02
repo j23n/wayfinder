@@ -32,12 +32,13 @@ def area(country, every):
 
 
 def split(path, name, areas, countries, out, today):
-    """Cuts up one of the operators' files for the regions, and its trains for the countries."""
+    """Cuts up one of the operators' files for the regions, and its trains for the countries. Returns the IDs of those that got a part."""
     with tempfile.TemporaryDirectory() as folder:
         path = changes.apart(path, folder, today)
-        transit.split(path, name, areas, out, today)
+        parts = transit.split(path, name, areas, out, today)
         if countries:
-            transit.split(path, name, countries, out, today, only="train", bend=BEND)
+            parts += transit.split(path, name, countries, out, today, only="train", bend=BEND)
+        return parts
 
 
 def main_roads(osm, out):
