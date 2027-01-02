@@ -371,9 +371,9 @@ def unlike(like, found, zone):
 
 
 def signed(folder, *modes):
-    """The IDs of the map's lines with a sign, and the signs."""
+    """The IDs of the map's lines with a sign, and the signs. The file is empty for a map without lines that only gets a new timetable."""
     path = os.path.join(folder, FILES["railways"])
-    return rows(path, f"SELECT id, ref FROM line WHERE mode IN ({', '.join('?' * len(modes))}) AND ref != '' ORDER BY id", modes) if os.path.exists(path) else []
+    return rows(path, f"SELECT id, ref FROM line WHERE mode IN ({', '.join('?' * len(modes))}) AND ref != '' ORDER BY id", modes) if os.path.exists(path) and os.path.getsize(path) else []
 
 
 def unknown(signs, known):
