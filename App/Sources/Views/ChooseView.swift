@@ -33,9 +33,9 @@ struct ChooseView: View {
             .scrollDismissesKeyboard(.immediately)
         }
         .buttonStyle(.plain)
-        // The keyboard takes a moment to come up the first time. The page is there before it
+        // The keyboard takes a moment to load, in which nothing moves. So it waits until the page has come in
         .task {
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(350))
             if !Task.isCancelled { isTyping = true }
         }
     }
