@@ -189,6 +189,58 @@ class Transit(Case):
         # Not a bus that goes on as another line, another train, or one that leaves much later
         self.assertEqual((trains(kind=3), trains(block=""), trains(go="09:50")), (["1-8"], ["1-8"], ["1-8"]))
 
+    def test_joins_a_train_that_goes_on_with_the_same_number(self):
+        """Austria's file has RJ 87 from Munich to Kufstein, to the Brenner and to Verona. Its first trip has no block. Germany's
+        has all three in one. Each of them needs to be one train, because no file may lose a part of it to the other."""
+        Brenner = [("8701", "RJ 87", "munich", "13:32", "kufstein", "14:34", "daily"), ("8702", "RJ 87", "kufstein", "14:36", "brenner", "16:02", "daily"),
+                   ("8703", "RJ 87", "brenner", "16:14", "verona", "19:01", "daily")]
+        x = dict(munich=0.1, kufstein=0.5, brenner=1.5, verona=5)
+        def blocks(rows, *given, sign=""):
+            path = gtfs(self.at("rail.zip"), [("1", [0.1, 0.5, 1.5, 5], [8])], kind=2, last="20271231")
+            with zipfile.ZipFile(path) as z:
+                files = {n: z.read(n).decode() for n in z.namelist()}
+            files["stops.txt"] = "stop_id,stop_name,stop_lat,stop_lon\n" + "".join(f"{n},{n},0.5,{at}\n" for n, at in x.items())
+            files["calendar.txt"] += "weekend,0,0,0,0,0,1,1,20260101,20271231\nweekdays,1,1,1,1,1,0,0,20260101,20271231\n"
+            files["trips.txt"] = "route_id,service_id,trip_id,trip_short_name,block_id,trip_headsign\n" + "".join(f"1,{r[6]},{r[0]},{r[1]},{b},{sign or r[4]}\n" for r, b in zip(rows, [*given, *[""] * len(rows)]))
+            files["stop_times.txt"] = "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" + "".join(
+                f"{t},{a}:00,{a}:00,{f},0\n{t},{b}:00,{b}:00,{to},1\n" for t, _, f, a, to, b, _ in rows)
+            with zipfile.ZipFile(path, "w") as z:
+                for n, text in files.items():
+                    if n != "shapes.txt":
+                        z.writestr(n, text)
+            shutil.rmtree(self.at("out"), ignore_errors=True)
+            transit.split(path, "rail", [WEST, EAST], self.at("out"), TODAY)
+            return [r.split(",")[4] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
+        change = lambda i, **new: [tuple(new.get(k, v) for k, v in zip(("id", "number", "start", "go", "end", "there", "days"), r)) if j == i else r for j, r in enumerate(Brenner)]
+        # Austria's, Germany's, and a file without any blocks. The trip that is all in the east comes along
+        self.assertEqual(blocks(Brenner, "", "1501", "1501"), ["1501"] * 3)
+        self.assertEqual(blocks(Brenner, "7", "7", "7"), ["7"] * 3)
+        self.assertEqual(blocks(Brenner), ["number RJ 87 of 8701"] * 3)
+        # The sign in Munich says Verona, not Kufstein
+        signs = lambda: [r.split(",")[5] for r in self.read("out", "west", "rail.zip", "trips.txt")[1:]]
+        self.assertEqual(signs(), [""] * 3)
+        blocks(Brenner, sign="verona")
+        self.assertEqual(signs(), ["verona", "verona", ""])
+        # Two blocks become one, but not when another train would be joined with them
+        self.assertEqual(blocks(Brenner, "1499", "1501", "1501"), ["1499"] * 3)
+        other = ("9001", "RJ 90", "kufstein", "18:00", "brenner", "19:30", "daily")
+        self.assertEqual(blocks([*Brenner, other], "1499", "1501", "1501", "1501"), ["1499", "1501", "1501", "1501"])
+        # Another number, another station, a long wait, and no day in common
+        alone = ["", "1501", "1501"]
+        self.assertEqual(blocks(change(0, number="RJ 85"), *alone), alone)
+        self.assertEqual(blocks(change(0, end="brenner"), *alone), alone)
+        self.assertEqual(blocks(change(0, there="14:10"), *alone), alone)
+        rest = [(*r[:6], "weekdays") for r in Brenner[1:]]
+        self.assertEqual(blocks([(*Brenner[0][:6], "weekend"), *rest], *alone), alone)
+        self.assertEqual(blocks([Brenner[0], ("8702", "RJ 87", "kufstein", "14:36", "munich", "15:38", "daily")]), ["", ""])  # It goes back
+        # Some days in common are enough, because nigiri joins them only then
+        self.assertEqual(blocks([Brenner[0], *rest], *alone), ["1501"] * 3)
+        # Two trains with that number: nobody knows which one goes on
+        self.assertEqual(blocks([*Brenner, ("8704", "RJ 87", "munich", "13:40", "kufstein", "14:33", "daily")], *alone), [*alone, ""])
+        # A train that two others start from, one a day of the week, goes on as either
+        either = [Brenner[0], (*Brenner[1][:6], "weekdays"), ("8705", "RJ 87", "kufstein", "14:40", "brenner", "16:10", "weekend")]
+        self.assertEqual(len(set(blocks(either))), 1)
+
     def test_says_which_kind_of_train_it_is(self):
         for kind, feed, line in ((101, "de_DELFI", "ICE 25"), (102, "de_DELFI", "IC 25"), (106, "de_DELFI", "25"), (101, "it_Italo", "25")):
             self.split(feed, [("25", [0.1, 0.2], [8])], kind=kind)
