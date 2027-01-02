@@ -109,6 +109,13 @@ targets:
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
         basedOnDependencyAnalysis: false
+      # MapLibre's package has no debug symbols, and App Store Connect asks for them.
+      - name: MapLibre's debug symbols
+        script: '"$SRCROOT/App/Scripts/maplibre-symbols.sh"'
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/MapLibre.framework
+        runOnlyWhenInstalling: true
+        basedOnDependencyAnalysis: false
 
   # The trip on the lock screen, in the Dynamic Island and in the watch's Smart Stack.
   WayfinderWidgets:
