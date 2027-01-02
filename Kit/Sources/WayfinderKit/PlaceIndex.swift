@@ -29,6 +29,29 @@ public struct Reading: Hashable, Sendable {
     public var words: [String] = []
 }
 
+/// A place as the drawn map has it. Its tiles say less about it than places.sqlite does, and have some places that aren't there.
+public struct DrawnPlace: Hashable, Sendable {
+    /// Its ID in OpenStreetMap. The names of towns, lakes and peaks come without.
+    public var id: String?
+    public var name: String
+    public var kindID: String
+    public var coordinate: Coordinate
+    public var kind: Kind { Kind.named(kindID) }
+
+    public init(id: String?, name: String, kind: String, coordinate: Coordinate) {
+        (self.id, self.name, kindID, self.coordinate) = (id, name, kind, coordinate)
+    }
+
+    /// - Parameter says: an attribute of the tile's feature, as in pipeline/tiles/process.lua and railways.py.
+    public init(at c: Coordinate, _ says: (String) -> String?) {
+        let kind = if let kind = says("kind") { kind }
+            else if let place = says("class") { place == "lake" ? "water" : "place:" + place }
+            else if let mode = says("mode") { ["tram": "bus_stop", "ferry": "ferry_stop"][mode] ?? "station" }
+            else { "peak" }
+        self.init(id: says("osm"), name: says("name") ?? "", kind: kind, coordinate: c)
+    }
+}
+
 /// One area's places.sqlite. MapSearch asks it, together with the other maps.
 public final class PlaceIndex: Sendable {
     private let db: Database
@@ -52,6 +75,34 @@ public final class PlaceIndex: Sendable {
     public func place(_ id: String) -> Place? {
         // The index leaves out the places without an ID, so SQLite only uses it when the question does too
         (try? db.rows("SELECT \(Self.columns) FROM place p WHERE osm=? AND osm<>''", [.text(id)], Self.place))?.first
+    }
+
+    /// The place that the drawn map shows at a point.
+    ///
+    /// Of places with one name and kind that are close together, such as a stop's two platforms, only one is in this index, and the
+    /// map draws them all. So a name alone isn't enough: a district can have the name of its bus stop.
+    public func place(drawn d: DrawnPlace) -> Place? {
+        if let id = d.id, let place = place(id) { return place }
+        // Without a name, it's mostly a garden pool or a residents' parking, which the index leaves out on purpose
+        guard !d.name.isEmpty else { return nil }
+        let stops = ["station", "bus_stop", "ferry_stop"], isStop = stops.contains(d.kindID)
+        // The middle of something large, such as a lake or a park, isn't the same everywhere. The names of towns have no ID
+        let isLarge = !isStop && (d.id == nil || ["park", "national_park", "reserve", "water"].contains(d.kindID))
+        // A square can also be a sight. But a shop's parking isn't the shop
+        let isOther = { (k: Kind) in !["transit", "transport"].contains(k.group) && !["street", "address", "point"].contains(k.id) }
+        let others = isStop ? stops : d.kind.group == "transport" ? [] : Kind.all.filter(isOther).map(\.id)
+        let twin = closest([d.kindID], named: d.name, to: d.coordinate, within: isLarge ? 5000 : 200) ?? closest(others, named: d.name, to: d.coordinate, within: 200)
+        guard let id = d.id else { return twin }
+        // Each platform and each pier has departures of its own, so another one doesn't stand for it. A station is one place
+        if let twin, !isStop || d.kindID == "station" && twin.kindID == "station" { return twin }
+        return Place(id: id, name: d.name, kind: d.kindID, coordinate: d.coordinate, city: twin?.city ?? near(d.coordinate)?.city ?? "")
+    }
+
+    private func closest(_ kinds: [String], named name: String, to c: Coordinate, within meters: Double) -> Place? {
+        let b = Box(west: c.lon, south: c.lat, east: c.lon, north: c.lat).grown(byMeters: meters), marks = kinds.map { _ in "?" }.joined(separator: ",")
+        let rows = try? db.rows("SELECT \(Self.columns) FROM place p WHERE kind IN (\(marks)) AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND name=?",
+                                kinds.map { .text($0) } + [.real(b.south), .real(b.north), .real(b.west), .real(b.east), .text(name)], Self.place)
+        return rows?.min { $0.coordinate.distance(to: c) < $1.coordinate.distance(to: c) }
     }
 
     /// Where roads go on in the next maps. Older maps don't say.
