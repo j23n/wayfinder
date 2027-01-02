@@ -9,6 +9,7 @@ import json
 import sqlite3
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -682,6 +683,34 @@ class Files(Case):
         del near["it_a"]
         self.assertEqual(self.files(near), ["it_b.zip"])
 
+    def test_cuts_a_file_up_for_regions_that_an_earlier_run_left_out(self):
+        """A run for one region doesn't leave a hole for the next one, which has more."""
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2, 1.5, 1.6], [8])]), "1")}
+        self.assertEqual((self.files(near), self.files(near, EAST)), (["it_a.zip"], ["it_a.zip"]))
+
+    def test_takes_the_files_of_every_country_with_maps(self):
+        """Else a map at the border would lose its foreign trains when only its own country is released."""
+        asked = []
+        with unittest.mock.patch.object(release.regions, "load", lambda: [WEST, EAST]), unittest.mock.patch.object(transit, "refresh", lambda folder, codes, *a: asked.append(codes) or {}):
+            run = release.Run(self.at("work"), to=self.at("web"), today=TODAY)
+            run.listed = [{"info": {"country": c, "format": f}} for c, f in (("Austria", build.FORMAT), ("France", build.FORMAT - 1))]
+            with contextlib.redirect_stdout(io.StringIO()):
+                run.timetables([WEST])
+        self.assertEqual(asked, [{"at", "it"}])
+
+    def test_cuts_a_file_up_again_when_a_part_is_missing(self):
+        near = {"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}
+        self.files(near)
+        for end in (".json", ".npy", ".ways.npz"):
+            os.remove(self.at("work", "split", "west", "it_a" + end))
+            self.assertEqual(self.files(near), ["it_a.zip"], end)
+
+    def test_tries_a_file_again_that_could_not_be_cut_up(self):
+        with open(self.at("bad.zip"), "w") as f:
+            f.write("not a zip")
+        self.assertEqual(self.files({"it_a": (self.at("bad.zip"), "1")}), [])
+        self.assertEqual(self.files({"it_a": (gtfs(self.at("it_a.zip"), [("1", [0.1, 0.2], [8])]), "1")}), ["it_a.zip"])
+
     def test_cuts_a_file_again_for_a_map_that_is_built_again(self):
         """A good map's part is deleted, to save room."""
         self.files({name: (gtfs(self.at(name + ".zip"), [(name, [at, at + 0.1], [8])]), "1") for name, at in (("it_a", 0.1), ("it_b", 0.5))})
@@ -771,6 +800,41 @@ class Changes(Case):
         self.assertEqual(sorted((r["trip_short_name"], transit.ones(on[r["service_id"]] & 127)) for r in t.dicts("trips.txt")), [("1", 1), ("1", 6), ("2", 7)])
 
 
+class Together(Case):
+    PROGRAM = """
+import subprocess, sys, time
+sys.path.insert(0, {folder!r})
+import together
+
+def work(name):
+    print(name, flush=True)
+    time.sleep(60)
+
+if __name__ == "__main__":
+    if sys.argv[1:]:
+        together.end_with_parent()
+        subprocess.Popen([sys.executable, "-c", "import time; print('tool', flush=True); time.sleep(60)"])
+        work("build")
+    else:
+        with together.workers(1) as pool:
+            pool.submit(work, "worker")
+            together.run([sys.executable, __file__, "build"])
+"""
+
+    def test_everything_ends_with_a_release_that_is_killed(self):
+        """Its workers, its builds and their tools."""
+        path = self.at("program.py")
+        with open(path, "w") as f:
+            f.write(self.PROGRAM.format(folder=os.path.dirname(release.__file__)))
+        # All of them have the same output, which ends with the last one
+        with subprocess.Popen([sys.executable, path], stdout=subprocess.PIPE, text=True) as program:
+            self.assertEqual(sorted(program.stdout.readline().strip() for _ in range(3)), ["build", "tool", "worker"])
+            program.kill()
+            began = time.time()
+            self.assertEqual(program.stdout.read(), "")
+            self.assertLess(time.time() - began, 20)
+
+
 class Release(Case):
     """Which regions are built, held back and published, without building a map."""
 
@@ -781,7 +845,7 @@ class Release(Case):
         self.cut = release.Run.cut
         for module, name, other in ((check, "check", lambda new, *a: ([p for p, file in check.FILES.items() if p != "articles" and not os.path.exists(os.path.join(new, file))] + ["it's bad"] * (os.path.basename(new) in self.bad), [])), (check, "packcheck", lambda: ""),
                                     (release.Run, "timetables", lambda run, chosen: {r["id"]: [{"path": "bus.zip", "version": self.version, "expected": []}] for r in chosen}), (check, "stops", lambda folder: []),
-                                    (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.subprocess, "run", self.build)):
+                                    (release.Run, "cut", lambda run, wanted: None), (release.pictures, "ranks", lambda **more: None), (publish, "lock", lambda **more: contextlib.nullcontext()), (release.together.subprocess, "run", self.build)):
             self.addCleanup(setattr, module, name, getattr(module, name))
             setattr(module, name, other)
 
@@ -826,7 +890,7 @@ class Release(Case):
             with open(path, "w") as f:
                 json.dump([dict(f, name="Blue Bus", dropped=[lost[args[2]], 100]) for f in feeds], f)
             return self.build(args, **more)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.run_it()
         self.assertEqual(sorted(self.web()), ["west"])
         self.run_it(anyway=["east"])
@@ -896,7 +960,7 @@ class Release(Case):
             return {k: v for k, v in run.counts.items() if v}
 
         self.addCleanup(setattr, check, "check_articles", check.check_articles)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.assertEqual(run(bad=["west"]), {"published": ["East"], "held back": ["West"]})
         self.assertEqual(run(), {"published": ["West"], "good": ["East"]})
         text = "two"
@@ -940,7 +1004,7 @@ class Release(Case):
         def build(args, **more):
             given.append(args[args.index("--cores") + 1])
             return self.build(args, **more)
-        release.subprocess.run = build
+        release.together.subprocess.run = build
         self.run_it(cores=10, memory=32 * GB)
         self.assertEqual((self.run.jobs, given), (6, ["9", "9"]))
 
@@ -968,6 +1032,13 @@ class Release(Case):
         self.run_it()
         self.assertEqual(self.built, ["east", "west"])
 
+    def test_says_when_a_map_with_a_timetable_has_no_files_any_more(self):
+        self.run_it()
+        release.Run.timetables = lambda run, chosen: {r["id"]: [] if r["id"] == "west" else [{"path": "bus.zip", "version": "1", "expected": []}] for r in chosen}
+        self.run_it()
+        self.assertTrue(self.run.look)
+        self.assertIn("LOOK: These have a timetable online, and no file of an operator now: West", self.run.lines)
+
     def test_a_dry_run_publishes_nothing(self):
         self.assertEqual((self.run_it(dry=True), self.web()), (["east", "west"], {}))
         self.version = "2"  # Meanwhile an operator has a new file
@@ -994,7 +1065,7 @@ class Release(Case):
             put("build", args[2], "valhalla.log")
             return self.build(args, **more) if args[2] not in self.broken else type("Failed", (), {"returncode": 1})
         self.broken = set()
-        release.subprocess.run = build
+        release.together.subprocess.run = build
 
     def test_leaves_only_the_last_good_files(self):
         self.work_files()

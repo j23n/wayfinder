@@ -538,10 +538,114 @@ final class TourTests: XCTestCase {
         picture("58-without-the-layer", after: 4)
     }
 
+    /// Takes the pictures for the website (docs/index.html). Only runs with a folder that has the published map of Rome:
+    /// TEST_RUNNER_WAYFINDER_SITE_PACKS=<folder>. It needs a connection, because it shows everyone's reviews.
+    @MainActor func testWebsite() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        // In Trastevere, for the search and a place's page
+        start(hasMaps: true, in: folder, at: "41.8880,12.4735")
+        look(at: "Rome")
+        tap("Map layers")
+        button(startingWith: "Public transport").tap()
+        tap("Back")
+        // Far enough out for the metro
+        for _ in 0 ..< 2 { tap("Zoom out"); Thread.sleep(forTimeInterval: 1) }
+        picture("site-map", after: 4)
+        search("Quiet café with a terrace")
+        XCTAssertTrue(button(startingWith: "1, ").waitForExistence(timeout: 20))
+        picture("site-search", after: 4)
+        tap("Clear search")
+        // A place with a review whose page names no person
+        look(for: "Punto Fermo", "Bar,")
+        pullUp()
+        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'I spent a wonderful evening'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 60))
+        picture("site-place", after: 2)
+        // To the top, for the whole review
+        app.swipeUp()
+        picture("site-reviews")
+        leaveSearch()
+        look(for: "Roma Termini", "Station")
+        pullUp()
+        XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
+        picture("site-station", after: 4)
+        leaveSearch()
+        look(for: "Pantheon")
+        pullUp()
+        XCTAssertTrue(app.buttons["Read more"].waitForExistence(timeout: 20))
+        tap("Read more")
+        XCTAssertTrue(app.buttons["View on Wikipedia"].waitForExistence(timeout: 10))
+        picture("site-article", after: 2)
+    }
+
+    /// From one side of Rome to the other, without a position, so that it's a preview. As testWebsite.
+    @MainActor func testWebsiteTrip() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        start(hasMaps: true, in: folder)
+        look(at: "Rome")
+        ask(from: "Piazza di Spagna", to: "Colosseo", "Transit")
+        XCTAssertTrue(app.buttons.matching(identifier: "way").firstMatch.waitForExistence(timeout: 30))
+        // By metro with a change, and not by bus, which is as fast at some times
+        let way = app.buttons.matching(NSPredicate(format: "identifier == 'way' AND label CONTAINS 'from Spagna'")).firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 10), "no way by metro")
+        picture("site-ways", after: 4)
+        way.tap()
+        XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
+        picture("site-trip", after: 4)
+        tap("Preview")
+        // The first ride, at several places between its stations
+        tap("Skip to the next step")
+        for i in 0 ..< 6 { picture("site-ride-\(i)", after: 0.5) }
+        tap("End")
+    }
+
+    /// On foot, by bike and by car through Rome, as a preview. As testWebsite.
+    @MainActor func testWebsiteTurns() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        // Each up to a turn that can be seen on the map, which the banner names, and for the car one with lanes and a speed limit
+        for (mode, from, to, sign) in [("Walk", "Fontana di Trevi", "Pantheon", "Via dei Pastini"), ("Bike", "Piazza Navona", "Basilica di San Pietro", "Piazza di Ponte Umberto"), ("Car", "Piazza Navona", "Musei Vaticani", "Lanes")] {
+            start(hasMaps: true, in: folder)
+            look(at: "Rome")
+            ask(from: from, to: to, mode)
+            XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
+            tap("Preview")
+            let turn = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", sign)).firstMatch
+            for _ in 0 ..< 10 where !turn.exists { tap("Skip to the next step") }
+            XCTAssertTrue(turn.exists, "no \(sign)")
+            // At several places, to choose the best one
+            for i in 0 ..< 12 { picture("site-\(mode.lowercased())-\(i)", after: 2) }
+        }
+    }
+
+    /// The trail for the website. As testWebsite.
+    @MainActor func testWebsiteTrail() throws {
+        guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
+        start(hasMaps: true, in: folder)
+        look(at: "Rome")
+        // In the hills south of the city, with a climb
+        look(for: "Circuito delle Faete")
+        picture("site-trail", after: 4)
+        app.swipeUp()
+        picture("site-trail-details")
+    }
+
+    /// Asks for the way between two places, which a search finds.
+    @MainActor private func ask(from start: String, to end: String, _ mode: String) {
+        look(for: end)
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText(start)
+        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", start)).firstMatch
+        XCTAssertTrue(from.waitForExistence(timeout: 20))
+        from.tap()
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", mode)).firstMatch.tap()
+    }
+
     /// Opens what a search finds of a kind.
-    @MainActor private func look(for name: String, _ kind: String) {
+    @MainActor private func look(for name: String, _ kind: String = "") {
         search(name)
-        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind)).firstMatch
+        // Nothing contains an empty text, so without a kind only the name counts
+        let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", name, kind.isEmpty ? name : kind)).firstMatch
         XCTAssertTrue(found.waitForExistence(timeout: 20), "no \(name)")
         found.tap()
     }

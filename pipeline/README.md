@@ -129,7 +129,7 @@ In `articles.sqlite`, the table `picture` has a row for each entry in Wikidata: 
 
 ## Releasing every region
 
-`make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on.
+`make release`, or `pipeline/release.py`, does all of it with one command. It can stop at any time, and the next run carries on. Its builds and their tools end with it, also when it's killed: `together.py` sees to that.
 
 ```sh
 pipeline/release.py                          # every region
@@ -143,7 +143,7 @@ pipeline/release.py --to /tmp/web            # publishes into a folder, to try i
 ```
 
 1. **Maps.** A region without a published map, or with one that is older than 30 days, is built from its country's file at [Geofabrik](https://download.geofabrik.de). So is one whose published map has no trails or no metro, tram and train lines yet, or doesn't say where roads cross its border.
-2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map.
+2. **Timetables.** `transit.py` gets the operators' files that changed from [Transitous](https://transitous.org), and cuts out each region's trips. A region with other files than last time gets a new timetable, without a new map. Trains cross borders, so a run takes the files of every country with maps, also when it only releases one region.
 3. **Checks.** Each result is compared with the published map, as [below](#checks-before-publishing). One with a problem is held back, and the others go on. `--anyway molise` publishes it after a look.
 4. **Publishing.** Each good map goes up right away, and is then deleted here.
 5. **Countries' networks.** Once all maps of a country are published, `network.py` makes its main roads and trains, as [below](#a-countrys-network). It only looks at countries that the run has all regions of.
@@ -256,6 +256,10 @@ The app frames the area of each map and grays out the world around it. For that,
 - The app takes each file in parts of 16 MB, and after a break only asks for the missing ones.
 - The addresses in the list can lead anywhere, so the files can move to another host without a new version of the app. It has to give out parts of files (`Range`). Only the list has to stay, or its address in `Downloads.swift` has to change.
 - GitHub takes files up to 2 GB, and has no limit on their sum.
+
+## The website
+
+`website.py` writes the list of maps on [the website](https://j23n.github.io/wayfinder/) and their picture, from the published list. Run it after a release brought new maps, and commit `docs/`. A country with only a network shows as main roads and trains. Once there are maps outside of the picture, widen its `VIEW`.
 
 ## Checks before publishing
 

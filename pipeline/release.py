@@ -35,12 +35,13 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import sqlite3
-import subprocess
 import sys
 import threading
 import time
 import traceback
+from concurrent.futures.process import BrokenProcessPool
 
 import articles
 import build
@@ -53,6 +54,7 @@ import network
 import pictures
 import publish
 import regions
+import together
 import transit
 from build import HERE, ROOT
 
@@ -86,6 +88,7 @@ class Run:
         self.source = self.place.url(publish.LIST) if to else check.LIST
         self.lines, self.look, self.lock, self.publishing, self.tool = [], False, threading.Lock(), threading.Lock(), None
         self.poor, self.alone = {}, {}  # Regions with too few timetables, and whether Transitous alone would do in those with a second source
+        self.listed = []  # The maps that were online when it began
         self.lists = None  # What this run published last
         self.grown = {}  # The size of each timetable before and now
         self.borders = {}  # The manifests of the maps that this run built
@@ -118,37 +121,52 @@ class Run:
 
     def timetables(self, chosen):
         """Every region's files, by its ID."""
-        codes = {CODES[r["country"]] for r in chosen}
+        # Trains cross borders. So a map gets the files of all countries with maps, no matter which others are built with it
+        codes = {CODES[c] for c in {m["info"]["country"] for m in self.listed if m["info"]["format"] == build.FORMAT} | {r["country"] for r in chosen} if c in CODES}
         done = self.read("split/split.json", {})
         last = datetime.date.fromisoformat(done["day"]) if done else None
         borders = hashlib.sha256(open(regions.FILE, "rb").read() + f"rules {transit.RULES}".encode()).hexdigest()
-        if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders:
+        if not last or not 0 <= (self.today - last).days < FRESH or done["regions"] != borders or not {r["id"] for r in chosen} <= set(done.get("cut", [])):
             shutil.rmtree(self.at("split"))
             os.makedirs(self.at("split"))
-            done = {"day": self.today.isoformat(), "regions": borders, "files": {}}
+            # Which regions the files were cut up for, and which of them each file has a part for
+            done = {"day": self.today.isoformat(), "regions": borders, "cut": sorted(r["id"] for r in chosen), "files": {}, "parts": {}}
         self.day = day = datetime.date.fromisoformat(done["day"])
         self.files = files = transit.refresh(self.at("feeds"), codes, self.today, self.say, self.anyway)
-        every = [r for r in regions.load() if CODES[r["country"]] in codes]
-        countries = [network.area(c, every) for c in sorted({r["country"] for r in every})]
-        new = {name: x for name, x in files.items() if done["files"].get(name) != x[1]}
+        known = {r["id"]: r for r in [*regions.load(), *chosen]}
+        every = [known[i] for i in done["cut"]]
+        countries = [network.area(c, list(known.values())) for c in sorted({r["country"] for r in every})]
+        ends = (".json", ".npy", ".ways.npz")  # Without .zip, because that one is deleted once a map is good, and `cut_again` brings it back
+        holes = {name for name, ids in done["parts"].items() if not all(os.path.exists(self.at("split", r, name + end)) for r in ids for end in ends)}
+        new = {name: x for name, x in files.items() if done["files"].get(name) != x[1] or name in holes}
         self.say(f"{len(files)} files of operators, {len(new)} to cut up")
-        gone = {name for name in done["files"] if name not in files and name.split("_")[0].split("-")[0] in codes}
-        done["files"] = {name: version for name, version in done["files"].items() if name not in gone}
-        for name in [*new, *gone]:
+        if holes & set(new):
+            self.say(f"{', '.join(sorted(holes & set(new)))}: some parts were missing, so it's cut up again")
+
+        def forget(name):
+            done["files"].pop(name, None)
+            done["parts"].pop(name, None)
             for r in every + countries:
-                for end in (".json", ".npy", ".ways.npz", ".zip"):
-                    if os.path.exists(self.at("split", r["id"], name + end)):
-                        os.remove(self.at("split", r["id"], name + end))
-        with concurrent.futures.ProcessPoolExecutor(min(self.jobs + 1, self.cores)) as pool:
+                for end in (*ends, ".zip"):
+                    self.drop("split", r["id"], name + end)
+
+        for name in [*new, *(set(done["files"]) - set(files))]:
+            forget(name)
+        self.write("split/split.json", done)
+        with together.workers(min(self.jobs + 1, self.cores)) as pool:
             # The largest first, so that none is left for the end
             waits = {pool.submit(network.split, path, name, every, countries, self.at("split"), day): name for name, (path, _) in sorted(new.items(), key=lambda x: -os.path.getsize(x[1][0]))}
             for wait in concurrent.futures.as_completed(waits):
                 name = waits[wait]
                 try:
-                    wait.result()
+                    parts = wait.result()
+                except BrokenProcessPool:
+                    raise  # Something ended a worker, and then all the others fail too
                 except Exception as e:
                     self.say(f"{name}: it can't be cut up. {type(e).__name__}: {e}", look=True)
-                done["files"][name] = new[name][1]
+                    forget(name)  # The next run tries again
+                    continue
+                done["files"][name], done["parts"][name] = new[name][1], parts
                 self.write("split/split.json", done)  # Gone with the folder
         out, here = {}, {r["country"] for r in chosen}
         for r in chosen + [c for c in countries if c["name"] in here]:
@@ -309,7 +327,7 @@ class Run:
                 shutil.copytree(old, new, ignore=shutil.ignore_patterns("timetable"))
                 args += ["--only", "timetable"]
             with open(self.at("logs", name + ".txt"), "a") as log:
-                if subprocess.run([sys.executable, *args], stdout=log, stderr=log).returncode:
+                if together.run([sys.executable, *args], stdout=log, stderr=log).returncode:
                     if os.path.exists(self.at("build", name, "valhalla.log")):
                         shutil.copyfile(self.at("build", name, "valhalla.log"), self.at("logs", name + ".valhalla.txt"))
                     raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
@@ -385,7 +403,7 @@ class Run:
         shutil.copytree(old, new)
         args = [os.path.join(HERE, "build.py"), name, "--out", self.at("maps"), "--work", self.at("build"), "--only", "articles", "--stored-articles"]
         with open(self.at("logs", name + ".txt"), "a") as log:
-            if subprocess.run([sys.executable, *args, *["--stored-pictures"] * self.stored_pictures], stdout=log, stderr=log).returncode:
+            if together.run([sys.executable, *args, *["--stored-pictures"] * self.stored_pictures], stdout=log, stderr=log).returncode:
                 raise RuntimeError(f"building failed. {self.at('logs', name + '.txt')} says why")
         path, before = (os.path.join(f, "articles.sqlite") for f in (new, old))
         unchanged = os.path.exists(path) == os.path.exists(before) and (not os.path.exists(path) or check.same(path, before))
@@ -540,6 +558,9 @@ class Run:
                 self.drop("maps", r["id"] + ".json")
         whole = [] if only_timetables or self.networks else [r for r in chosen if is_old(r)]
         feeds = self.timetables(chosen)
+        without = [r["name"] for r in chosen if not feeds[r["id"]] and "timetable" in best.get(r["id"], {}).get("sizes", {})]
+        if without:
+            self.say(f"These have a timetable online, and no file of an operator now: {', '.join(without)}", look=True)
         rest = [r for r in chosen if not self.networks and r not in whole and r["id"] in best and feeds[r["id"]] and self.state.get(r["id"], {}).get("timetable") != self.print_of(feeds[r["id"]])]
         same = len(chosen) - len(whole) - len(rest)
         self.say(f"{len(whole)} maps to build, {len(rest)} timetables to build, {same} regions without a change")
@@ -685,6 +706,10 @@ def main():
     os.environ["OSMIUM_POOL_THREADS"] = str(a.cores)  # osmium takes all it finds
     run = Run(a.work, a.dry_run, a.anyway, a.to, a.cores, memory(), stored_articles=a.stored_articles, stored_pictures=a.stored_pictures, keep=a.keep, networks=a.networks)
     held = publish.lock(run.at("lock"))  # Until the program ends
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # Python would wait for all builds first. They end with it: see together.py
+    run.drop("tmp")  # A run that was stopped leaves its temporary files, which can be gigabytes
+    os.makedirs(run.at("tmp"))
+    os.environ["TMPDIR"] = os.path.abspath(run.at("tmp"))
     run.say(f"{run.today}: {len(chosen)} regions, up to {run.jobs} at once on {a.cores} cores")
     stopped = False
     try:
@@ -699,6 +724,7 @@ def main():
     if not stopped or any(run.counts.values()):
         run.end()
     run.tidy(stopped)
+    run.drop("tmp")
     sys.exit(run.look)
 
 
