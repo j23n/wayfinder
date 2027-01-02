@@ -305,9 +305,12 @@ struct MapView: UIViewRepresentable {
             let hit = map.visibleFeatures(in: around, styleLayerIdentifiers: ["mark-pins", "mark-dots", "mark-places"]).compactMap { $0.attribute(forKey: "id") as? String }
             if let mark = marks.first(where: { hit.contains($0.place.id) }) { model.tapped(mark.place); return }
             let ids = Set((map.style?.layers ?? []).map(\.identifier).filter { $0 == "poi" || $0.hasPrefix("main") || $0 == "without-transit-stations" || $0 == "peak" || $0.hasPrefix("place-") || ($0.hasPrefix("overlay-") && $0.hasSuffix("-points")) })
-            let features = map.visibleFeatures(in: around, styleLayerIdentifiers: ids).sorted { distance($0, at, map) < distance($1, at, map) }
+            // What is right under the finger comes first: the end of a long name can be closer to another place's icon than to its own
+            let features = [map.visibleFeatures(at: at, styleLayerIdentifiers: ids), map.visibleFeatures(in: around, styleLayerIdentifiers: ids)].flatMap { found in
+                found.sorted { distance($0, at, map) < distance($1, at, map) }
+            }
             for f in features {
-                if let place = model.place(osm: f.attribute(forKey: "osm") as? String, name: f.attribute(forKey: "name") as? String, near: Coordinate(f.coordinate)) {
+                if let place = model.place(drawn: DrawnPlace(at: Coordinate(f.coordinate)) { f.attribute(forKey: $0) as? String }) {
                     model.tapped(place)
                     return
                 }

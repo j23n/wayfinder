@@ -463,11 +463,12 @@ final class AppModel {
     }
 
     /// The place behind something on the map.
-    func place(osm: String?, name: String?, near c: Coordinate) -> Place? {
-        if let osm, let known = store.saved.places[osm]?.place { return known }
-        if let osm { for pack in library.packs { if let p = pack.places.place(osm) { return p } } }
-        guard let name, !name.isEmpty, let pack = library.pack(at: c) else { return nil }
-        return pack.places.search(name, from: c).first { $0.place.name == name && $0.distance < 5000 }?.place
+    func place(drawn: DrawnPlace) -> Place? {
+        if let id = drawn.id {
+            if let known = store.saved.places[id]?.place { return known }
+            for pack in library.packs { if let p = pack.places.place(id) { return p } }
+        }
+        return library.pack(at: drawn.coordinate)?.places.place(drawn: drawn)
     }
 
     /// The name of the place that a review is about. A review from the person's account only has the place's ID.

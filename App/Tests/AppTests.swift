@@ -913,6 +913,14 @@ import WayfinderKit
         #expect(m.screen.trails.contains { $0.id == trail.id })
     }
 
+    @Test func aTapOpensTheStopAndNotItsDistrict() throws {
+        let m = try model(), at = Coordinate(lat: 44.500997, lon: 11.322082)
+        let stop = try #require(m.place(drawn: DrawnPlace(id: "n2434000136", name: "Saffi", kind: "bus_stop", coordinate: at)))
+        m.tapped(stop)
+        guard case .place(let shown) = m.screen else { Issue.record("no place"); return }
+        #expect(shown.kindID == "bus_stop" && shown.coordinate == at)
+    }
+
     @Test func searchesAsThePersonTypes() async throws {
         let m = try model()
         m.look(at: try #require(m.library.pack("bologna")))
