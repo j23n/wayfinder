@@ -27,7 +27,7 @@ public struct MapSearch: Sendable {
         PlaceIndex.read(text) { name, isSaid in
             let away = { (p: Place) in origin.map { p.coordinate.distance(to: $0) } ?? 0 }
             // Far away, "café central" isn't about a hamlet called Central
-            let towns = atOnce(maps) { $0.towns(name) }.joined().filter { isSaid || away($0) <= Self.near || ["place:city", "place:town", "place:village"].contains($0.kindID) }
+            let towns = atOnce(maps, stops: true) { $0.towns(name) }.joined().filter { isSaid || away($0) <= Self.near || ["place:city", "place:town", "place:village"].contains($0.kindID) }
             let score = { (p: Place) in p.weight - Self.far(away(p)) }
             if let best = towns.max(by: { score($0) < score($1) }) { return best }
             // The map may have it under another name only: "Rome" is Roma
@@ -159,10 +159,9 @@ public struct MapSearch: Sendable {
         // Each map's own answers, without the cost of waiting for the one before it
         typealias Address = (hit: Hit, score: Double)
         typealias Named = (map: Int, row: Int, distance: Double, score: Double, good: Bool)
-        let all = atOnce(Array(maps.indices)) { i -> (addresses: [Address], found: [Named]) in
+        let all = atOnce(Array(maps.indices), stops: true) { i -> (addresses: [Address], found: [Named]) in
             let map = maps[i]
             var addresses: [Address] = [], found: [Named] = []
-            if Task.isCancelled { return (addresses, found) }
             if let number = numbers.first, !letters.isEmpty {
                 let street = letters.joined(separator: " ") + " "
                 addresses += map.addresses(number, on: letters).map { p in

@@ -150,14 +150,14 @@ public struct TrailSearch: Sendable {
 
     /// The trails closest to a point.
     public func trails(near c: Coordinate, _ filter: TrailFilter = TrailFilter(), limit: Int = 40) -> [TrailHit] {
-        rank(atOnce(maps) { $0.all(filter) }, from: c, filter, limit: limit) { _, d in -d }
+        rank(atOnce(maps, stops: true) { $0.all(filter) }, from: c, filter, limit: limit) { _, d in -d }
     }
 
     /// The trails with all the words in their name or number, those that fit best first.
     public func search(_ words: [String], from c: Coordinate, _ filter: TrailFilter = TrailFilter(), limit: Int = 40) -> [TrailHit] {
         let words = words.filter { $0.allSatisfy { $0.isLetter || $0.isNumber } }, whole = words.joined(separator: " ")
         guard !words.isEmpty, whole.count > 1 else { return [] }
-        return rank(atOnce(maps) { $0.named(words, filter) }, from: c, filter, limit: limit) { t, d in
+        return rank(atOnce(maps, stops: true) { $0.named(words, filter) }, from: c, filter, limit: limit) { t, d in
             let name = Words.split(t.name).joined(separator: " ")
             // A number is on many trails, and only the one around here is meant
             return (name == whole ? 12 : name.hasPrefix(whole) ? 6 : 0) + Double(4 - t.rank) * 1.5 - log2(1 + d / 1000) * 1.6 - (d > Self.near ? 6 : 0)
