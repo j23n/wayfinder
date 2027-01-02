@@ -92,7 +92,8 @@ public final class Timetable: @unchecked Sendable {
     }
 
     func stopsToWalkTo(_ c: Coordinate) -> [wt_place] {
-        let close = stops(around: c, within: 1000, limit: 60)
+        // Every platform is a stop. In the center of Zurich there are 180, and those of the main station are the last ones
+        let close = stops(around: c, within: 1000, limit: 400)
         // In the country the next stop can be far. Then walk to the closest few.
         return close.count >= 3 ? close : stops(around: c, within: 5000, limit: 6)
     }
