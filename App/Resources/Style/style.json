@@ -3,7 +3,7 @@
   "name": "Wayfinder",
   "glyphs": "http://wayfinder.map/glyphs/{fontstack}/{range}.pbf",
   "sources": {
-    "world": {"type": "geojson", "data": "http://wayfinder.map/world.json"},
+    "world": {"type": "geojson", "data": "http://wayfinder.map/world.json", "maxzoom": 8},
     "world-names": {"type": "geojson", "data": "http://wayfinder.map/world-names.json"},
     "land": {"type": "vector", "tiles": ["http://wayfinder.map/world/{z}/{x}/{y}.mvt"], "minzoom": 2, "maxzoom": 6},
     "sand": {"type": "vector", "tiles": ["http://wayfinder.map/world/{z}/{x}/{y}.mvt"], "minzoom": 2, "maxzoom": 5},
