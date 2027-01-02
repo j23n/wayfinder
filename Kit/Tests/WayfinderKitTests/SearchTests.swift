@@ -43,15 +43,27 @@ import Testing
         #expect(bologna.places.place(drawn: DrawnPlace(at: at) { ["mode": "tram"][$0] }) == nil)
     }
 
+    @Test func aBoatsMarkIsAFerryStop() {
+        let kinds = ["tram", "ferry", "train", "subway"].map { mode in DrawnPlace(at: bologna.info.start.coordinate) { ["mode": mode][$0] }.kindID }
+        #expect(kinds == ["bus_stop", "ferry_stop", "station", "station"])
+    }
+
     @Test(arguments: [
         // A chapel that the index has under another kind, with its article
         (DrawnPlace(id: "w148805437", name: "Cripta di San Zama", kind: "building", coordinate: Coordinate(lat: 44.497378, lon: 11.334441)), "n13904050060"),
         // A supermarket's parking, close to the supermarket with the same name
         (DrawnPlace(id: "n4696941646", name: "Esselunga", kind: "car_parking", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), "n4696941646"),
-        // One without a name
-        (DrawnPlace(id: "w1", name: "", kind: "car_parking", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), "w1"),
+        // A station that OpenStreetMap has twice is one place
+        (DrawnPlace(id: "n389900774", name: "Sasso Marconi", kind: "station", coordinate: Coordinate(lat: 44.394948, lon: 11.254318)), "n14019535953"),
+        // Two parts of a large area
+        (DrawnPlace(id: "w164814286", name: "SIC/ZPS IT4050023", kind: "park", coordinate: Coordinate(lat: 44.638762, lon: 11.589004)), "w164813863"),
+        // The index leaves out a garden pool, and a residents' parking without a name
+        (DrawnPlace(id: "w1", name: "", kind: "swimming", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), nil),
+        (DrawnPlace(id: "w1", name: "", kind: "car_parking", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), nil),
+        // A stop without an ID is only one close by, and the stops Saffi are 1.5 km away
+        (DrawnPlace(id: nil, name: "Saffi", kind: "bus_stop", coordinate: Coordinate(lat: 44.5009, lon: 11.3005)), nil),
     ])
-    func findsWhatTheMapDraws(_ drawn: DrawnPlace, _ id: String) { #expect(bologna.places.place(drawn: drawn)?.id == id) }
+    func findsWhatTheMapDraws(_ drawn: DrawnPlace, _ id: String?) { #expect(bologna.places.place(drawn: drawn)?.id == id) }
 
     @Test func findsAStopByItsName() throws {
         let a = bologna.info.start.coordinate, path = Path([a.moved(300, bearing: 300), a.moved(2500, bearing: 120)])

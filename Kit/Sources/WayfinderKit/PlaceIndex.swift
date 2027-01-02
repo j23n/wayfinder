@@ -46,7 +46,7 @@ public struct DrawnPlace: Hashable, Sendable {
     public init(at c: Coordinate, _ says: (String) -> String?) {
         let kind = if let kind = says("kind") { kind }
             else if let place = says("class") { place == "lake" ? "water" : "place:" + place }
-            else if let mode = says("mode") { mode == "tram" ? "bus_stop" : "station" }
+            else if let mode = says("mode") { ["tram": "bus_stop", "ferry": "ferry_stop"][mode] ?? "station" }
             else { "peak" }
         self.init(id: says("osm"), name: says("name") ?? "", kind: kind, coordinate: c)
     }
@@ -83,19 +83,18 @@ public final class PlaceIndex: Sendable {
     /// map draws them all. So a name alone isn't enough: a district can have the name of its bus stop.
     public func place(drawn d: DrawnPlace) -> Place? {
         if let id = d.id, let place = place(id) { return place }
+        // Without a name, it's mostly a garden pool or a residents' parking, which the index leaves out on purpose
+        guard !d.name.isEmpty else { return nil }
         let stops = ["station", "bus_stop", "ferry_stop"], isStop = stops.contains(d.kindID)
-        var twin: Place?
-        if !d.name.isEmpty {
-            // Without an ID, it's the name of something that can be large, such as a lake, whose middle isn't the same everywhere
-            twin = closest([d.kindID], named: d.name, to: d.coordinate, within: d.id == nil ? 5000 : 200)
-            // A square can also be a sight. But a shop's parking isn't the shop
-            let isOther = { (k: Kind) in !["transit", "transport"].contains(k.group) && !["street", "address", "point"].contains(k.id) }
-            let others = isStop ? stops : d.kind.group == "transport" ? [] : Kind.all.filter(isOther).map(\.id)
-            twin = twin ?? closest(others, named: d.name, to: d.coordinate, within: 200)
-        }
-        // Each platform has buses of its own, so the other one doesn't stand for it
-        if let twin, d.id == nil || !isStop { return twin }
-        guard let id = d.id, !(isStop && d.name.isEmpty) else { return nil }
+        // The middle of something large, such as a lake or a park, isn't the same everywhere. The names of towns have no ID
+        let isLarge = !isStop && (d.id == nil || ["park", "national_park", "reserve", "water"].contains(d.kindID))
+        // A square can also be a sight. But a shop's parking isn't the shop
+        let isOther = { (k: Kind) in !["transit", "transport"].contains(k.group) && !["street", "address", "point"].contains(k.id) }
+        let others = isStop ? stops : d.kind.group == "transport" ? [] : Kind.all.filter(isOther).map(\.id)
+        let twin = closest([d.kindID], named: d.name, to: d.coordinate, within: isLarge ? 5000 : 200) ?? closest(others, named: d.name, to: d.coordinate, within: 200)
+        guard let id = d.id else { return twin }
+        // Each platform and each pier has departures of its own, so another one doesn't stand for it. A station is one place
+        if let twin, !isStop || d.kindID == "station" && twin.kindID == "station" { return twin }
         return Place(id: id, name: d.name, kind: d.kindID, coordinate: d.coordinate, city: twin?.city ?? near(d.coordinate)?.city ?? "")
     }
 
