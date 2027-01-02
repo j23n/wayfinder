@@ -120,6 +120,19 @@ private func track(_ range: some Sequence<Int>, lon: Double = 5, height: (Int) -
         #expect(s.search(["timbuktu"], from: nemi).isEmpty && s.search([], from: nemi).isEmpty && s.search(["\"", "*"], from: nemi).isEmpty)
     }
 
+    @Test func trailsComeAfterTheFirstPlaces() throws {
+        let trail = try #require(try search().trail("r3328048"))
+        func before(_ text: String, of places: Int, called title: String? = nil) -> Int { TrailSearch.placesBefore(trail, called: title ?? trail.name, asked: text, of: places) }
+        // How its name begins, and its number
+        #expect(before("circuito", of: 40) == 3 && before(" Circuito delle Faete ", of: 40) == 3 && before("509", of: 40) == 3)
+        // With few places it comes after them, and it's first only without any
+        #expect(before("circuito", of: 2) == 2 && before("circuito", of: 0) == 0)
+        // A word in the middle, a beginning that many names have, and another number
+        #expect(before("faete", of: 40) == 40 && before("cir", of: 40) == 40 && before("50", of: 40) == 40)
+        // The person's own name for it counts
+        #expect(before("été à rome", of: 40, called: "Ete a Rome") == 3)
+    }
+
     @Test func theClosestTrailsComeFirst() throws {
         let s = try search(), all = s.trails(near: nemi), hikes = s.trails(near: nemi, TrailFilter(isBike: false, most: 2 * 3600))
         #expect(all.count == 31 && zip(all, all.dropFirst()).allSatisfy { $0.distance <= $1.distance })

@@ -164,6 +164,17 @@ public struct TrailSearch: Sendable {
         }
     }
 
+    /// How many places come before the trails in what a search for a name found. Trails never come first while there are
+    /// places. When the name of the best trail begins with the text, or the text is its number, they come after the first
+    /// few places, and otherwise after all.
+    public static func placesBefore(_ trail: Trail, called title: String, asked text: String, of places: Int) -> Int {
+        let asked = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isNumber = trail.ref?.caseInsensitiveCompare(asked) == .orderedSame
+        // Many names begin with "via" or "lac"
+        let begins = asked.count > 3 && title.range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
+        return isNumber || begins ? min(3, places) : places
+    }
+
     /// Only the best are read whole. Their boxes say how close they can be.
     private func rank(_ found: [[TrailIndex.Candidate]], from c: Coordinate, _ filter: TrailFilter, limit: Int, _ score: (TrailIndex.Candidate, Double) -> Double) -> [TrailHit] {
         var rows = found.enumerated().flatMap { i, all in all.map { (map: i, candidate: $0, score: score($0, $0.box.distance(to: c))) } }.sorted { $0.score > $1.score }

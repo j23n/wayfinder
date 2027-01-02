@@ -163,8 +163,15 @@ struct HomeView: View {
         }
     }
 
+    private func rows(_ places: [(offset: Int, element: Hit)]) -> some View {
+        ForEach(places, id: \.element.id) { i, hit in
+            Line()
+            Button { model.openResult(hit.place) } label: { ResultRow(number: i + 1, hit: hit) }.buttonStyle(.plain)
+        }
+    }
+
     private var placeResults: some View {
-        let shown = model.shown
+        let shown = model.shown, numbered = Array(shown.enumerated()), before = model.placesBeforeTrails
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack {
@@ -174,12 +181,9 @@ struct HomeView: View {
                 }
                 .frame(minHeight: 40)
                 .padding(.bottom, 6)
-                if model.showsTrailsFirst { namedTrails }
-                ForEach(Array(shown.enumerated()), id: \.element.id) { i, hit in
-                    Line()
-                    Button { model.openResult(hit.place) } label: { ResultRow(number: i + 1, hit: hit) }.buttonStyle(.plain)
-                }
-                if !model.showsTrailsFirst { namedTrails }
+                rows(Array(numbered.prefix(before)))
+                namedTrails
+                rows(Array(numbered.dropFirst(before)))
                 if shown.isEmpty, model.trailHits.isEmpty || !model.hits.isEmpty, !model.isSearching {
                     Text(model.hits.isEmpty ? "Nothing found." : "None of them is open now.").foregroundStyle(Theme.muted).padding(.vertical, 16)
                 }

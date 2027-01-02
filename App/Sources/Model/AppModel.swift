@@ -967,11 +967,10 @@ final class AppModel {
         return question.isAbout ? out : Array(out.prefix(3))
     }
 
-    /// Whether the trails come before the places: when the search is for them, or when it's how one begins or its number.
-    var showsTrailsFirst: Bool {
-        guard !asksForTrails, let trail = trailHits.first?.trail else { return true }
-        let asked = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return hits.isEmpty || trail.ref?.caseInsensitiveCompare(asked) == .orderedSame || (asked.count > 3 && title(of: trail).range(of: asked, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil)
+    /// How many of the places in the list come before the trails that are called like the search.
+    var placesBeforeTrails: Int {
+        let places = shown.count
+        return trailHits.first.map { TrailSearch.placesBefore($0.trail, called: title(of: $0.trail), asked: query, of: places) } ?? places
     }
 
     /// Adds what the person added to OpenStreetMap around here and the maps don't have yet, by how far it is, and the places that
