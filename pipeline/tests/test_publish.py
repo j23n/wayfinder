@@ -90,6 +90,16 @@ class GitHub(unittest.TestCase):
             self.assertEqual((self.site.names(), [f["state"] for f in self.site.files.values()], place.has("a.gz")), (["a.gz"], ["uploaded"], True))
         self.assertEqual(self.slept, [5, 5, 5])
 
+    def test_tries_again_after_a_broken_answer(self):
+        """A refusal has its number. Everything else is worth another try, above all while the list is being replaced."""
+        done = lambda code, out, err: type("Done", (), {"returncode": code, "stdout": out, "stderr": err})
+        for broken in (done(1, "", "unexpected end of JSON input"), done(1, "", "stream error: stream ID 1; INTERNAL_ERROR"), done(0, "<html>Unicorn!</html>", "")):
+            with unittest.mock.patch.object(publish.subprocess, "run", side_effect=[broken, done(0, '{"id": 1}', "")]):
+                self.assertEqual(publish.gh("repos"), {"id": 1})
+        with unittest.mock.patch.object(publish.subprocess, "run", return_value=done(1, "", "gh: Resource not accessible (HTTP 403)")) as run, self.assertRaises(RuntimeError):
+            publish.gh("repos")
+        self.assertEqual((run.call_count, self.slept), (1, [5, 5, 5]))
+
     def test_gives_up_after_a_while(self):
         place = publish.GitHub()
         self.site.fails = [("POST", None)] * 9
