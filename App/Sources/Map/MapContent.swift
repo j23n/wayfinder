@@ -24,12 +24,14 @@ struct MapLine: Hashable {
     var isDotted: Bool
 
     /// The part of a trip that's still to come, with dots for walking.
-    /// - Parameter isPlanning: shows a bike's way in the colors of what it's like.
-    static func lines(of trip: Trip, from at: Double, isPlanning: Bool) -> [MapLine] {
+    /// - Parameters:
+    ///   - until: where it ends, or nil for the whole rest.
+    ///   - isPlanning: shows a bike's way in the colors of what it's like.
+    static func lines(of trip: Trip, from at: Double, to until: Double? = nil, isPlanning: Bool) -> [MapLine] {
         func line(_ a: Double, _ b: Double, _ color: String, dotted: Bool = false) -> MapLine? {
-            let from = max(a, at)
-            guard b > from else { return nil }
-            return MapLine(points: trip.path.slice(from: from, to: b), color: color, isDotted: dotted)
+            let from = max(a, at), to = min(b, until ?? b)
+            guard to > from else { return nil }
+            return MapLine(points: trip.path.slice(from: from, to: to), color: color, isDotted: dotted)
         }
         let end = trip.path.length
         // A trail is a line that people know from signs and maps

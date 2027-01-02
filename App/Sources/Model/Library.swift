@@ -46,11 +46,12 @@ final class Library {
 
     private func load() {
         var bad: [String] = []
-        func read<M>(_ folder: URL, _ open: (URL) throws -> M, _ info: (M) -> PackInfo) -> [M] {
+        func read<M: Sendable>(_ folder: URL, _ open: @Sendable (URL) throws -> M, _ info: (M) -> PackInfo) -> [M] {
             var best: [String: M] = [:]
-            for url in Self.folders(in: folder) where url.pathExtension != "part" && FileManager.default.fileExists(atPath: url.appendingPathComponent("manifest.json").path) {
+            let there = Self.folders(in: folder).filter { $0.pathExtension != "part" && FileManager.default.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) }
+            for (url, map) in zip(there, atOnce(there) { url in Result { try open(url) } }) {
                 do {
-                    let map = try open(url)
+                    let map = try map.get()
                     // An interrupted update can leave the old copy
                     if let other = best[info(map).id], !info(map).isNewer(than: info(other)) { continue }
                     best[info(map).id] = map
@@ -61,8 +62,9 @@ final class Library {
             }
             return best.values.sorted { info($0).name > info($1).name }
         }
-        packs = read(added, Pack.init, \.info)
-        networks = read(roads, Network.init, \.info)
+        // A map only gets here once it was opened in the folder that it arrived in, which looks at each of its files
+        packs = read(added, { try Pack(folder: $0, isKnown: true) }, \.info)
+        networks = read(roads, { try Network(folder: $0, isKnown: true) }, \.info)
         problems = bad
         version += 1
         PackProtocol.use(packs)
@@ -80,16 +82,17 @@ final class Library {
     }
 
     /// Opens a map or a network, and says which one it is.
-    nonisolated static func id(in folder: URL) throws -> String {
-        do { return try Pack(folder: folder).id } catch {
-            if let network = try? Network(folder: folder) { return network.id }
+    /// - Parameter isKnown: whether it was opened before, so that its files are whole.
+    nonisolated static func id(in folder: URL, isKnown: Bool = false) throws -> String {
+        do { return try Pack(folder: folder, isKnown: isKnown).id } catch {
+            if let network = try? Network(folder: folder, isKnown: isKnown) { return network.id }
             throw error
         }
     }
 
     /// Takes a finished map or network from `newFolder`, in place of the copy that is there.
     func adopt(_ part: URL, id: String) throws {
-        let old = Self.folders(in: part.deletingLastPathComponent()).filter { $0.pathExtension != "part" && (try? Self.id(in: $0)) == id }
+        let old = Self.folders(in: part.deletingLastPathComponent()).filter { $0.pathExtension != "part" && (try? Self.id(in: $0, isKnown: true)) == id }
         try FileManager.default.moveItem(at: part, to: part.deletingPathExtension())
         for url in old { try? FileManager.default.removeItem(at: url) }
         load()

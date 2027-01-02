@@ -330,8 +330,10 @@ public final class Itineraries {
         var out: [TimeInterval?] = pairs.map { guess(point($0), point($1)) }
         // Valhalla answers up to 400 km for cars and 200 km for the others, and 2,500 pairs
         let near = here.contains(map) ? pairs.indices.filter { point(pairs[$0].0).distance(to: point(pairs[$0].1)) < (mode == .car ? 380_000 : 190_000) } : []
-        for start in stride(from: 0, to: near.count, by: 2500) {
-            let some = Array(near[start ..< min(start + 2500, near.count)]), places = a.count == 1 ? some.map { point(b[$0]) } : some.map { point(a[$0]) }
+        // From many to one, a car's search starts at each of the places, and all of them stay in memory together: 115 took 270 MB
+        let most = mode == .car && a.count > 1 ? 25 : 2500
+        for start in stride(from: 0, to: near.count, by: most) {
+            let some = Array(near[start ..< min(start + most, near.count)]), places = a.count == 1 ? some.map { point(b[$0]) } : some.map { point(a[$0]) }
             guard let rows = try? a.count == 1 ? times(map, [point(a[0])], places) : times(map, places, [point(b[0])]) else { continue }
             let answer = a.count == 1 ? rows.first ?? [] : rows.map { $0.first ?? nil }
             for (i, seconds) in zip(some, answer) { out[i] = seconds }

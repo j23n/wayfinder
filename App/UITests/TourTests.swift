@@ -368,14 +368,14 @@ final class TourTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Giardini Margherita'")).firstMatch.tap()
         tap("Directions")
         tap("Choose a start")
-        app.textFields["Start from"].typeText("Gordes")
+        type(in: "Start from", "Gordes")
         let gordes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gordes'")).firstMatch
         XCTAssertTrue(gordes.waitForExistence(timeout: 10))
         picture("14-start-on-another-map")
         gordes.tap()
         picture("14-across-maps", after: 4)
         app.buttons.matching(NSPredicate(format: "label ENDSWITH ': Gordes'")).firstMatch.tap()
-        app.textFields["Start from"].typeText("Florence")
+        type(in: "Start from", "Florence")
         let florence = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Firenze'")).firstMatch
         XCTAssertTrue(florence.waitForExistence(timeout: 10))
         florence.tap()
@@ -411,7 +411,7 @@ final class TourTests: XCTestCase {
         button(startingWith: "1, ").tap()
         tap("Directions")
         tap("Choose a start")
-        app.textFields["Start from"].typeText("Gordes Gendarmerie")
+        type(in: "Start from", "Gordes Gendarmerie")
         let start = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Gordes - Gendarmerie'")).firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 10))
         start.tap()
@@ -629,12 +629,18 @@ final class TourTests: XCTestCase {
         picture("site-trail-details")
     }
 
+    /// Types into a field whose page brings up the keyboard by itself, a moment after it came in.
+    @MainActor private func type(in field: String, _ text: String) {
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        app.textFields[field].typeText(text)
+    }
+
     /// Asks for the way between two places, which a search finds.
     @MainActor private func ask(from start: String, to end: String, _ mode: String) {
         look(for: end)
         tap("Directions")
         tap("Choose a start")
-        app.textFields["Start from"].typeText(start)
+        type(in: "Start from", start)
         let from = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", start)).firstMatch
         XCTAssertTrue(from.waitForExistence(timeout: 20))
         from.tap()
@@ -694,7 +700,7 @@ final class TourTests: XCTestCase {
         near.tap()
         XCTAssertTrue(button(startingWith: "Stop 1: ").waitForExistence(timeout: 5))
         tap("Add stop")
-        app.textFields["Add a stop"].typeText("Basilica di San Domenico\n")
+        type(in: "Add a stop", "Basilica di San Domenico\n")
         XCTAssertTrue(near.waitForExistence(timeout: 10))
         XCTAssertTrue(near.label.hasPrefix("Basilica di San Domenico"), near.label)
         near.tap()

@@ -285,11 +285,22 @@ import WayfinderKit
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PackProtocol.self]
         let session = URLSession(configuration: configuration)
-        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "world/5/16/11.mvt"] {
+        for path in ["tiles/14/8708/5926.mvt", "glyphs/Noto%20Sans%20Regular/0-255.pbf", "world.json", "world-names.json", "world/5/16/11.mvt"] {
             let url = try #require(URL(string: "http://wayfinder.map/" + path))
             let (data, response) = try await session.data(from: url)
             #expect((response as? HTTPURLResponse)?.statusCode == 200 && data.count > 1000, "\(path)")
         }
+    }
+
+    /// A detailed map has its own names, so the world's are marked there.
+    @Test func theWorldKnowsWhichNamesAreInMaps() async throws {
+        _ = try model()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PackProtocol.self]
+        let (data, _) = try await URLSession(configuration: configuration).data(from: #require(URL(string: "http://wayfinder.map/world-names.json")))
+        let all = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any]), names = try #require(all["features"] as? [[String: Any]]).compactMap { $0["properties"] as? [String: Any] }
+        let isInside = { (town: String) in names.filter { $0["name"] as? String == town }.map { $0["inside"] as? Bool ?? false } }
+        #expect(isInside("Bologna") == [true] && isInside("Madrid") == [false])
     }
 
     @Test(arguments: ["bologna", "gordes"])
@@ -870,10 +881,15 @@ import WayfinderKit
         m.follow(trail)
         #expect(m.screen == .navigation && !m.isPreview && m.guide?.trip.isTrail == true)
         for i in 1 ... 5 { stand(m, at: start.moved(Double(i) * 100, bearing: 0)) }
-        #expect(abs((m.guide?.progress.at ?? 0) - 500) < 5 && m.lines.count == 1)
+        #expect(abs((m.guide?.progress.at ?? 0) - 500) < 5)
+        // The far part stays the same with each step, and the near one leads up to it
+        let far = m.lines
+        #expect(far.count == 1 && m.nearLines.count == 1 && m.nearLines.first?.points.last == far.first?.points.first)
+        stand(m, at: start.moved(550, bearing: 0))
+        #expect(m.lines == far && m.nearLines.count == 1)
         for _ in 0 ..< 5 { stand(m, at: start.moved(600, bearing: 0).moved(150, bearing: 90)) }
         // No new route, only the way back
-        #expect(m.guide?.progress.isOff == true && m.guide?.trip.isTrail == true && m.lines.count == 2)
+        #expect(m.guide?.progress.isOff == true && m.guide?.trip.isTrail == true && m.nearLines.count == 2)
         for i in 7 ... 20 { stand(m, at: start.moved(Double(i) * 100, bearing: 0)) }
         #expect(m.guide?.progress.hasArrived == true)
         m.endGuiding()

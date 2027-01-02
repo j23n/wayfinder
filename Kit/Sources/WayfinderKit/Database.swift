@@ -32,10 +32,19 @@ public final class Database: @unchecked Sendable {
         }
     }
 
-    private let handle: OpaquePointer
+    private let url: URL
     private let lock = NSLock()
+    /// Only open once something asks: many maps have hundreds of files, and most of them aren't needed until the app ends.
+    private var handle: OpaquePointer?
 
     public init(readOnly url: URL) throws {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw Failure(description: "\(url.lastPathComponent) isn't there") }
+        self.url = url
+    }
+
+    /// Call it with the lock.
+    private func open() throws -> OpaquePointer {
+        if let handle { return handle }
         var db: OpaquePointer?
         // immutable: the file is inside the app or was put in place whole, so SQLite needs no lock files.
         let path = "file:" + (url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path) + "?immutable=1"
@@ -44,7 +53,11 @@ public final class Database: @unchecked Sendable {
             sqlite3_close(db)
             throw Failure(description: "\(url.lastPathComponent): \(why)")
         }
+        // The file's pages come straight from the system, which can drop them at any time. By default each connection copies
+        // up to 2 MB of them and keeps them, and every map has several databases. If this fails, SQLite reads as it always does.
+        sqlite3_exec(db, "PRAGMA mmap_size=1073741824; PRAGMA cache_size=-128", nil, nil, nil)
         handle = db
+        return db
     }
 
     deinit { sqlite3_close_v2(handle) }
@@ -53,6 +66,7 @@ public final class Database: @unchecked Sendable {
         // One statement at a time: the error message belongs to the connection.
         lock.lock()
         defer { lock.unlock() }
+        let handle = try open()
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw Failure(description: String(cString: sqlite3_errmsg(handle)))

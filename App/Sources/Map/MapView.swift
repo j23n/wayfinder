@@ -8,6 +8,8 @@ struct MapView: UIViewRepresentable {
     let model: AppModel
     let marks: [MapMark]
     let lines: [MapLine]
+    /// The part of the way right ahead of the person, which changes with each step.
+    let nearLines: [MapLine]
     let overlays: Set<Overlay>
     /// Changes with the maps on this device.
     let maps: Int
@@ -51,10 +53,13 @@ struct MapView: UIViewRepresentable {
         (c.insets, c.cardInsets) = (insets, cardInsets)
         map.compassViewMargins = CGPoint(x: 14, y: isGuiding ? 0 : 8)
         map.compassView.isHidden = isGuiding
+        // It moves slowly then. Drawing half as often takes about half the work, and the battery lasts longer.
+        let frames = follows ? MLNMapViewPreferredFramesPerSecond.lowPower : .default
+        if map.preferredFramesPerSecond != frames { map.preferredFramesPerSecond = frames }
         let shows = !follows && model.location.fix != nil
         if map.showsUserLocation != shows { map.showsUserLocation = shows }
         c.use(maps)
-        c.show(marks: marks, lines: lines, overlays: overlays, isPlain: isPlain, isFaded: isFaded, showsBusLines: showsBusLines)
+        c.show(marks: marks, lines: lines, nearLines: nearLines, overlays: overlays, isPlain: isPlain, isFaded: isFaded, showsBusLines: showsBusLines)
         c.move(camera)
     }
 
@@ -63,7 +68,7 @@ struct MapView: UIViewRepresentable {
         private let model: AppModel
         private weak var map: MLNMapView?
         var insets = UIEdgeInsets.zero, cardInsets = UIEdgeInsets.zero
-        private var marks: [MapMark] = [], lines: [MapLine] = [], overlays: Set<Overlay> = []
+        private var marks: [MapMark] = [], lines: [MapLine] = [], nearLines: [MapLine] = [], overlays: Set<Overlay> = []
         private var shownOverlays: Set<Overlay>?
         private var isPlain = false, isFaded = false, showsBusLines = false
         private var lastMove = -1
@@ -74,6 +79,9 @@ struct MapView: UIViewRepresentable {
 
         func attach(_ map: MLNMapView) {
             self.map = map
+            #if PROFILE
+            Profile.map = map
+            #endif
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             for case let other as UITapGestureRecognizer in map.gestureRecognizers ?? [] where other.numberOfTapsRequired > 1 { tap.require(toFail: other) }
             let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed))
@@ -81,6 +89,10 @@ struct MapView: UIViewRepresentable {
             map.addGestureRecognizer(tap)
             map.addGestureRecognizer(press)
         }
+
+        #if PROFILE
+        var profiledModel: AppModel { model }
+        #endif
 
         // MARK: Content
 
@@ -93,16 +105,17 @@ struct MapView: UIViewRepresentable {
             self.maps = maps
         }
 
-        func show(marks: [MapMark], lines: [MapLine], overlays: Set<Overlay>, isPlain: Bool, isFaded: Bool, showsBusLines: Bool) {
-            let changedMarks = marks != self.marks, changedLines = lines != self.lines
-            (self.marks, self.lines, self.overlays) = (marks, lines, overlays)
+        func show(marks: [MapMark], lines: [MapLine], nearLines: [MapLine], overlays: Set<Overlay>, isPlain: Bool, isFaded: Bool, showsBusLines: Bool) {
+            let changedMarks = marks != self.marks, changedLines = lines != self.lines, changedNear = nearLines != self.nearLines
+            (self.marks, self.lines, self.nearLines, self.overlays) = (marks, lines, nearLines, overlays)
             if (isPlain, isFaded, showsBusLines) != (self.isPlain, self.isFaded, self.showsBusLines) {
                 (self.isPlain, self.isFaded, self.showsBusLines) = (isPlain, isFaded, showsBusLines)
                 shownOverlays = nil
             }
             guard let style = map?.style else { return }
             if changedMarks { draw(marks, in: style) }
-            if changedLines { draw(lines, in: style) }
+            if changedLines { draw(lines, as: "route", in: style) }
+            if changedNear { draw(nearLines, as: "route-near", in: style) }
             draw(overlays, in: style)
         }
 
@@ -119,13 +132,6 @@ struct MapView: UIViewRepresentable {
                 return MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
             }
             (style.source(withIdentifier: "map-edges") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: edges)
-            // A detailed map has its own names
-            guard !polygons.isEmpty else { return }
-            let rings = polygons.map { $0.map { $0.map { [$0.lon, $0.lat] } } }
-            let outside: [Any] = ["!", ["within", ["type": "MultiPolygon", "coordinates": rings]]]
-            for (id, kind) in [("world-town", "city"), ("world-peak-outside", "peak"), ("world-lake-name-outside", "lake-name")] {
-                (style.layer(withIdentifier: id) as? MLNSymbolStyleLayer)?.predicate = NSPredicate(mglJSONObject: ["all", ["==", ["get", "t"], kind], ["has", "name"], outside])
-            }
         }
 
         /// The lines around all maps together. Neighbors have the same points along their border, where nothing ends.
@@ -153,14 +159,14 @@ struct MapView: UIViewRepresentable {
             (style.source(withIdentifier: "marks") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
         }
 
-        private func draw(_ lines: [MapLine], in style: MLNStyle) {
+        private func draw(_ lines: [MapLine], as source: String, in style: MLNStyle) {
             let shapes = lines.map { l in
                 var points = l.points.map(\.location)
                 let f = MLNPolylineFeature(coordinates: &points, count: UInt(points.count))
                 f.attributes = ["color": "#" + l.color, "dots": l.isDotted]
                 return f
             }
-            (style.source(withIdentifier: "route") as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
+            (style.source(withIdentifier: source) as? MLNShapeSource)?.shape = MLNShapeCollectionFeature(shapes: shapes)
         }
 
         private func draw(_ overlays: Set<Overlay>, in style: MLNStyle) {
@@ -203,7 +209,8 @@ struct MapView: UIViewRepresentable {
             shownOverlays = nil
             draw(model.library.packs.map(\.info), in: style)
             draw(marks, in: style)
-            draw(lines, in: style)
+            draw(lines, as: "route", in: style)
+            draw(nearLines, as: "route-near", in: style)
             draw(overlays, in: style)
         }
 

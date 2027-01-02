@@ -107,9 +107,9 @@ public struct TransitLine: Hashable, Sendable, Identifiable {
 public final class RailwayIndex: Sendable {
     private let db: Database
 
-    public init(file: URL) throws {
+    public init(file: URL, isKnown: Bool = false) throws {
         db = try Database(readOnly: file)
-        _ = try db.rows("SELECT id FROM line LIMIT 1") { $0.text(0) }
+        if !isKnown { _ = try db.rows("SELECT id FROM line LIMIT 1") { $0.text(0) } }
     }
 
     private struct Stored: Decodable {

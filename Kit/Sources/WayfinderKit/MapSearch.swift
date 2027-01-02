@@ -27,7 +27,7 @@ public struct MapSearch: Sendable {
         PlaceIndex.read(text) { name, isSaid in
             let away = { (p: Place) in origin.map { p.coordinate.distance(to: $0) } ?? 0 }
             // Far away, "café central" isn't about a hamlet called Central
-            let towns = maps.flatMap { $0.towns(name) }.filter { isSaid || away($0) <= Self.near || ["place:city", "place:town", "place:village"].contains($0.kindID) }
+            let towns = atOnce(maps, stops: true) { $0.towns(name) }.joined().filter { isSaid || away($0) <= Self.near || ["place:city", "place:town", "place:village"].contains($0.kindID) }
             let score = { (p: Place) in p.weight - Self.far(away(p)) }
             if let best = towns.max(by: { score($0) < score($1) }) { return best }
             // The map may have it under another name only: "Rome" is Roma
@@ -156,9 +156,12 @@ public struct MapSearch: Sendable {
         let letters = words.filter { !numbers.contains($0) }, meaning = words.filter { !Words.empty.contains($0) }
         let whole = words.joined(separator: " ")
 
-        var addresses: [(hit: Hit, score: Double)] = []
-        var found: [(map: Int, row: Int, distance: Double, score: Double, good: Bool)] = []
-        for (i, map) in maps.enumerated() where !Task.isCancelled {
+        // Each map's own answers, without the cost of waiting for the one before it
+        typealias Address = (hit: Hit, score: Double)
+        typealias Named = (map: Int, row: Int, distance: Double, score: Double, good: Bool)
+        let all = atOnce(Array(maps.indices), stops: true) { i -> (addresses: [Address], found: [Named]) in
+            let map = maps[i]
+            var addresses: [Address] = [], found: [Named] = []
             if let number = numbers.first, !letters.isEmpty {
                 let street = letters.joined(separator: " ") + " "
                 addresses += map.addresses(number, on: letters).map { p in
@@ -184,9 +187,11 @@ public struct MapSearch: Sendable {
                 let fit: Double = name == whole ? 12 : starts ? 6 : good ? 3 : -4
                 found.append((i, r.row, r.coordinate.distance(to: center), r.score + fit, good))
             }
+            return (addresses, found)
         }
+        if Task.isCancelled { return [] }
         // Only the best are read whole
-        found = Array(found.sorted { $0.score > $1.score }.prefix(60))
+        let addresses = all.flatMap(\.addresses), found = Array(all.flatMap(\.found).sorted { $0.score > $1.score }.prefix(60))
         // Each entrance of a house has its number on the map
         var houses: Set<[String]> = []
         var out = addresses.sorted { $0.score > $1.score }.filter { houses.insert([$0.hit.place.name, $0.hit.place.city]).inserted }.map { ($0.hit, $0.score, true) }

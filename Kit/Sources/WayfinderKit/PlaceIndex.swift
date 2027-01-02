@@ -58,10 +58,10 @@ public final class PlaceIndex: Sendable {
     let home: Box
     private static let columns = "p.osm,p.name,p.kind,p.lat,p.lon,p.street,p.city,p.hours,p.phone,p.website,p.tags,p.flags,p.weight,p.id"
 
-    public init(file: URL, home: Box) throws {
+    public init(file: URL, home: Box, isKnown: Bool = false) throws {
         db = try Database(readOnly: file)
         self.home = home
-        _ = try db.rows("SELECT id FROM place LIMIT 1") { $0.int(0) }
+        if !isKnown { _ = try db.rows("SELECT id FROM place LIMIT 1") { $0.int(0) } }
     }
 
     private static func place(_ r: Database.Row) -> Place {

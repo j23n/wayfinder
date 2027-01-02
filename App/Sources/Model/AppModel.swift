@@ -317,7 +317,9 @@ final class AppModel {
             let found = asksForTrails ? trailHits.map(\.trail.place) : shown.map(\.place)
             for (i, place) in found.prefix(25).enumerated().reversed() { out.append(MapMark(place, icon: "pin-\(i + 1)", order: 100 - i)) }
         case .home, .layers:
-            out = additions() + store.saved.lists.filter(settings.shownLists.shows).flatMap(marks(of:))
+            let added = additions()
+            // The same array again, so that the map sees without a look at each place that nothing changed
+            return added.isEmpty ? savedMarks : added + savedMarks
         case .list(let id), .editList(let id?): out = store.saved.lists.first { $0.id == id }.map(marks(of:)) ?? []
         case .editList: break
         case .place(let p), .article(let p), .review(let p), .edit(let p):
@@ -366,6 +368,17 @@ final class AppModel {
         return community.additions.filter { $0.id != open }.map { MapMark($0.place, icon: "poi-" + $0.place.kindID, name: $0.place.name, isPin: false) }
     }
 
+    /// The marks of all lists on the map. Sorting a few thousand places takes too long for each change on screen, such as a step of
+    /// the panel, so they stay until something about them changes.
+    private var savedMarks: [MapMark] {
+        let saved = store.saved, shown = settings.shownLists
+        if let known = knownMarks, known.saved == saved, known.shown == shown { return known.marks }
+        let marks = saved.lists.filter(shown.shows).flatMap(marks(of:))
+        knownMarks = (saved, shown, marks)
+        return marks
+    }
+    @ObservationIgnored private var knownMarks: (saved: Saved, shown: ShownLists, marks: [MapMark])?
+
     private func marks(of list: SavedList) -> [MapMark] {
         store.saved.places(in: list).map { MapMark($0.place, icon: "saved-" + list.pin.rawValue, name: $0.title) }
             + store.saved.trails(in: list).map { MapMark($0.trail.place, icon: "saved-" + list.pin.rawValue, name: $0.title) }
@@ -408,11 +421,21 @@ final class AppModel {
     var lines: [MapLine] {
         if case .line(let line, let way) = screen { return line.path(of: way).map { MapLine(points: $0, color: Theme.lineHex(line.line), isDotted: false) } }
         guard showsWay, let trip else { return drawnTrails.flatMap { t in t.trail.line.parts.map { MapLine(points: $0.points, color: t.color, isDotted: false) } } }
-        var out = MapLine.lines(of: trip, from: guide?.progress.at ?? 0, isPlanning: guide == nil)
+        return MapLine.lines(of: trip, from: guide.map { Self.near($0.progress.at) } ?? 0, isPlanning: guide == nil)
+    }
+
+    /// The part of the way that gets shorter with each step of the person. It's apart from `lines`, because the map takes in a whole
+    /// line anew when one point of it changes, and a long drive has thousands.
+    var nearLines: [MapLine] {
+        guard showsWay, let trip, let p = guide?.progress else { return [] }
+        var out = MapLine.lines(of: trip, from: p.at, to: Self.near(p.at), isPlanning: false)
         // The way back to a trail
-        if let p = guide?.progress, p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
+        if p.isOff, let back = p.back, let c = location.coordinate { out.append(MapLine(points: [c, back], color: Theme.inkHex, isDotted: true)) }
         return out
     }
+
+    /// Where the near part of the way ends, in meters from its start: at the next whole kilometer.
+    private static func near(_ at: Double) -> Double { (floor(at / 1000) + 1) * 1000 }
 
     func tapped(_ place: Place) {
         switch screen {
@@ -905,17 +928,17 @@ final class AppModel {
         let filter = trailFilter, own = store.saved.trails(matching: question.words.joined(separator: " ")).map(\.trail).filter(filter.allows)
         let origin = origin, zone = zone, places = MapSearch(library.packs.map(\.places)), maps = library.packs.map(\.info), waits = isTyping
         searching = Task {
-            let foundTrails = await Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
-            guard !Task.isCancelled else { return }
+            async let foundTrails = Self.off { Self.trails(question, filter, in: trails, own: own, places: places, from: origin) }
             let found: [Hit] = asks ? [] : await Self.off {
                 guard let origin else { return Towns.world?.add(to: [], asked: text, reading: PlaceIndex.read(text), from: nil, outside: maps) ?? [] }
                 let found = places.search(text, from: origin, zone: zone, guess: Guesser.kinds)
                 if Task.isCancelled { return [] }
                 return Towns.world?.add(to: found, asked: text, reading: places.read(text, from: origin), from: origin, outside: maps) ?? found
             }
+            let foundNow = await foundTrails
             guard !Task.isCancelled else { return }
             asksForTrails = asks
-            trailHits = foundTrails
+            trailHits = foundNow
             hits = asks ? [] : withOwnNames(found, asked: text)
             findWalks(to: hits.map(\.place))
             isSearching = false
@@ -1206,6 +1229,7 @@ final class AppModel {
         settings.recents.add(place: place)
         ends = [.place(place)]
         leaving = nil
+        if let pack = library.pack(at: place.coordinate) { Task { await engine.prepare(pack) } }
         choose(.to)
     }
 
@@ -1470,6 +1494,10 @@ final class AppModel {
     /// Ends the searches once the directions are closed. A long way through several maps would take the engine more than a minute.
     private func stopFinding() {
         guard !stack.contains(.directions) else { return }
+        if !finding.isEmpty, guide == nil {
+            let pack = origin.flatMap(library.pack(at:))
+            Task { await engine.rest(keeping: pack) }
+        }
         finding.values.forEach { $0.cancel() }
         finding = [:]
         ways = ways.filter { $0.value != .looking && $0.value != .noLocation }
@@ -1488,6 +1516,7 @@ final class AppModel {
     private func answer(_ question: DirectionsEngine.Question) async -> Way {
         let places = [question.from] + question.stops.map(\.coordinate) + [question.to]
         do {
+            try DirectionsEngine.check(question)
             let others = downloads.others, networks = downloads.otherNetworks
             let answer = try await engine.answer(question, in: library.packs, networks: library.networks, others: others.map(\.info), beyond: networks.flatMap { $0.info.regions ?? [] })
             let missing = answer.missing.reduce(into: [Catalog.Map]()) { all, id in

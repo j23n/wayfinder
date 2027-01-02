@@ -33,6 +33,8 @@ actor DirectionsEngine {
         /// The direction of travel, when the person is on their way already.
         var heading: Double?
         var leaving = Date()
+
+        var places: [Coordinate] { [from] + stops.map(\.coordinate) + [to] }
     }
 
     /// What answers a question.
@@ -42,6 +44,26 @@ actor DirectionsEngine {
         /// The IDs of the maps that the best way needs and that aren't on the device, in order. Then the trips do without them, and
         /// there are none when that doesn't work.
         var missing: [String] = []
+    }
+
+    /// Says that a walk or a bike ride is too far, without waiting for the questions before it.
+    static func check(_ q: Question) throws {
+        // Valhalla's own limits. Without them, looking for a way through many maps takes half a minute
+        let limit = switch q.mode { case .walk: 250_000.0; case .bike: 500_000.0; case .car, .transit: Double.infinity }
+        guard zip(q.places, q.places.dropFirst()).allSatisfy({ $0.distance(to: $1) < limit }) else { throw DirectionsProblem.tooFar }
+    }
+
+    /// Opens what a map needs for directions, so that the first way doesn't wait for it.
+    func prepare(_ pack: Pack) {
+        _ = try? engine(for: pack)
+        _ = pack.timetable
+    }
+
+    /// Closes the engines that a long trip opened, which take a lot of memory. The one of the map around here opens anew, because
+    /// Valhalla keeps the room of its largest search in it, whatever `takeLittle` says.
+    func rest(keeping pack: Pack?) {
+        (engines, used) = ([:], [])
+        if let pack { _ = try? engine(for: pack) }
     }
 
     /// The trips with the maps on the device.
@@ -55,17 +77,16 @@ actor DirectionsEngine {
     func answer(_ q: Question, in packs: [Pack], networks: [Network] = [], others: [PackInfo] = [], beyond: [PackInfo] = []) throws -> Answer {
         // The person may have closed the directions while this waited for the questions before it
         try Task.checkCancellation()
-        let places = [q.from] + q.stops.map(\.coordinate) + [q.to]
-        // Valhalla's own limits for a walk and a bike ride. Without them, looking for a way through many maps takes half a minute
-        let limit = switch q.mode { case .walk: 250_000.0; case .bike: 500_000.0; case .car, .transit: Double.infinity }
-        guard zip(places, places.dropFirst()).allSatisfy({ $0.distance(to: $1) < limit }) else { throw DirectionsProblem.tooFar }
+        try Self.check(q)
+        let places = q.places
         if let pack = packs.first(where: { places.allSatisfy($0.info.contains) }) {
             // It needs no other map, but the fastest road may lead through one that is there
             return Answer(trips: try trips(q, through: q.mode == .transit ? Maps(packs: [pack]) : Maps(packs: packs, networks: networks)))
         }
         // Each of the places needs a map of its own, whatever there is in between
-        let ends = try Maps(packs: packs, others: others).missing(at: places), maps = Maps(packs: packs, networks: networks, others: others + beyond)
-        let missing = q.mode == .transit ? ends : try missing(q, through: maps)
+        let ends = try Maps(packs: packs, others: others).missing(at: places)
+        var maps = Maps(packs: packs, networks: networks, others: others + beyond)
+        let missing = q.mode == .transit ? ends : try missing(q, through: &maps)
         guard !missing.isEmpty else { return Answer(trips: try trips(q, through: maps)) }
         // Public transport needs the maps of all the places
         return Answer(trips: q.mode == .transit ? [] : (try? trips(q, through: Maps(packs: packs, networks: networks))) ?? [], missing: missing)
@@ -76,6 +97,8 @@ actor DirectionsEngine {
         var packs: [Pack]
         var networks: [Network] = []
         var others: [PackInfo] = []
+        /// The ways through these maps that are known already, by their ends. To find one takes most of a long trip's time.
+        var known: [[Coordinate]: Itinerary] = [:]
 
         /// Whether a way could go through another map.
         var hasMore: Bool { packs.count + networks.count > 1 }
@@ -232,11 +255,13 @@ actor DirectionsEngine {
     }
 
     /// The maps on the best way that aren't on the device. Throws when no way is known.
-    private func missing(_ q: Question, through maps: Maps) throws -> [String] {
+    private func missing(_ q: Question, through maps: inout Maps) throws -> [String] {
         var out: [String] = []
         for leg in legs(of: q) where maps.pack(with: leg.from, leg.to) == nil {
             // Older maps don't say where their roads go on, but the map at an end is missing in any case
-            let needs = try itineraries(leg, through: maps).first?.maps.filter { maps.pack($0) == nil } ?? maps.missing(at: [leg.from, leg.to])
+            let way = try itineraries(leg, through: maps).first
+            maps.known[[leg.from, leg.to]] = way
+            let needs = try way?.maps.filter { maps.pack($0) == nil } ?? maps.missing(at: [leg.from, leg.to])
             out += needs.filter { !out.contains($0) }
         }
         return out
@@ -244,7 +269,12 @@ actor DirectionsEngine {
 
     /// - Parameter under: the seconds that a way has to beat.
     private func itineraries(_ q: Question, through maps: Maps, under: TimeInterval = .infinity) throws -> [Itinerary] {
-        try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
+        // Only this needs the quick engine, which takes some 45 MB
+        defer {
+            for name in used where name.hasPrefix("quick-") { engines[name] = nil }
+            used.removeAll { $0.hasPrefix("quick-") }
+        }
+        return try Itineraries(from: q.from, to: q.to, mode: q.mode, packs: maps.packs, networks: maps.networks, others: maps.others, under: under) { map, from, to in
             guard let pack = maps.pack(map) else { throw DirectionsProblem.noWay }
             let engine = try self.engine(for: Roads(pack), isQuick: q.mode == .car && from.count == 1)
             func ask(within meters: Int?) throws -> [[TimeInterval?]] {
@@ -260,7 +290,7 @@ actor DirectionsEngine {
     /// One way without stops, in one map or in pieces through several.
     private func street(_ q: Question, through maps: Maps) throws -> Trip {
         guard let pack = maps.pack(with: q.from, q.to) else {
-            guard let way = try itineraries(q, through: maps).first else { throw DirectionsProblem.outside }
+            guard let way = try maps.known[[q.from, q.to]] ?? itineraries(q, through: maps).first else { throw DirectionsProblem.outside }
             return try street(q, along: way, through: maps)
         }
         let trip: Trip

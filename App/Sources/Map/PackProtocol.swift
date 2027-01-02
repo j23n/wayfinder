@@ -30,7 +30,13 @@ final class PackProtocol: URLProtocol {
 
     override func startLoading() {
         guard let url = request.url else { return }
+        #if PROFILE
+        let start = Date()
+        #endif
         let body = Self.content(of: url.pathComponents.filter { $0 != "/" })
+        #if PROFILE
+        Meter.served(Date().timeIntervalSince(start), bytes: body?.count ?? 0)
+        #endif
         let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: ["Cache-Control": "no-store"])
         if let response { client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed) }
         client?.urlProtocol(self, didLoad: body ?? Data())
@@ -52,8 +58,25 @@ final class PackProtocol: URLProtocol {
             let font = path[1].split(separator: ",").first.map(String.init) ?? path[1]
             return resource("Glyphs/\(font)/\(path[2])")
         case ("world.json", 1): return resource("Style/world.json.gz")?.unpacked()
+        case ("world-names.json", 1): return names(in: packs.withLock { $0 })
         default: return nil
         }
+    }
+
+    /// The world's towns, peaks and lakes. Those in a detailed map are marked, because it has its own names. The style could find
+    /// them by the maps' borders too, but then it asks for every name and every tile, and for long borders that takes long.
+    private static func names(in packs: [Pack]) -> Data? {
+        let data = resource("Style/world-names.json.gz")?.unpacked()
+        guard !packs.isEmpty, let data, var all = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let names = all["features"] as? [[String: Any]] else { return data }
+        all["features"] = names.map { name in
+            guard let at = (name["geometry"] as? [String: Any])?["coordinates"] as? [Double], at.count == 2,
+                  packs.contains(where: { $0.info.contains(Coordinate(lat: at[1], lon: at[0])) }) else { return name }
+            var name = name, properties = name["properties"] as? [String: Any] ?? [:]
+            properties["inside"] = true
+            name["properties"] = properties
+            return name
+        }
+        return try? JSONSerialization.data(withJSONObject: all)
     }
 
     private static func resource(_ path: String) -> Data? {
