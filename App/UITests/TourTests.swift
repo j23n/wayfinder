@@ -543,7 +543,7 @@ final class TourTests: XCTestCase {
     @MainActor func testWebsite() throws {
         guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
         // In Trastevere, for the search and a place's page
-        start(hasMaps: true, in: folder, at: "41.8893,12.4706")
+        start(hasMaps: true, in: folder, at: "41.8880,12.4735")
         look(at: "Rome")
         tap("Map layers")
         button(startingWith: "Public transport").tap()
@@ -561,10 +561,12 @@ final class TourTests: XCTestCase {
         let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'I spent a wonderful evening'")).firstMatch
         XCTAssertTrue(review.waitForExistence(timeout: 60))
         picture("site-place", after: 2)
-        for _ in 0 ..< 5 where !review.isHittable { app.swipeUp(velocity: .slow) }
+        // To the top, for the whole review
+        app.swipeUp()
         picture("site-reviews")
         leaveSearch()
         look(for: "Roma Termini", "Station")
+        pullUp()
         XCTAssertTrue(app.staticTexts["Next departures"].waitForExistence(timeout: 20))
         picture("site-station", after: 4)
         leaveSearch()
@@ -581,48 +583,37 @@ final class TourTests: XCTestCase {
         guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
         start(hasMaps: true, in: folder)
         look(at: "Rome")
-        look(for: "MAXXI")
-        tap("Directions")
-        tap("Choose a start")
-        app.textFields["Start from"].typeText("Colosseo")
-        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Colosseo'")).firstMatch
-        XCTAssertTrue(from.waitForExistence(timeout: 20))
-        from.tap()
-        app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Transit'")).firstMatch.tap()
-        let way = app.buttons.matching(identifier: "way").firstMatch
-        XCTAssertTrue(way.waitForExistence(timeout: 30))
+        ask(from: "Piazza di Spagna", to: "Colosseo", "Transit")
+        XCTAssertTrue(app.buttons.matching(identifier: "way").firstMatch.waitForExistence(timeout: 30))
+        // By metro with a change, and not by bus, which is as fast at some times
+        let way = app.buttons.matching(NSPredicate(format: "identifier == 'way' AND label CONTAINS 'from Spagna'")).firstMatch
+        XCTAssertTrue(way.waitForExistence(timeout: 10), "no way by metro")
         picture("site-ways", after: 4)
         way.tap()
         XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 10))
         picture("site-trip", after: 4)
         tap("Preview")
-        picture("site-ride-0", after: 3)
-        for i in 1 ..< 4 where app.buttons["Skip to the next step"].exists {
-            tap("Skip to the next step")
-            picture("site-ride-\(i)", after: 3)
-        }
+        // The first ride, at several places between its stations
+        tap("Skip to the next step")
+        for i in 0 ..< 6 { picture("site-ride-\(i)", after: 0.5) }
         tap("End")
     }
 
     /// On foot, by bike and by car through Rome, as a preview. As testWebsite.
     @MainActor func testWebsiteTurns() throws {
         guard let folder = ProcessInfo.processInfo.environment["WAYFINDER_SITE_PACKS"] else { throw XCTSkip("It needs Rome's map") }
-        start(hasMaps: true, in: folder)
-        look(at: "Rome")
-        look(for: "Pantheon")
-        tap("Directions")
-        tap("Choose a start")
-        app.textFields["Start from"].typeText("Colosseo")
-        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Colosseo'")).firstMatch
-        XCTAssertTrue(from.waitForExistence(timeout: 20))
-        from.tap()
-        for mode in ["Walk", "Bike", "Car"] {
-            app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", mode)).firstMatch.tap()
+        // Each up to a turn that can be seen on the map, which the banner names, and for the car one with lanes and a speed limit
+        for (mode, from, to, sign) in [("Walk", "Fontana di Trevi", "Pantheon", "Via dei Pastini"), ("Bike", "Piazza Navona", "Basilica di San Pietro", "Piazza di Ponte Umberto"), ("Car", "Piazza Navona", "Musei Vaticani", "Lanes")] {
+            start(hasMaps: true, in: folder)
+            look(at: "Rome")
+            ask(from: from, to: to, mode)
             XCTAssertTrue(app.buttons["Preview"].waitForExistence(timeout: 20))
             tap("Preview")
-            // At several places, to choose one with a turn ahead, and lanes for the car
-            for i in 0 ..< 8 { picture("site-\(mode.lowercased())-\(i)", after: 5) }
-            tap("End")
+            let turn = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", sign)).firstMatch
+            for _ in 0 ..< 10 where !turn.exists { tap("Skip to the next step") }
+            XCTAssertTrue(turn.exists, "no \(sign)")
+            // At several places, to choose the best one
+            for i in 0 ..< 12 { picture("site-\(mode.lowercased())-\(i)", after: 2) }
         }
     }
 
@@ -636,6 +627,18 @@ final class TourTests: XCTestCase {
         picture("site-trail", after: 4)
         app.swipeUp()
         picture("site-trail-details")
+    }
+
+    /// Asks for the way between two places, which a search finds.
+    @MainActor private func ask(from start: String, to end: String, _ mode: String) {
+        look(for: end)
+        tap("Directions")
+        tap("Choose a start")
+        app.textFields["Start from"].typeText(start)
+        let from = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", start)).firstMatch
+        XCTAssertTrue(from.waitForExistence(timeout: 20))
+        from.tap()
+        app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", mode)).firstMatch.tap()
     }
 
     /// Opens what a search finds of a kind.
