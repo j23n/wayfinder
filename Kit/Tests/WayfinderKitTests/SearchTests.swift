@@ -30,6 +30,29 @@ import Testing
         #expect(hits.first?.place.kindID == "bar" && (hits.first?.distance ?? 9999) < 500)
     }
 
+    /// The index has only one of a stop's platforms that are close together, and the map draws them all.
+    @Test func aPlatformIsNotItsDistrict() throws {
+        let at = Coordinate(lat: 44.500997, lon: 11.322082), drawn = DrawnPlace(id: "n2434000136", name: "Saffi", kind: "bus_stop", coordinate: at)
+        #expect(bologna.places.place("n2434000136") == nil)
+        let stop = try #require(bologna.places.place(drawn: drawn))
+        // At its own place, where its own buses leave
+        #expect(stop.id == drawn.id && stop.name == "Saffi" && stop.kindID == "bus_stop" && stop.coordinate == at && stop.city == "Bologna")
+        let district = bologna.places.place(drawn: DrawnPlace(at: Coordinate(lat: 44.501828, lon: 11.319196)) { ["class": "suburb", "name": "Saffi"][$0] })
+        #expect(district?.id == "n4413680820" && district?.kindID == "place:suburb")
+        // Part of a station, which has neither its name nor an ID
+        #expect(bologna.places.place(drawn: DrawnPlace(at: at) { ["mode": "tram"][$0] }) == nil)
+    }
+
+    @Test(arguments: [
+        // A chapel that the index has under another kind, with its article
+        (DrawnPlace(id: "w148805437", name: "Cripta di San Zama", kind: "building", coordinate: Coordinate(lat: 44.497378, lon: 11.334441)), "n13904050060"),
+        // A supermarket's parking, close to the supermarket with the same name
+        (DrawnPlace(id: "n4696941646", name: "Esselunga", kind: "car_parking", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), "n4696941646"),
+        // One without a name
+        (DrawnPlace(id: "w1", name: "", kind: "car_parking", coordinate: Coordinate(lat: 44.505615, lon: 11.307308)), "w1"),
+    ])
+    func findsWhatTheMapDraws(_ drawn: DrawnPlace, _ id: String) { #expect(bologna.places.place(drawn: drawn)?.id == id) }
+
     @Test func findsAStopByItsName() throws {
         let a = bologna.info.start.coordinate, path = Path([a.moved(300, bearing: 300), a.moved(2500, bearing: 120)])
         #expect(bologna.places.search("Basilica di San Domenico", along: path).first?.place.name == "Basilica di San Domenico")
